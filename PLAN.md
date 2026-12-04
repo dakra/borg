@@ -1,0 +1,366 @@
+# Borg: build plan
+
+Status: plan. Nothing described here is built.
+[VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
+
+## Stack
+
+| Part | Choice |
+|---|---|
+| Program | One Go binary, `borg`. `borg vinculum` runs the daemon; every other subcommand is a client of it |
+| Client to vinculum | HTTP with JSON over a Unix socket, plus one stream of changes. The vinculum listens on no network port |
+| State that moves | SQLite, one file per cube |
+| The record | Plain files in one git repository per cube |
+| Files the Queen edits | TOML, including the header of entry and directive files |
+| Terminals | Rex, through the `rex` binary: its subcommands where they exist, `rex api call` otherwise |
+| Repositories | The `git` binary |
+| A drone's access to borg | The `borg` binary through the harness's shell tool. No MCP server |
+| Emacs client | `borg.el`: asynchronous `borg … --json` processes and one `borg watch --json`; magit-section and transient |
+| Harnesses | Claude Code, Antigravity CLI (`agy`), pi, Codex |
+
+All contact with Rex sits in one package, because Rex is a preview release.
+The SQLite driver and the TOML parser are picked at stage 1.
+
+### Source layout
+
+```
+cmd/borg/             the binary: the client subcommands and `borg vinculum`
+internal/vinculum/    the daemon: socket, routing, delivery, budgets, actions
+internal/store/       SQLite
+internal/home/        a cube's files and their git commits
+internal/rex/         every call to the `rex` binary
+internal/harness/     one adapter per harness
+internal/policy/      grants, the refuse list, marking
+emacs/borg.el         the Emacs client
+test/fakeharness/     a stand-in harness for tests
+```
+
+## Cubes
+
+A cube is one independent Collective: a home directory with its own vinculum process, socket, git repository, database and subscription list.
+Nothing is shared between cubes.
+
+- A drone belongs to the cube that started it and reaches only that cube's socket.
+- Each subscription names its harness and that harness's config directory, so a cube spends its own accounts.
+- A cube's vinculum starts with the first `borg` command for that cube. On start it compares its list of drones with the Rex tabs that are alive.
+- The vinculum runs on the machine the Queen sits at. A `borg` call waits and retries while the vinculum cannot be reached.
+- The Queen's commands name a cube or use the default one. A small file in her config directory lists the cubes and their homes.
+- Only the vinculum touches a cube's home. Every session, local or remote, reads and writes through `borg`.
+
+### A cube's home
+
+```
+<cube home>/
+  cube.toml              name, default budget
+  subscriptions.toml     harness, config directory, models and their levels
+  areas/
+    infrastructure/
+      area.md            one-line description, projects covered, rules
+      entries/
+        2026-12-04-release-needs-staging.md
+  directives/
+    2026-12-04-deploy-pipeline/
+      directive.md       header, then the Queen's words with times
+      record.md          decisions, state of the work, open points, closing account
+  state.db               SQLite, not in git
+```
+
+The vinculum commits the home after each change and never pushes it.
+
+## Records
+
+### Area
+
+`area.md` has a TOML header and a prose body.
+
+- **Header:** the one-line description, the project directories the area covers, what its drones can reach (SSH, connectors, named identities), and its standing grants.
+- **Body:** what suits the project, such as which workspace to use and why, how to set up a worktree, and which operations must run one at a time.
+
+### Entry
+
+One small file per entry:
+
+```markdown
++++
+date = 2026-12-04
+source = "directive deploy-pipeline, drone infrastructure-7"
+checked = "scripts/release.sh@a1b2c3d"
+expires = 2027-03-04
++++
+A release must pass staging; `make release` refuses otherwise.
+```
+
+Two more header fields exist: `pinned`, set only by the Queen, and `outside`, set when the session had read outside content.
+
+- `borg area NAME` assembles the summary from the entries, pinned ones first. The summary is not stored.
+- Adding, expiring and pinning are operations on single files.
+- An entry whose cited file has changed since the cited commit is shown as unverified. The reading drone checks it before relying on it.
+- Each area has a size cap, 2,000 tokens to start. Over the cap, the vinculum asks for a consolidation: entries are replaced by one that names them as its source. One body at a time consolidates an area.
+
+### Directive
+
+A directive is a directory. A child directive has its own directory and names its parent.
+
+- **`directive.md` header:** state (open, parked, delivered, closed), asker, parent, area, level, workspace, commit setting, grants, budget.
+- **`directive.md` body:** the Queen's words, verbatim, with times, appended as she says them.
+- **`record.md`:** decisions, the state of the work and open points, appended by the drones; the closing account at the end.
+
+### SQLite
+
+Drones, messages, inbox items, usage, and which terminal the Queen is in.
+Transcripts stay where each harness writes them; a drone's row holds its session id and transcript path.
+
+### Designations
+
+An area and a number, such as `infrastructure-7`; `drone-7` for a drone without an area.
+A number is never reused within a cube.
+The Rex tab's label carries the designation.
+
+## Drones
+
+### In Rex
+
+- The Queen's drone opens as a tab in the Rex session she starts it from.
+- Its sub-drones open in a Rex session of their own for that top directive, so they get no Emacs buffer until she jumps to one.
+- A tab opens without taking focus.
+- A `borg` call identifies its drone by `REX_BLOCK`.
+
+### Environment
+
+- A drone starts with the Queen's environment, minus the routes that publish.
+- Git hooks set through the drone's environment refuse a push and any update to a protected branch. They affect drones only.
+- Connectors are off. An area's rules switch them on.
+- The SSH agent and the GitHub token stay. An area's rules can remove them.
+- A drone runs without permission prompts. A drone that reports itself blocked becomes an inbox item.
+
+### The four harnesses
+
+Read from each harness's help output.
+Only Claude Code's status report has been observed.
+
+| | Claude Code | Codex | pi | agy |
+|---|---|---|---|---|
+| First prompt at start | argument | argument | argument | `--prompt-interactive` |
+| Hooks for one session | `--settings` | not found; a profile or `hooks.json` in its config directory | an extension, `--extension` | `--settings` |
+| Session id chosen by borg | `--session-id` | no | `--session-id` | no |
+| Clone | `--resume --fork-session` | `codex fork` | `--fork` | none |
+| No permission prompts | flag | flag | has none | flag |
+| Reports status to Rex | yes | untested | untested | untested |
+
+An adapter provides: the start line (model, directory, first prompt, name, no prompts, no connectors), the hook configuration for one session, how status is known, the clone command, where the transcript is, and the model names for each level.
+
+Hooks are given to a drone at start where the harness allows it.
+Otherwise they are installed into the config directory the subscription names, and do nothing outside a drone.
+
+### Hooks
+
+| Hook | Use |
+|---|---|
+| Prompt submitted | Records the Queen's words, attaches waiting mail, reports the drone as working |
+| End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle |
+| Before a tool call | Marks the session when it reads outside content; refuses a short list of calls |
+| Session start and after a compact | Tells the drone to run `borg brief` |
+
+### The brief
+
+Every body starts with the same one-line prompt: run `borg brief` and follow it.
+The brief is the vinculum's answer: how to use borg, one line per area, the directive's record, the assignment, and the shared-tree rules where they apply.
+The same command serves a fresh body, a hand over and a drone after a compact.
+
+### Delivery
+
+Mail waits in the vinculum and reaches a drone in one of three ways.
+
+- **Busy drone:** the end-of-turn hook hands the mail over. Nothing is typed.
+- **Idle drone:** the vinculum pastes one fixed wake line through Rex and presses Enter. The content is fetched, never pasted.
+- **Idle drone the Queen is typing in:** nothing is typed. The mail is attached to her next prompt, or delivered when she leaves.
+
+Delivery is confirmed by the fetch.
+A wake that is not followed by a fetch is retried, then becomes an inbox item.
+
+The vinculum knows its own wake line, so anything else submitted in a drone's terminal is recorded as the Queen's words.
+
+`codex queue` and Claude Code's session socket can replace the wake for their harness once proven.
+
+## Commands
+
+Names are provisional.
+
+| For a drone | |
+|---|---|
+| `borg brief` | Who it is, its assignment, the areas, the directive's record |
+| `borg area NAME` | An area's assembled summary |
+| `borg ask TARGET` | A quick question to an area, a drone or the asker. Waits for the answer up to a limit; past it, the answer arrives as mail |
+| `borg request AREA` | Real work: a child directive, with level, workspace and assignment |
+| `borg mail` | Fetch what is waiting |
+| `borg report` | The result to the asker, with the evidence that the request is met |
+| `borg note` | Add a decision or the state of the work to the directive's record |
+| `borg learn AREA` | Add an entry to an area, with its source and what it was checked against |
+| `borg handover` | Write what matters into the record and ask for a fresh body |
+| `borg act ACTION` | Ask the vinculum for a lasting action |
+| `borg hook EVENT` | Called by the harness hooks |
+
+| For the Queen | |
+|---|---|
+| `borg new` | Start a directive with a drone |
+| `borg ls` | Directives, drones and areas |
+| `borg inbox`, `borg answer` | What needs her, and her answer |
+| `borg watch` | The stream of changes |
+| `borg vinculum`, `borg cube` | The daemon and the cubes |
+
+Commands for the Queen are refused when they come from a drone's terminal.
+
+## Workspaces
+
+- Each request names its workspace: a new worktree taken from the asker's branch, the asker's tree shared, or none for work that changes no code.
+- The asker chooses, after reading what the area says suits the project.
+- A request for code changes that names no workspace is refused.
+- In its own worktree a drone commits freely with plain git. When a child is delivered, its asker merges it inside its own worktree. The lasting step is the top branch landing on the branch the Queen works on.
+- In a shared tree the commit is the lasting step. A drone commits its own files through `borg act`. With auto-commit the vinculum commits at once. With "the Queen checks first" the changes stay uncommitted, the diff goes to the inbox, and the vinculum commits when she accepts.
+- The brief for a shared tree says: own files and own hunks only, and one named owner for each shared thing, such as a schema push or the dev server.
+
+## Authority
+
+Every drone runs as the Queen's own user account.
+The limits below guard against mistakes and overreach: a drone that follows its instructions cannot do the action by the normal route and has to ask.
+They do not hold against a drone that works to get around them; that takes isolation, which is listed under Later.
+
+- **The vinculum acts; the drone asks.** Without a grant, `borg act` becomes an inbox item showing the exact diff or draft, which the vinculum computes itself. With a grant, the vinculum performs the action at once. Every action is logged.
+- **Five actions:** commit in a shared tree, land a branch, push, open a pull request, and run one exact command line.
+- **A grant** sits on a directive or stands in an area's rules, and says what the vinculum may do on a drone's request without asking the Queen.
+- **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify`, and `gh` commands that write.
+- **A marked session holds no standing grants.** Its requests always reach the Queen.
+- **Budgets hold by construction,** because the vinculum starts every body. The default is depth 3, six bodies at once per top directive, and no level above the top drone's. `cube.toml` sets it and the Queen raises it per directive.
+- **A question** a drone asked is closed by that drone once the Queen answers it in conversation. **An approval** is closed only by her, through the inbox.
+
+Two limits can be made real without isolation, each optional: a read-only account on a machine, named in the area's rules, and a read-only GitHub token for drones.
+
+## The Queen's clients
+
+### borg.el
+
+- Every call is asynchronous. The vinculum never calls `emacsclient`.
+- **Inbox buffer:** sections by cube, then directive. An item expands in place to the question, the options, the recommendation, what waits on it, and the draft or diff. Keys answer, approve, refuse with a comment, show the diff in `diff-mode`, or jump to the drone.
+- **Overview buffer:** directives with their drones (status, area, model), and the areas. From here she jumps into a terminal or starts a directive.
+- **Mode line:** the quiet count. A parked directive raises a notification through `alert`.
+- **Presence:** it tells the vinculum which drone buffer is selected.
+- A draft is approved or refused with a comment, never edited in place.
+
+### Shell
+
+`borg inbox` and `borg answer` work in any shell that is not a drone's terminal.
+On the phone that is a shell tab in the Rex app.
+
+## Tests
+
+- **Go unit tests** for the store, the home and the policy.
+- **A fake harness:** a small script that behaves like a harness in a Rex tab. It takes a prompt, runs `borg` commands, reports status and calls the hooks. Delivery, wake, hand over and budgets are tested against it repeatedly, without spending tokens.
+- **A short manual check** for each real adapter.
+
+## Stages
+
+Each stage ends in something usable.
+Stages 0 to 2 are built with the existing skills.
+From stage 3 on, borg runs its own builders.
+
+### 0. Spike
+
+A throwaway script stands in for `borg`. No Go.
+Each harness is checked for:
+
+1. Start as a tab without focus, in a given directory, with a given model, a first prompt and no connectors.
+2. The environment reaches the shell tool: `REX_BLOCK`, the socket path and the git settings.
+3. Status: reported to Rex, or available from a hook.
+4. The end-of-turn hook can hand over text so the turn continues.
+5. The prompt hook sees the submitted text and can add to it.
+6. The pre-tool hook can refuse a call while permission prompts are off.
+7. A hook at session start and after a compact can add text.
+8. Wake: one pasted line and Enter start a turn in an idle session, twenty times in a row.
+9. Clone: a second session starts from the first one's conversation.
+10. Hooks can be given for one session, or only through the config directory.
+11. Where the session id and the transcript are.
+
+A failed check gets a fallback, not a redesign:
+
+| Missing | Fallback |
+|---|---|
+| End-of-turn hook | Mail waits until the drone is idle, then the wake |
+| Prompt hook | The drone reports the Queen's words itself, marked as retold |
+| Pre-tool hook | The session counts as having read outside content |
+| Clone | A fresh body from the record |
+| Hooks for one session | Hooks in the config directory |
+
+**Done when** the table under "The four harnesses" holds observed results for all four, and Claude Code, agy and pi pass checks 1, 2, 3 and 8.
+
+### 1. One drone
+
+The Go binary, the vinculum, a cube home in git, SQLite.
+`borg new`, `borg brief`, `borg note`, `borg handover`, `borg ls`, the hooks, the Queen's words recorded.
+Claude Code only.
+
+**Done when** a directive started with `borg new` has its record in the cube's home with the Queen's words verbatim; a fresh body carries on from the record after the first drone's tab is closed; and restarting the vinculum loses nothing.
+
+### 2. Many drones
+
+`borg request` with the workspace choice, `borg ask`, `borg report`, `borg mail`, the three-way delivery, budgets, clones.
+Areas as addresses: `area.md` written by hand, no entries.
+Presence from a first small `borg.el`.
+agy as the second adapter.
+The fake harness and its delivery tests.
+
+**Done when** one drone, given a task that spans two areas, requests work from both, receives both results and reports, without the Queen touching a sub-drone; the same run passes with an agy sub-drone; nothing is ever typed into the terminal the Queen is in; and the delivery tests pass a hundred runs in a row.
+
+This stage replaces the orchestrate skill.
+
+### 3. Authority and inbox
+
+Inbox items, `borg inbox`, `borg answer`.
+The git hooks, the pre-tool hook, the refuse list, marking.
+`borg act` with the five actions, grants, the commit setting.
+Finishing a directive: delivered, closed, teardown.
+
+**Done when** a drone's `git push` is refused in its own shell; under "the Queen checks first" a commit or landing shows its exact diff in the inbox and happens only after her answer; under a grant it happens at once and is logged; `borg answer` from a drone's terminal is refused; a closed directive leaves no drones and no worktrees; and a directive with work that has not landed is not torn down.
+
+### 4. Emacs
+
+The inbox and overview buffers, the mode line, notifications, the jump to a drone, starting a directive.
+
+**Done when** the Queen answers an item, checks a diff, jumps to a drone and starts a directive from Emacs, and Emacs never waits on the vinculum.
+
+### 5. Memory
+
+`borg learn`, entries, the staleness check, the size cap and consolidation, proposed areas, each area's reach, search over transcripts and messages.
+
+**Done when** a drone's entry is there for the next drone that reads the area; an entry whose cited file changed shows as unverified; an area over its cap is consolidated by one body; a proposed area reaches the inbox; and an area's rules change what its drones can reach.
+
+### 6. Levels
+
+`subscriptions.toml`, levels, a body picked by level and vendor, usage per subscription and directive, switching vendor.
+The pi and Codex adapters.
+Review by another vendor by default.
+
+**Done when** a request for a level gets a body from the list; with one subscription marked exhausted the next body comes from another vendor at the same level; with none left the directive parks; and a review goes to a vendor other than the builder's.
+
+### 7. Reach
+
+Remote drones: the vinculum's socket forwarded with `rex forward new -R`, the binary copied with `rex cp`, worktrees on the remote machine.
+Several cubes side by side, shown together in the inbox.
+
+**Done when** a drone on a second machine fetches its brief through the forwarded socket and completes a request; and two cubes run at once, each drone reaching only its own, with both in one inbox.
+
+## Later
+
+- **Isolation:** a sandbox, a separate user account, or a machine without credentials, for drones that read outside content.
+- **Standing directives.**
+- **Web and mobile clients.**
+
+## Open
+
+- Everything in "The four harnesses" except one cell is unobserved until stage 0.
+- How usage is read from each harness.
+- Whether one `rex events` stream follows the status of drones across several Rex sessions.
+- Marking a session that fetches outside content through a shell command depends on recognising the command, and is incomplete.
+- A drone's identity rests on `REX_BLOCK`, which a drone could falsify.
+- The names and number of levels.
+- What entries in areas without code are checked against.
+- How the staleness check reaches code that lives on a remote machine.
