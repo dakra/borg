@@ -1,6 +1,6 @@
 # Borg: build plan
 
-Status: plan. Stage 0 is done; nothing else described here is built.
+Status: plan. Stages 0 and 1 are done; nothing else described here is built.
 [VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
 
 ## Stack
@@ -19,13 +19,15 @@ Status: plan. Stage 0 is done; nothing else described here is built.
 | Harnesses | Claude Code, Antigravity CLI (`agy`), pi, Codex |
 
 All contact with Rex sits in one package, because Rex is a preview release.
-The SQLite driver and the TOML parser are picked at stage 1.
+SQLite comes through `modernc.org/sqlite`, which needs no C compiler, and TOML through `github.com/BurntSushi/toml`.
 
 ### Source layout
 
 ```
 cmd/borg/             the binary: the client subcommands and `borg vinculum`
 internal/vinculum/    the daemon: socket, routing, delivery, budgets, actions
+internal/api/         what the client and the vinculum say to each other
+internal/cubes/       the Queen's list of cubes
 internal/store/       SQLite
 internal/home/        a cube's files and their git commits
 internal/rex/         every call to the `rex` binary
@@ -120,7 +122,7 @@ The Rex tab's label carries the designation.
 
 ### In Rex
 
-- The Queen's drone opens as a tab in the Rex session she starts it from.
+- The Queen's drone opens as a tab in the Rex session she starts it from. Started outside Rex, it opens in a session named `borg-<cube>`.
 - Its sub-drones open in a Rex session of their own for that top directive, so they get no Emacs buffer until she jumps to one.
 - A tab opens without taking focus.
 - A `borg` call identifies its drone by `REX_BLOCK`.
@@ -153,7 +155,7 @@ The start line of each is in `spike/drive.sh`.
 | Transcript path | in each hook's input | in each hook's input | from the extension's session manager | in each hook's input |
 | Clone | `--resume ID --fork-session` | `codex fork ID` | `--fork ID` | none |
 | No permission prompts | flag | flag | has none | flag |
-| Folder trust | not asked below a trusted directory | asked; given for one session with `-c projects={…}` | `--no-approve` skips it | not asked with `trustedWorkspaces` in `--settings` |
+| Folder trust | asked in a directory it does not trust yet, also with prompts off; the drone reports `blocked` until the Queen answers in its terminal | asked; given for one session with `-c projects={…}` | `--no-approve` skips it | not asked with `trustedWorkspaces` in `--settings` |
 | Reports status to Rex | yes | yes | yes | yes |
 | Wake, twenty in a row | 20 | 20 | 20 | 20 |
 | Environment reaches the shell tool and the hooks | yes | yes | yes | yes |
@@ -209,7 +211,7 @@ Names are provisional.
 | `borg report` | The result to the asker, with the evidence that the request is met |
 | `borg note` | Add a decision or the state of the work to the directive's record |
 | `borg learn AREA` | Add an entry to an area, with its source and what it was checked against |
-| `borg handover` | Write what matters into the record and ask for a fresh body |
+| `borg handover` | Ask for a fresh body, after writing what matters into the record. The drone's terminal closes after its last reply |
 | `borg act ACTION` | Ask the vinculum for a lasting action |
 | `borg hook EVENT` | Called by the harness hooks |
 
@@ -217,6 +219,7 @@ Names are provisional.
 |---|---|
 | `borg new` | Start a directive with a drone |
 | `borg ls` | Directives, drones and areas |
+| `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs |
 | `borg inbox`, `borg answer` | What needs her, and her answer |
 | `borg watch` | The stream of changes |
 | `borg vinculum`, `borg cube` | The daemon and the cubes |
@@ -308,6 +311,8 @@ A failed check gets a fallback, not a redesign:
 **Done when** the table under "The four harnesses" holds observed results for all four, and Claude Code, agy and pi pass checks 1, 2, 3 and 8.
 
 ### 1. One drone
+
+**State:** done.
 
 The Go binary, the vinculum, a cube home in git, SQLite.
 `borg new`, `borg brief`, `borg note`, `borg handover`, `borg ls`, the hooks, the Queen's words recorded.

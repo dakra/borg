@@ -1,0 +1,264 @@
+// Package store keeps a cube's moving state in SQLite: its drones and where
+// each one runs. What must outlive the vinculum and is not a plain file is
+// here.
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store is a cube's database.
+type Store struct {
+	db *sql.DB
+}
+
+// migrations are applied in order; PRAGMA user_version counts those done.
+var migrations = []string{
+	`CREATE TABLE drones (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		designation TEXT NOT NULL UNIQUE,
+		directive   TEXT NOT NULL,
+		harness     TEXT NOT NULL,
+		model       TEXT NOT NULL DEFAULT '',
+		dir         TEXT NOT NULL,
+		rex_session TEXT NOT NULL DEFAULT '',
+		rex_block   TEXT NOT NULL DEFAULT '',
+		session_id  TEXT NOT NULL DEFAULT '',
+		transcript  TEXT NOT NULL DEFAULT '',
+		predecessor TEXT NOT NULL DEFAULT '',
+		state       TEXT NOT NULL,
+		activity    TEXT NOT NULL,
+		started_at  TEXT NOT NULL,
+		ended_at    TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX drones_block ON drones (rex_block) WHERE state = 'live';`,
+}
+
+// Open opens the database at path, creating and migrating it as needed.
+func Open(path string) (*Store, error) {
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	// One connection: the vinculum is the only writer, and it keeps
+	// transactions simple.
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate %s: %w", path, err)
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("database is at version %d, this borg knows %d", version, len(migrations))
+	}
+	for i := version; i < len(migrations); i++ {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Drone states.
+const (
+	StateLive  = "live"
+	StateEnded = "ended"
+)
+
+// What a live drone is doing, as its hooks report it.
+const (
+	ActivityStarting = "starting"
+	ActivityWorking  = "working"
+	ActivityIdle     = "idle"
+	// ActivityRetiring marks a drone that handed its directive over and
+	// is finishing its last turn.
+	ActivityRetiring = "retiring"
+)
+
+// Drone is one harness session.
+type Drone struct {
+	ID          int64     `json:"-"`
+	Designation string    `json:"designation"`
+	Directive   string    `json:"directive"`
+	Harness     string    `json:"harness"`
+	Model       string    `json:"model,omitempty"`
+	Dir         string    `json:"dir"`
+	RexSession  string    `json:"rex_session"`
+	RexBlock    string    `json:"rex_block"`
+	SessionID   string    `json:"session_id,omitempty"`
+	Transcript  string    `json:"transcript,omitempty"`
+	Predecessor string    `json:"predecessor,omitempty"`
+	State       string    `json:"state"`
+	Activity    string    `json:"activity"`
+	StartedAt   time.Time `json:"started_at"`
+	EndedAt     time.Time `json:"ended_at,omitzero"`
+}
+
+// ErrNoDrone is returned when no drone matches.
+var ErrNoDrone = errors.New("no such drone")
+
+const droneColumns = `id, designation, directive, harness, model, dir, rex_session, rex_block,
+	session_id, transcript, predecessor, state, activity, started_at, ended_at`
+
+func scanDrone(row interface{ Scan(...any) error }) (Drone, error) {
+	var d Drone
+	var started, ended string
+	err := row.Scan(&d.ID, &d.Designation, &d.Directive, &d.Harness, &d.Model, &d.Dir,
+		&d.RexSession, &d.RexBlock, &d.SessionID, &d.Transcript, &d.Predecessor,
+		&d.State, &d.Activity, &started, &ended)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrNoDrone
+	}
+	if err != nil {
+		return d, err
+	}
+	d.StartedAt, _ = time.Parse(time.RFC3339, started)
+	if ended != "" {
+		d.EndedAt, _ = time.Parse(time.RFC3339, ended)
+	}
+	return d, nil
+}
+
+// NewDrone records a drone that is about to start and gives it its
+// designation: prefix and a number that no other drone of the cube has or
+// had. d.RexBlock is filled in later with Attach.
+func (s *Store) NewDrone(prefix string, d Drone) (Drone, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return d, err
+	}
+	defer tx.Rollback()
+
+	d.State, d.Activity = StateLive, ActivityStarting
+	res, err := tx.Exec(`INSERT INTO drones
+		(designation, directive, harness, model, dir, session_id, predecessor, state, activity, started_at)
+		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Directive, d.Harness, d.Model, d.Dir, d.SessionID, d.Predecessor,
+		d.State, d.Activity, d.StartedAt.Format(time.RFC3339))
+	if err != nil {
+		return d, err
+	}
+	if d.ID, err = res.LastInsertId(); err != nil {
+		return d, err
+	}
+	d.Designation = fmt.Sprintf("%s-%d", prefix, d.ID)
+	if _, err := tx.Exec(`UPDATE drones SET designation = ? WHERE id = ?`, d.Designation, d.ID); err != nil {
+		return d, err
+	}
+	return d, tx.Commit()
+}
+
+// Attach records the Rex session and block a drone runs in.
+func (s *Store) Attach(designation, rexSession, rexBlock string) error {
+	return s.update(`UPDATE drones SET rex_session = ?, rex_block = ? WHERE designation = ?`,
+		rexSession, rexBlock, designation)
+}
+
+// SetSession records the harness's session id and transcript path. An empty
+// value leaves what is stored.
+func (s *Store) SetSession(designation, sessionID, transcript string) error {
+	return s.update(`UPDATE drones SET
+		session_id = CASE WHEN ? = '' THEN session_id ELSE ? END,
+		transcript = CASE WHEN ? = '' THEN transcript ELSE ? END
+		WHERE designation = ?`, sessionID, sessionID, transcript, transcript, designation)
+}
+
+// SetActivity records what a live drone is doing. A retiring drone stays
+// retiring.
+func (s *Store) SetActivity(designation, activity string) error {
+	return s.update(`UPDATE drones SET activity = ? WHERE designation = ? AND state = 'live' AND activity != 'retiring'`,
+		activity, designation)
+}
+
+// End marks a drone as ended and reports whether it was live until now.
+func (s *Store) End(designation string, at time.Time) (bool, error) {
+	res, err := s.db.Exec(`UPDATE drones SET state = 'ended', ended_at = ? WHERE designation = ? AND state = 'live'`,
+		at.Format(time.RFC3339), designation)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *Store) update(query string, args ...any) error {
+	_, err := s.db.Exec(query, args...)
+	return err
+}
+
+// Drone returns a drone by its designation.
+func (s *Store) Drone(designation string) (Drone, error) {
+	return scanDrone(s.db.QueryRow(`SELECT `+droneColumns+` FROM drones WHERE designation = ?`, designation))
+}
+
+// DroneByBlock returns the live drone that runs in a Rex block.
+func (s *Store) DroneByBlock(rexBlock string) (Drone, error) {
+	if rexBlock == "" {
+		return Drone{}, ErrNoDrone
+	}
+	return scanDrone(s.db.QueryRow(`SELECT `+droneColumns+` FROM drones
+		WHERE rex_block = ? AND state = 'live'`, rexBlock))
+}
+
+// DroneStarting returns the live drone with the given designation whose Rex
+// block is not recorded yet: its terminal is being started.
+func (s *Store) DroneStarting(designation string) (Drone, error) {
+	if designation == "" {
+		return Drone{}, ErrNoDrone
+	}
+	return scanDrone(s.db.QueryRow(`SELECT `+droneColumns+` FROM drones
+		WHERE designation = ? AND state = 'live' AND rex_block = ''`, designation))
+}
+
+// Drones lists drones in the order they started. With liveOnly, ended drones
+// are left out.
+func (s *Store) Drones(liveOnly bool) ([]Drone, error) {
+	query := `SELECT ` + droneColumns + ` FROM drones`
+	if liveOnly {
+		query += ` WHERE state = 'live'`
+	}
+	rows, err := s.db.Query(query + ` ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Drone
+	for rows.Next() {
+		d, err := scanDrone(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
