@@ -36,7 +36,8 @@ internal/machine/     what the vinculum does on a machine: programs, files, and 
 internal/harness/     one adapter per harness
 internal/policy/      grants, the refuse list, marking
 internal/githook/     the git hooks that run for a drone
-emacs/borg.el         the Emacs client
+lisp/borg.el          the Emacs client
+test/borg-test.el     the ERT tests of borg.el
 test/fakeharness/     a stand-in harness for tests
 test/delivery/        mail delivery in real Rex terminals, with the stand-in harness
 test/reach/           drones on a second Rex server, with the stand-in harness

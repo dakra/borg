@@ -1,0 +1,114 @@
+# Borg
+
+Borg lets one person work through many coding-agent sessions at once.
+
+You are the Queen. You give a directive to a drone: a Claude Code, Codex, pi or Antigravity (`agy`) session in a Rex terminal. The drone hands parts of the work to other drones, by area, and they report back to it. What needs you waits in one inbox: questions, lasting steps to approve, and results.
+
+[VISION.md](VISION.md) says what borg is for. [PLAN.md](PLAN.md) says how it is built, describes every command and file, and lists under "Open" what does not work yet.
+
+## Requirements
+
+- Go 1.27 to build.
+- `rex` and `git` on your `PATH`, and a Rex server.
+- One harness or more, signed in: `claude`, `codex`, `pi` or `agy`.
+- For the Emacs client: Emacs 29.1, magit-section, transient, alert and rexel.
+
+## Install
+
+```sh
+make install    # go install ./cmd/borg
+```
+
+`make build` writes `bin/borg` instead.
+
+## A first directive
+
+A cube is one independent set of directives, areas and drones, kept in a directory of its own, its home. The first cube you add is the default one.
+
+```sh
+borg cube add play ~/borg/play
+cd ~/src/project
+borg new "Find out why the login test is flaky."
+```
+
+`borg new` starts a drone in the current directory. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-play` when you are in none. You talk to the drone there. With `--worktree` it works in a git worktree of its own.
+
+```sh
+borg ls                 # the directives, their drones, and the areas
+borg inbox              # what needs you, in all your cubes
+borg inbox 1            # one item in full, with its diff or draft
+borg answer 1 accept    # or refuse, or words for a question
+borg close DIRECTIVE    # end its drones and remove its worktrees
+```
+
+`borg help` lists every command.
+
+Each cube has a daemon, the vinculum. It starts with the first `borg` command for the cube; `borg vinculum status` and `borg vinculum stop` look at it and stop it.
+
+Claude Code asks whether it trusts a repository it has not seen. Such a drone shows as blocked until you answer in its terminal.
+
+## Areas
+
+An area is a part of your work that drones address by name, such as a project or a service. You write it as `areas/NAME/area.md` in the cube's home:
+
+```markdown
++++
+description = "The API server"
+projects = ["/Users/you/src/api"]
+grants = ["commit"]
++++
+
+Run one migration at a time.
+```
+
+The text below the header is for the drones that work there. A drone hands work to an area with `borg request` and asks it a question with `borg ask`. What drones learn about an area they add with `borg learn`, and `borg area NAME` shows it.
+
+## Models
+
+A drone runs on `claude`, or on the `--harness` and `--model` you name. With a `subscriptions.toml` in the cube's home, which lists your accounts and the model of each for the levels `low`, `medium` and `high`, directives and requests name a level instead. PLAN.md has the format under "Subscriptions".
+
+## What a drone may do
+
+A drone runs as your user account, without permission prompts. Nothing isolates it.
+
+In a worktree of its own it commits freely. A push is refused. For a lasting step it asks with `borg act`: a commit in a tree it shares with you, landing its branch, a push, a pull request, or one command line. The step waits in your inbox with the exact diff or draft, and the vinculum does it when you accept. A grant lets a kind of step through without asking:
+
+```sh
+borg grant DIRECTIVE commit land
+```
+
+These limits guard against mistakes. They do not hold against a drone that works to get around them.
+
+## Other machines
+
+```sh
+borg new --host buildbox --dir /srv/app "…"
+```
+
+starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That machine needs git and the harness, signed in. Borg copies its own binary there. A machine of another platform gets the binary for that platform, which borg looks for beside its own: `make cross` builds them into `bin/`.
+
+## Emacs
+
+`lisp/borg.el` is the client. It needs `borg` on `exec-path`.
+
+```elisp
+(add-to-list 'load-path "/path/to/borg/lisp")
+(require 'borg)
+```
+
+- `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal.
+- `borg-overview` shows the directives with their drones, and the areas.
+- `borg-new` starts a directive; `c` in either buffer calls it.
+- `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
+
+The mode line shows how many items wait.
+
+## Tests
+
+```sh
+make test        # go vet, go test -race, and the byte-compiler and ERT for borg.el
+make delivery    # mail delivery in real Rex terminals, with a stand-in harness
+make reach       # drones on a second Rex server on this machine
+```
+
+`make test` looks for the Emacs packages below `ELISP`, which is `~/.emacs.d/lib` unless set. The other two start Rex sessions of their own, named `borg-…`, and end them.
