@@ -1,6 +1,6 @@
 // Package store keeps a cube's moving state in SQLite: its drones and where
-// each one runs. What must outlive the vinculum and is not a plain file is
-// here.
+// each one runs, the mail between them, and where the Queen is. What must
+// outlive the vinculum and is not a plain file is here.
 package store
 
 import (
@@ -38,6 +38,28 @@ var migrations = []string{
 		ended_at    TEXT NOT NULL DEFAULT ''
 	);
 	CREATE INDEX drones_block ON drones (rex_block) WHERE state = 'live';`,
+
+	`ALTER TABLE drones ADD COLUMN question INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE drones ADD COLUMN clone_of TEXT NOT NULL DEFAULT '';
+	CREATE TABLE messages (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind           TEXT NOT NULL,
+		sender         TEXT NOT NULL,
+		from_directive TEXT NOT NULL DEFAULT '',
+		to_directive   TEXT NOT NULL DEFAULT '',
+		reply_to       INTEGER NOT NULL DEFAULT 0,
+		body           TEXT NOT NULL,
+		created_at     TEXT NOT NULL,
+		delivered_at   TEXT NOT NULL DEFAULT '',
+		delivered_by   TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX messages_waiting ON messages (to_directive) WHERE delivered_at = '';
+	CREATE UNIQUE INDEX messages_answer ON messages (reply_to) WHERE kind = 'answer';
+	CREATE TABLE presence (
+		id    INTEGER PRIMARY KEY CHECK (id = 1),
+		block TEXT NOT NULL,
+		at    TEXT NOT NULL
+	);`,
 }
 
 // Open opens the database at path, creating and migrating it as needed.
@@ -100,42 +122,49 @@ const (
 	ActivityStarting = "starting"
 	ActivityWorking  = "working"
 	ActivityIdle     = "idle"
-	// ActivityRetiring marks a drone that handed its directive over and
-	// is finishing its last turn.
+	// ActivityRetiring marks a drone that is done and finishing its last
+	// turn: it handed its directive over, or answered the question it was
+	// started for.
 	ActivityRetiring = "retiring"
 )
 
 // Drone is one harness session.
 type Drone struct {
-	ID          int64     `json:"-"`
-	Designation string    `json:"designation"`
-	Directive   string    `json:"directive"`
-	Harness     string    `json:"harness"`
-	Model       string    `json:"model,omitempty"`
-	Dir         string    `json:"dir"`
-	RexSession  string    `json:"rex_session"`
-	RexBlock    string    `json:"rex_block"`
-	SessionID   string    `json:"session_id,omitempty"`
-	Transcript  string    `json:"transcript,omitempty"`
-	Predecessor string    `json:"predecessor,omitempty"`
-	State       string    `json:"state"`
-	Activity    string    `json:"activity"`
-	StartedAt   time.Time `json:"started_at"`
-	EndedAt     time.Time `json:"ended_at,omitzero"`
+	ID          int64  `json:"-"`
+	Designation string `json:"designation"`
+	Directive   string `json:"directive"`
+	Harness     string `json:"harness"`
+	Model       string `json:"model,omitempty"`
+	Dir         string `json:"dir"`
+	RexSession  string `json:"rex_session"`
+	RexBlock    string `json:"rex_block"`
+	SessionID   string `json:"session_id,omitempty"`
+	Transcript  string `json:"transcript,omitempty"`
+	Predecessor string `json:"predecessor,omitempty"`
+	// Question is the id of the question this body was started to answer.
+	// Zero for a drone that holds its directive: does its work and
+	// receives its mail.
+	Question int64 `json:"question,omitempty"`
+	// CloneOf is the drone whose conversation this body started from.
+	CloneOf   string    `json:"clone_of,omitempty"`
+	State     string    `json:"state"`
+	Activity  string    `json:"activity"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at,omitzero"`
 }
 
 // ErrNoDrone is returned when no drone matches.
 var ErrNoDrone = errors.New("no such drone")
 
 const droneColumns = `id, designation, directive, harness, model, dir, rex_session, rex_block,
-	session_id, transcript, predecessor, state, activity, started_at, ended_at`
+	session_id, transcript, predecessor, question, clone_of, state, activity, started_at, ended_at`
 
 func scanDrone(row interface{ Scan(...any) error }) (Drone, error) {
 	var d Drone
 	var started, ended string
 	err := row.Scan(&d.ID, &d.Designation, &d.Directive, &d.Harness, &d.Model, &d.Dir,
 		&d.RexSession, &d.RexBlock, &d.SessionID, &d.Transcript, &d.Predecessor,
-		&d.State, &d.Activity, &started, &ended)
+		&d.Question, &d.CloneOf, &d.State, &d.Activity, &started, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNoDrone
 	}
@@ -161,9 +190,9 @@ func (s *Store) NewDrone(prefix string, d Drone) (Drone, error) {
 
 	d.State, d.Activity = StateLive, ActivityStarting
 	res, err := tx.Exec(`INSERT INTO drones
-		(designation, directive, harness, model, dir, session_id, predecessor, state, activity, started_at)
-		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Directive, d.Harness, d.Model, d.Dir, d.SessionID, d.Predecessor,
+		(designation, directive, harness, model, dir, session_id, predecessor, question, clone_of, state, activity, started_at)
+		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Directive, d.Harness, d.Model, d.Dir, d.SessionID, d.Predecessor, d.Question, d.CloneOf,
 		d.State, d.Activity, d.StartedAt.Format(time.RFC3339))
 	if err != nil {
 		return d, err
@@ -238,6 +267,15 @@ func (s *Store) DroneStarting(designation string) (Drone, error) {
 	}
 	return scanDrone(s.db.QueryRow(`SELECT `+droneColumns+` FROM drones
 		WHERE designation = ? AND state = 'live' AND rex_block = ''`, designation))
+}
+
+// Holder returns the drone that holds a directive: the live one that does
+// its work and receives its mail. A body that answers a question and a
+// drone that handed over hold nothing.
+func (s *Store) Holder(directive string) (Drone, error) {
+	return scanDrone(s.db.QueryRow(`SELECT `+droneColumns+` FROM drones
+		WHERE directive = ? AND state = 'live' AND question = 0 AND activity != 'retiring'
+		ORDER BY id DESC LIMIT 1`, directive))
 }
 
 // Drones lists drones in the order they started. With liveOnly, ended drones

@@ -11,11 +11,14 @@ import (
 const usage = `borg lets one person work through many coding-agent sessions at once.
 
 For the Queen:
-  borg new [--name NAME] [--dir DIR] [--harness HARNESS] [--model MODEL] [WORDS]
+  borg new [--name NAME] [--area AREA] [--dir DIR] [--harness HARNESS] [--model MODEL] [WORDS]
                                start a directive with a drone
-  borg ls                      directives and their drones
+  borg ls                      directives, their drones, and the areas
   borg handover DIRECTIVE      give a directive a fresh body; --replace closes
                                the terminal of a drone that still runs
+  borg budget DIRECTIVE [--depth N] [--bodies N]
+                               show or raise what a directive may start
+  borg presence BLOCK|--none   say which drone's terminal you are in
   borg watch                   the stream of changes
   borg cube add NAME HOME      create a cube, or register an existing home
   borg cube ls                 the cubes
@@ -25,7 +28,16 @@ For the Queen:
 For a drone:
   borg brief                   who it is, its directive and the record
   borg note [-k KIND] TEXT     add to the directive's record
+  borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
+                               hand work to an area
+  borg ask TARGET TEXT         a quick question to an area, a drone or "asker"
+  borg reply [--to N] TEXT     answer a question
+  borg report TEXT             the directive's result, for its asker
+  borg mail                    fetch waiting mail
   borg handover [TEXT]         hand the directive to a fresh body
+
+For both:
+  borg area [NAME]             the areas, or one area's rules
 
 The Queen's commands take --cube NAME and, where it makes sense, --json.
 `
@@ -43,8 +55,16 @@ var commands = map[string]func(e *env, args []string) error{
 	"watch":      cmdWatch,
 	"cube":       cmdCube,
 	"vinculum":   cmdVinculum,
+	"budget":     cmdBudget,
+	"presence":   cmdPresence,
+	"area":       cmdArea,
 	"brief":      cmdBrief,
 	"note":       cmdNote,
+	"request":    cmdRequest,
+	"ask":        cmdAsk,
+	"reply":      cmdReply,
+	"report":     cmdReport,
+	"mail":       cmdMail,
 	"handover":   cmdHandover,
 	"hook":       cmdHook,
 	"drone-exec": cmdDroneExec,

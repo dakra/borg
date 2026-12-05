@@ -22,17 +22,29 @@ import (
 const FirstPrompt = "Run `borg brief` and follow it."
 
 func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest) (api.Started, error) {
-	if req.Harness == "" {
-		req.Harness = "claude"
-	}
-	if _, ok := s.Adapters[req.Harness]; !ok {
-		return api.Started{}, errorf(http.StatusBadRequest, "unknown harness %q", req.Harness)
-	}
 	if !filepath.IsAbs(req.Dir) {
 		return api.Started{}, errorf(http.StatusBadRequest, "the directory %q is not an absolute path", req.Dir)
 	}
 	if info, err := os.Stat(req.Dir); err != nil || !info.IsDir() {
 		return api.Started{}, errorf(http.StatusBadRequest, "%s is not a directory", req.Dir)
+	}
+	if req.Area != "" {
+		area, err := s.Home.Area(req.Area)
+		if err != nil {
+			return api.Started{}, errorf(http.StatusNotFound, "there is no area %q", req.Area)
+		}
+		if req.Harness == "" {
+			req.Harness = area.Harness
+			if req.Model == "" {
+				req.Model = area.Model
+			}
+		}
+	}
+	if req.Harness == "" {
+		req.Harness = "claude"
+	}
+	if _, ok := s.Adapters[req.Harness]; !ok {
+		return api.Started{}, errorf(http.StatusBadRequest, "unknown harness %q", req.Harness)
 	}
 	words := strings.TrimSpace(req.Words)
 	name := req.Name
@@ -49,6 +61,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Name:    name,
 		State:   home.StateOpen,
 		Asker:   home.AskerQueen,
+		Area:    req.Area,
 		Dir:     req.Dir,
 		Harness: req.Harness,
 		Model:   req.Model,
@@ -59,53 +72,138 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	}
 	s.publish("directive.created", d.ID, "", "")
 
-	session, err := s.sessionFor(ctx, c.block, d.Dir)
-	if err != nil {
-		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
-	}
-	drone, err := s.startDrone(ctx, d, "", session)
+	drone, err := s.startDirectiveBody(ctx, d, "", c.block)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
 	return api.Started{Directive: d.ID, Drone: drone.Designation, RexBlock: drone.RexBlock}, nil
 }
 
-// sessionFor picks the Rex session a new tab opens in: the one the caller
-// sits in, or the cube's own when the caller is outside Rex.
-func (s *Server) sessionFor(ctx context.Context, callerBlock, dir string) (string, error) {
+// sessionFor picks the Rex session a directive's drone opens in. The drone
+// of a directive the Queen started opens where she sits, or in the cube's
+// own session when she is outside Rex. Drones of requested directives share
+// one session per top directive.
+func (s *Server) sessionFor(ctx context.Context, d home.Directive, callerBlock string) (session, shell string, err error) {
+	if d.Parent != "" {
+		top, _, err := s.top(d)
+		if err != nil {
+			return "", "", err
+		}
+		return s.droneSession(ctx, top, d.Dir)
+	}
 	if callerBlock != "" {
 		if session, err := s.Rex.SessionOf(ctx, callerBlock); err == nil {
-			return session, nil
+			return session, "", nil
 		}
 	}
-	return s.Rex.EnsureSession(ctx, "borg-"+s.Cube, dir)
+	session, _, err = s.Rex.EnsureSession(ctx, "borg-"+s.Cube, d.Dir)
+	return session, "", err
 }
 
-// startDrone starts a fresh body for a directive as a tab in a Rex session.
-// predecessor names the drone it takes over from, if any.
-func (s *Server) startDrone(ctx context.Context, d home.Directive, predecessor, session string) (store.Drone, error) {
-	adapter, ok := s.Adapters[d.Harness]
-	if !ok {
-		return store.Drone{}, errorf(http.StatusBadRequest, "directive %s names the unknown harness %q", d.ID, d.Harness)
+// droneSession returns the Rex session for the drones the vinculum starts
+// under a top directive, away from the Queen's own: the drones of requested
+// directives, and the bodies that answer questions. shell is the shell tab of
+// a session that was just made; the body that opens the session's first
+// drone tab closes it, so that the session holds nothing but what is put in
+// it.
+func (s *Server) droneSession(ctx context.Context, top home.Directive, dir string) (session, shell string, err error) {
+	return s.Rex.EnsureSession(ctx, "borg-"+s.Cube+"-"+top.ID, dir)
+}
+
+// dropEmptySessions ends the drone sessions that hold no tab any more: Rex
+// holds a limited number of sessions. A tab the Queen opened in one keeps it.
+func (s *Server) dropEmptySessions(ctx context.Context) error {
+	s.bodies.Lock()
+	defer s.bodies.Unlock()
+	sessions, err := s.Rex.Sessions(ctx)
+	if err != nil {
+		return err
 	}
-	drone, err := s.Store.NewDrone("drone", store.Drone{
-		Directive:   d.ID,
-		Harness:     d.Harness,
-		Model:       d.Model,
-		Dir:         d.Dir,
-		SessionID:   adapter.NewSessionID(),
-		Predecessor: predecessor,
-		StartedAt:   s.now(),
+	drones, err := s.Store.Drones(true)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	for _, d := range drones {
+		used[d.RexSession] = true
+	}
+	for _, session := range sessions {
+		id, ours := strings.CutPrefix(session.Label, "borg-"+s.Cube+"-")
+		if !ours || used[session.ID] {
+			continue
+		}
+		if _, err := s.Home.Directive(id); err != nil {
+			continue
+		}
+		if blocks, err := s.Rex.Blocks(ctx, session.ID); err != nil || len(blocks) > 0 {
+			continue
+		}
+		if err := s.Rex.KillSession(ctx, session.ID); err != nil {
+			s.logf("end the session %s: %v", session.Label, err)
+		}
+	}
+	return nil
+}
+
+// body describes a harness session to start.
+type body struct {
+	Directive   string // the directive it holds; for a question, the asker's
+	Prefix      string // of its designation: its area, or "drone"
+	Dir         string
+	Harness     string
+	Model       string
+	Session     string // the Rex session its tab opens in
+	Shell       string // a shell tab to close in that session once the body's tab is open
+	Predecessor string // the drone it takes the directive over from
+
+	Question int64        // the question it answers, if that is all it does
+	CloneOf  *store.Drone // the drone whose conversation it starts from
+}
+
+// startDirectiveBody starts the drone that holds a directive.
+func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, predecessor, callerBlock string) (store.Drone, error) {
+	session, shell, err := s.sessionFor(ctx, d, callerBlock)
+	if err != nil {
+		return store.Drone{}, err
+	}
+	prefix := d.Area
+	if prefix == "" {
+		prefix = "drone"
+	}
+	return s.startBody(ctx, body{
+		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Harness: d.Harness, Model: d.Model,
+		Session: session, Shell: shell, Predecessor: predecessor,
 	})
+}
+
+// startBody starts a harness session as a tab in a Rex session.
+func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
+	adapter, ok := s.Adapters[b.Harness]
+	if !ok {
+		return store.Drone{}, errorf(http.StatusBadRequest, "unknown harness %q", b.Harness)
+	}
+	if err := adapter.Prepare(); err != nil {
+		return store.Drone{}, fmt.Errorf("prepare %s: %w", b.Harness, err)
+	}
+	start := harness.Start{Model: b.Model, SessionID: adapter.NewSessionID(), Dir: b.Dir, Prompt: FirstPrompt}
+	row := store.Drone{
+		Directive:   b.Directive,
+		Harness:     b.Harness,
+		Model:       b.Model,
+		Dir:         b.Dir,
+		SessionID:   start.SessionID,
+		Predecessor: b.Predecessor,
+		Question:    b.Question,
+		StartedAt:   s.now(),
+	}
+	if b.CloneOf != nil {
+		row.CloneOf, start.CloneOf = b.CloneOf.Designation, b.CloneOf.SessionID
+	}
+	drone, err := s.Store.NewDrone(b.Prefix, row)
 	if err != nil {
 		return drone, err
 	}
-	argv := append([]string{s.BorgBin, "drone-exec", "--"}, adapter.Argv(harness.Start{
-		Model:     d.Model,
-		SessionID: drone.SessionID,
-		Name:      drone.Designation,
-		Prompt:    FirstPrompt,
-	})...)
+	start.Name = drone.Designation
 	env := map[string]string{
 		"BORG_SOCKET": s.Socket,
 		"BORG_CUBE":   s.Cube,
@@ -113,41 +211,58 @@ func (s *Server) startDrone(ctx context.Context, d home.Directive, predecessor, 
 	}
 	maps.Copy(env, s.DroneEnv)
 	block, err := s.Rex.Start(ctx, rex.StartOptions{
-		Session: session,
-		Dir:     d.Dir,
+		Session: b.Session,
+		Dir:     b.Dir,
 		Label:   drone.Designation,
 		Env:     env,
-		Argv:    argv,
+		Argv:    append([]string{s.BorgBin, "drone-exec", "--"}, adapter.Argv(start)...),
 	})
+	if b.Shell != "" {
+		if cerr := s.Rex.Close(ctx, b.Session, b.Shell); cerr != nil {
+			s.logf("close the shell tab %s: %v", b.Shell, cerr)
+		}
+	}
+	// A body that never ran has not left its question unanswered: the
+	// caller says what becomes of the question.
 	if err != nil {
-		s.end(drone, "its terminal did not start")
+		s.ended(drone, "its terminal did not start")
 		return drone, err
 	}
-	if err := s.Store.Attach(drone.Designation, session, block); err != nil {
+	if err := s.Store.Attach(drone.Designation, b.Session, block); err != nil {
 		// A tab the vinculum cannot find again must not stay open.
-		if cerr := s.Rex.Close(ctx, session, block); cerr != nil {
+		if cerr := s.Rex.Close(ctx, b.Session, block); cerr != nil {
 			s.logf("close %s: %v", block, cerr)
 		}
-		s.end(drone, "its terminal could not be recorded")
+		s.ended(drone, "its terminal could not be recorded")
 		return drone, err
 	}
-	drone.RexSession, drone.RexBlock = session, block
-	s.publish("drone.started", d.ID, drone.Designation, "")
-	s.logf("%s started for %s in %s", drone.Designation, d.ID, block)
+	drone.RexSession, drone.RexBlock = b.Session, block
+	s.publish("drone.started", b.Directive, drone.Designation, "")
+	s.logf("%s started for %s in %s", drone.Designation, b.Directive, block)
 	return drone, nil
 }
 
-// end marks a drone as ended and tells the watchers why.
+// end marks a drone as ended and tells the watchers why. The question of a
+// body that ends without answering is answered for it.
 func (s *Server) end(d store.Drone, why string) {
+	if s.ended(d, why) && d.Question != 0 {
+		s.answerFor(d, "ended: "+why)
+	}
+}
+
+// ended marks a drone as ended and tells the watchers why. It reports
+// whether the drone was live until now.
+func (s *Server) ended(d store.Drone, why string) bool {
 	ended, err := s.Store.End(d.Designation, s.now())
 	if err != nil {
 		s.logf("end %s: %v", d.Designation, err)
 	}
 	if !ended {
-		return
+		return false
 	}
 	s.publish("drone.ended", d.Directive, d.Designation, why)
 	s.logf("%s ended: %s", d.Designation, why)
+	return true
 }
 
 // handover gives a directive a fresh body. A drone hands over its own
@@ -178,7 +293,7 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 	predecessor := ""
 	var running []store.Drone
 	for _, old := range drones {
-		if old.Directive != d.ID {
+		if old.Directive != d.ID || old.Question != 0 {
 			continue
 		}
 		predecessor = old.Designation
@@ -197,11 +312,7 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 		}
 		s.end(old, "the Queen handed the directive over")
 	}
-	session, err := s.sessionFor(ctx, c.block, d.Dir)
-	if err != nil {
-		return api.Started{}, err
-	}
-	fresh, err := s.startDrone(ctx, d, predecessor, session)
+	fresh, err := s.startDirectiveBody(ctx, d, predecessor, c.block)
 	if err != nil {
 		return api.Started{}, err
 	}
@@ -213,6 +324,9 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	old, err := s.Store.Drone(designation)
 	if err != nil {
 		return api.Started{}, err
+	}
+	if old.Question != 0 {
+		return api.Started{}, errorf(http.StatusBadRequest, "a body that answers a question has nothing to hand over")
 	}
 	if old.State != store.StateLive || old.Activity == store.ActivityRetiring {
 		return api.Started{}, errorf(http.StatusConflict, "%s has already handed over", old.Designation)
@@ -226,7 +340,11 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 			return api.Started{}, err
 		}
 	}
-	fresh, err := s.startDrone(ctx, d, old.Designation, old.RexSession)
+	prefix, _, _ := cutLast(old.Designation, "-")
+	fresh, err := s.startBody(ctx, body{
+		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Harness: d.Harness, Model: d.Model,
+		Session: old.RexSession, Predecessor: old.Designation,
+	})
 	if err != nil {
 		return api.Started{}, err
 	}
@@ -243,9 +361,10 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	}, nil
 }
 
-// retireAfter closes a retiring drone's tab after a delay. A later call for
-// the same drone replaces an earlier one: the end of its last turn replaces
-// the timeout that waits for that turn.
+// retireAfter closes the tab of a drone that is done, after a delay: one
+// that handed over, or one that answered the question it was started for. A
+// later call for the same drone replaces an earlier one: the end of its last
+// turn replaces the timeout that waits for that turn.
 func (s *Server) retireAfter(d store.Drone, delay time.Duration) {
 	s.retireMu.Lock()
 	defer s.retireMu.Unlock()
@@ -273,12 +392,12 @@ func (s *Server) retireAfter(d store.Drone, delay time.Duration) {
 			s.logf("close %s: %v", d.Designation, err)
 			return
 		}
-		s.end(current, "handed over")
+		s.end(current, "retired")
 	})
 	s.retiring[d.Designation] = timer
 }
 
-// resumeRetiring closes the tabs of drones that handed over before the
+// resumeRetiring closes the tabs of drones that were done before the
 // vinculum last stopped.
 func (s *Server) resumeRetiring() {
 	drones, err := s.Store.Drones(true)
@@ -315,9 +434,16 @@ func (s *Server) reconcile(ctx context.Context) error {
 }
 
 func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, error) {
-	out := api.Listing{Cube: s.Cube, Directives: []api.Directive{}}
+	out := api.Listing{Cube: s.Cube, Directives: []api.Directive{}, Areas: []api.Area{}}
 	if err := s.reconcile(ctx); err != nil {
 		s.logf("reconcile: %v", err)
+	}
+	areas, err := s.Home.Areas()
+	if err != nil {
+		return out, err
+	}
+	for _, a := range areas {
+		out.Areas = append(out.Areas, api.Area{Name: a.Name, Description: a.Description})
 	}
 	directives, err := s.Home.Directives()
 	if err != nil {
@@ -327,36 +453,65 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 	if err != nil {
 		return out, err
 	}
+
+	known := map[string]bool{}
+	children := map[string][]home.Directive{}
 	for _, d := range directives {
-		entry := api.Directive{
-			ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Dir: d.Dir, Created: d.Created,
-			Drones: []api.Drone{},
-		}
-		for _, dr := range drones {
-			if dr.Directive != d.ID {
-				continue
-			}
-			status, err := s.Rex.Status(ctx, dr.RexSession, dr.RexBlock)
-			if err != nil {
-				s.logf("status %s: %v", dr.Designation, err)
-			}
-			detail := ""
-			if status.State == rex.StatusBlocked {
-				detail = status.Msg
-			}
-			entry.Drones = append(entry.Drones, api.Drone{
-				Designation:  dr.Designation,
-				Harness:      dr.Harness,
-				Model:        dr.Model,
-				Activity:     dr.Activity,
-				Status:       status.State,
-				StatusDetail: detail,
-				RexSession:   dr.RexSession,
-				RexBlock:     dr.RexBlock,
-				StartedAt:    dr.StartedAt,
-			})
-		}
-		out.Directives = append(out.Directives, entry)
+		known[d.ID] = true
 	}
+	for _, d := range directives {
+		parent := d.Parent
+		if !known[parent] {
+			parent = "" // a directive whose parent is lost is listed at the top
+		}
+		children[parent] = append(children[parent], d)
+	}
+	var add func(parent string, depth int)
+	add = func(parent string, depth int) {
+		for _, d := range children[parent] {
+			entry := api.Directive{
+				ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Parent: d.Parent, Depth: depth,
+				Area: d.Area, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Created: d.Created,
+				Drones: []api.Drone{},
+			}
+			if waiting, err := s.Store.Waiting(d.ID); err == nil {
+				entry.Waiting = len(waiting)
+			}
+			for _, dr := range drones {
+				if dr.Directive == d.ID {
+					entry.Drones = append(entry.Drones, s.listed(ctx, dr))
+				}
+			}
+			out.Directives = append(out.Directives, entry)
+			add(d.ID, depth+1)
+		}
+	}
+	add("", 1)
 	return out, nil
+}
+
+// listed describes a live drone for a listing, with what its harness
+// reports to Rex.
+func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
+	status, err := s.Rex.Status(ctx, dr.RexSession, dr.RexBlock)
+	if err != nil {
+		s.logf("status %s: %v", dr.Designation, err)
+	}
+	detail := ""
+	if status.State == rex.StatusBlocked {
+		detail = status.Msg
+	}
+	return api.Drone{
+		Designation:  dr.Designation,
+		Harness:      dr.Harness,
+		Model:        dr.Model,
+		Question:     dr.Question,
+		CloneOf:      dr.CloneOf,
+		Activity:     dr.Activity,
+		Status:       status.State,
+		StatusDetail: detail,
+		RexSession:   dr.RexSession,
+		RexBlock:     dr.RexBlock,
+		StartedAt:    dr.StartedAt,
+	}
 }

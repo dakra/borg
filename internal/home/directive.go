@@ -18,6 +18,10 @@ import (
 // Directive states.
 const (
 	StateOpen = "open"
+	// StateDelivered is a directive whose drone has reported its result.
+	StateDelivered = "delivered"
+	// StateClosed is a directive that is over.
+	StateClosed = "closed"
 	// StateUnreadable is listed for a directive whose directive.md cannot
 	// be read; it is never written.
 	StateUnreadable = "unreadable"
@@ -31,14 +35,32 @@ type Directive struct {
 	// ID is the directive's directory name: the date it was created and its name.
 	ID string `toml:"-"`
 
-	Name    string    `toml:"name"`
-	State   string    `toml:"state"`
-	Asker   string    `toml:"asker"`
-	Dir     string    `toml:"dir"` // where its drones work
-	Harness string    `toml:"harness"`
-	Model   string    `toml:"model,omitempty"`
-	Created time.Time `toml:"created"`
+	Name  string `toml:"name"`
+	State string `toml:"state"`
+	// Asker is who the directive's drone answers to: "queen", or the
+	// designation of the drone that requested it.
+	Asker string `toml:"asker"`
+	// Parent is the directive this one was requested from; empty for a
+	// directive the Queen started.
+	Parent string `toml:"parent,omitempty"`
+	Area   string `toml:"area,omitempty"`
+	// Workspace is what a requested directive works in: a worktree of its
+	// own, the asker's tree shared, or none for work that changes no files.
+	Workspace string    `toml:"workspace,omitempty"`
+	Branch    string    `toml:"branch,omitempty"` // of its worktree
+	Dir       string    `toml:"dir"`              // where its drones work
+	Harness   string    `toml:"harness"`
+	Model     string    `toml:"model,omitempty"`
+	Budget    *Budget   `toml:"budget,omitempty"` // on a top directive, over the cube's
+	Created   time.Time `toml:"created"`
 }
+
+// Workspaces a request can name.
+const (
+	WorkspaceWorktree = "worktree"
+	WorkspaceShared   = "shared"
+	WorkspaceNone     = "none"
+)
 
 const fence = "+++"
 
@@ -90,7 +112,7 @@ func directiveFile(id string) string { return "directives/" + id + "/directive.m
 func recordFile(id string) string    { return "directives/" + id + "/record.md" }
 
 // CreateDirective makes a directive's directory with its header and, when
-// words is not empty, the Queen's first words. d.Name must be set; the ID is
+// words is not empty, its asker's first words. d.Name must be set; the ID is
 // derived from it and the creation date.
 func (h *Home) CreateDirective(d Directive, words string) (Directive, error) {
 	h.mu.Lock()
@@ -115,7 +137,11 @@ func (h *Home) CreateDirective(d Directive, words string) (Directive, error) {
 
 	body := ""
 	if words != "" {
-		body = entry(d.Created, "Queen", words)
+		who := d.Asker
+		if who == AskerQueen {
+			who = "Queen"
+		}
+		body = entry(d.Created, who, words)
 	}
 	content, err := joinHeader(d, body)
 	if err != nil {
@@ -151,6 +177,26 @@ func (h *Home) readDirective(id string) (Directive, string, error) {
 	}
 	d.ID = id
 	return d, body, nil
+}
+
+// UpdateDirective changes a directive's header. what says what changed, for
+// the commit.
+func (h *Home) UpdateDirective(id, what string, change func(*Directive)) (Directive, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d, body, err := h.readDirective(id)
+	if err != nil {
+		return d, err
+	}
+	change(&d)
+	content, err := joinHeader(d, body)
+	if err != nil {
+		return d, err
+	}
+	if err := h.write(directiveFile(id), content); err != nil {
+		return d, err
+	}
+	return d, h.commit("Directive " + id + ": " + what)
 }
 
 // Directives lists every directive, oldest first. A directive whose file
@@ -235,7 +281,8 @@ func (h *Home) AppendWords(id, to, words string, at time.Time) error {
 	return h.commit("Directive " + id + ": the Queen's words")
 }
 
-// Words returns everything the Queen said in a directive, with times.
+// Words returns everything a directive's asker and the Queen said in it,
+// with times.
 func (h *Home) Words(id string) (string, error) {
 	_, body, err := h.readDirective(id)
 	return strings.TrimSpace(body), err

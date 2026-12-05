@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -57,6 +59,152 @@ func cmdNote(e *env, args []string) error {
 		return err
 	}
 	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
+func cmdArea(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 1 {
+		return errors.New("usage: borg area [NAME]")
+	}
+	var req api.AreaRequest
+	if len(rest) == 1 {
+		req.Name = rest[0]
+	}
+	wait := queenWait
+	if inDrone() {
+		wait = droneWait
+	}
+	c, err := connect(*cube, wait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", "/v1/area", req, &t); err != nil {
+		return err
+	}
+	fmt.Fprint(e.stdout, t.Text)
+	return nil
+}
+
+func cmdRequest(e *env, args []string) error {
+	o := newOpts()
+	workspace := o.str("workspace", "w")
+	name := o.str("name", "n")
+	dir := o.str("dir", "d")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT")
+	}
+	text, err := textFrom(rest[1:], e.stdin)
+	if err != nil {
+		return err
+	}
+	if *dir != "" {
+		if *dir, err = filepath.Abs(*dir); err != nil {
+			return err
+		}
+	}
+	c, err := connect("", droneWait)
+	if err != nil {
+		return err
+	}
+	var started api.Started
+	req := api.RequestRequest{Area: rest[0], Name: *name, Text: text, Workspace: *workspace, Dir: *dir}
+	if err := c.call(context.Background(), "POST", "/v1/request", req, &started); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, started.Text)
+	return nil
+}
+
+func cmdAsk(e *env, args []string) error {
+	o := newOpts()
+	wait := o.str("wait")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: borg ask TARGET TEXT, where TARGET is an area, a drone or `asker`")
+	}
+	req := api.AskRequest{Target: rest[0]}
+	if req.Text, err = textFrom(rest[1:], e.stdin); err != nil {
+		return err
+	}
+	if *wait != "" {
+		if req.Wait, err = strconv.Atoi(*wait); err != nil {
+			return fmt.Errorf("--wait %q: give a number of seconds", *wait)
+		}
+	}
+	c, err := connect("", droneWait)
+	if err != nil {
+		return err
+	}
+	var a api.Asked
+	if err := c.call(context.Background(), "POST", "/v1/ask", req, &a); err != nil {
+		return err
+	}
+	if a.Answered {
+		fmt.Fprintf(e.stdout, "%s answers:\n\n%s\n", a.By, a.Answer)
+	} else {
+		fmt.Fprintf(e.stdout, "No answer yet to question %d. It arrives as mail: go on with other work, or end your turn and you are woken.\n", a.Question)
+	}
+	return nil
+}
+
+// cmdReply answers a question: the one --to names, or the only one that
+// can be meant.
+func cmdReply(e *env, args []string) error {
+	o := newOpts()
+	to := o.str("to")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	var req api.ReplyRequest
+	if *to != "" {
+		if req.Question, err = strconv.ParseInt(*to, 10, 64); err != nil || req.Question < 1 {
+			return fmt.Errorf("--to %q: give the number of the question", *to)
+		}
+	}
+	if req.Text, err = textFrom(rest, e.stdin); err != nil {
+		return err
+	}
+	return droneText(e, "/v1/reply", req)
+}
+
+func cmdReport(e *env, args []string) error {
+	text, err := textFrom(args, e.stdin)
+	if err != nil {
+		return err
+	}
+	return droneText(e, "/v1/report", api.ReportRequest{Text: text})
+}
+
+func cmdMail(e *env, args []string) error {
+	return droneText(e, "/v1/mail", nil)
+}
+
+// droneText sends a drone's request and prints the prose that answers it.
+func droneText(e *env, path string, req any) error {
+	c, err := connect("", droneWait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", path, req, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, strings.TrimRight(t.Text, "\n"))
 	return nil
 }
 

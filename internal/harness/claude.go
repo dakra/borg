@@ -5,7 +5,9 @@ import "encoding/json"
 // Claude is the adapter for Claude Code.
 type Claude struct{}
 
+func (Claude) Prepare() error       { return nil }
 func (Claude) NewSessionID() string { return uuid() }
+func (Claude) CanClone() bool       { return true }
 
 // claudeHooks maps Claude Code's hook names to borg's events.
 var claudeHooks = map[string]string{
@@ -32,10 +34,14 @@ func (Claude) Argv(s Start) []string {
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
-	return append(argv,
+	argv = append(argv,
 		"--dangerously-skip-permissions",
 		"--strict-mcp-config", "--no-chrome",
-		"--settings", string(settings),
+		"--settings", string(settings))
+	if s.CloneOf != "" {
+		argv = append(argv, "--resume", s.CloneOf, "--fork-session")
+	}
+	return append(argv,
 		"--session-id", s.SessionID,
 		"--name", s.Name,
 		s.Prompt)

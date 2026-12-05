@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ func cmdNew(e *env, args []string) error {
 	dir := o.str("dir", "d")
 	model := o.str("model", "m")
 	harness := o.str("harness")
+	area := o.str("area", "a")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
 	if err != nil {
@@ -55,7 +57,7 @@ func cmdNew(e *env, args []string) error {
 		return err
 	}
 	var started api.Started
-	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model}
+	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model, Area: *area}
 	if err := c.call(context.Background(), "POST", "/v1/new", req, &started); err != nil {
 		return err
 	}
@@ -89,9 +91,20 @@ func cmdLs(e *env, args []string) error {
 		fmt.Fprintln(e.stdout, "  no directives")
 	}
 	for _, d := range l.Directives {
-		fmt.Fprintf(e.stdout, "\n%s  %s  %s\n", d.ID, d.State, d.Dir)
+		indent := strings.Repeat("    ", d.Depth-1)
+		if d.Depth == 1 {
+			fmt.Fprintln(e.stdout)
+		}
+		line := fmt.Sprintf("%s%s  %s  %s", indent, d.ID, d.State, d.Dir)
+		if d.Workspace != "" {
+			line += "  (" + d.Workspace + ")"
+		}
+		if d.Waiting > 0 {
+			line += fmt.Sprintf("  mail waiting: %d", d.Waiting)
+		}
+		fmt.Fprintln(e.stdout, line)
 		if len(d.Drones) == 0 {
-			fmt.Fprintln(e.stdout, "  no drone")
+			fmt.Fprintln(e.stdout, indent+"  no drone")
 		}
 		for _, dr := range d.Drones {
 			status := dr.Status
@@ -105,8 +118,81 @@ func cmdLs(e *env, args []string) error {
 			if model == "" {
 				model = "default"
 			}
-			fmt.Fprintf(e.stdout, "  %-12s %s/%s  %s (rex: %s)\n", dr.Designation, dr.Harness, model, dr.Activity, status)
+			what := dr.Activity
+			switch {
+			case dr.CloneOf != "":
+				what += fmt.Sprintf(", clone of %s for question %d", dr.CloneOf, dr.Question)
+			case dr.Question != 0:
+				what += fmt.Sprintf(", for question %d", dr.Question)
+			}
+			fmt.Fprintf(e.stdout, "%s  %-14s %s/%s  %s (rex: %s)\n", indent, dr.Designation, dr.Harness, model, what, status)
 		}
+	}
+	if len(l.Areas) > 0 {
+		fmt.Fprintln(e.stdout, "\nareas")
+		for _, a := range l.Areas {
+			fmt.Fprintf(e.stdout, "  %-14s %s\n", a.Name, a.Description)
+		}
+	}
+	return nil
+}
+
+func cmdBudget(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	depth := o.str("depth")
+	bodies := o.str("bodies")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errors.New("usage: borg budget DIRECTIVE [--depth N] [--bodies N]")
+	}
+	req := api.BudgetRequest{Directive: rest[0]}
+	for flag, into := range map[*string]*int{depth: &req.Depth, bodies: &req.Bodies} {
+		if *flag == "" {
+			continue
+		}
+		if *into, err = strconv.Atoi(*flag); err != nil || *into < 1 {
+			return fmt.Errorf("%q is not a limit: give a number from 1 up", *flag)
+		}
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", "/v1/budget", req, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
+// cmdPresence tells every cube whose vinculum runs which terminal the Queen
+// is in. It starts no vinculum and fails for none that is down: an editor
+// calls it on every change of window.
+func cmdPresence(e *env, args []string) error {
+	if inDrone() {
+		return errQueenOnly
+	}
+	if len(args) != 1 {
+		return errors.New("usage: borg presence BLOCK|--none")
+	}
+	block := args[0]
+	if block == "--none" {
+		block = ""
+	}
+	reg, err := cubes.Load()
+	if err != nil {
+		return err
+	}
+	for _, name := range reg.Names() {
+		c := newClient(cubes.SocketPath(reg.Cubes[name].Home))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = c.call(ctx, "POST", "/v1/presence", api.PresenceRequest{Block: block}, nil)
+		cancel()
 	}
 	return nil
 }

@@ -30,8 +30,12 @@ type Terminals interface {
 	Start(ctx context.Context, o rex.StartOptions) (block string, err error)
 	LiveBlocks(ctx context.Context) (map[string]bool, error)
 	SessionOf(ctx context.Context, block string) (string, error)
-	EnsureSession(ctx context.Context, label, dir string) (string, error)
+	EnsureSession(ctx context.Context, label, dir string) (session, shell string, err error)
+	Sessions(ctx context.Context) ([]rex.Session, error)
+	Blocks(ctx context.Context, session string) ([]string, error)
+	KillSession(ctx context.Context, session string) error
 	Status(ctx context.Context, session, block string) (rex.Status, error)
+	Paste(ctx context.Context, session, block, text string) error
 	Close(ctx context.Context, session, block string) error
 }
 
@@ -50,14 +54,27 @@ type Server struct {
 
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-	// RetireAfter is how long the tab of a drone that handed over stays
-	// open after its last turn, or after a restart of the vinculum.
-	// RetireTimeout closes the tab when that turn never ends.
+	// RetireAfter is how long the tab of a drone that is done stays open
+	// after its last turn, or after a restart of the vinculum: a drone
+	// that handed over, or one that answered the question it was started
+	// for. RetireTimeout closes the tab when that turn never ends.
 	RetireAfter   time.Duration
 	RetireTimeout time.Duration
 	// ReconcileEvery is how often drones are compared with the live Rex
 	// blocks. Zero turns the periodic check off.
 	ReconcileEvery time.Duration
+	// DeliverEvery is how often waiting mail is offered to drones at rest.
+	// Zero turns the periodic offer off.
+	DeliverEvery time.Duration
+	// WakeRetry is how long a wake gets to deliver mail before the wake
+	// line is typed again. After WakeTries wakes the mail is reported as
+	// stuck.
+	WakeRetry time.Duration
+	WakeTries int
+	// PresenceFor is how long a report of where the Queen is holds.
+	PresenceFor time.Duration
+	// AskWait is the longest `borg ask` waits for an answer.
+	AskWait time.Duration
 
 	bus  bus
 	stop context.CancelFunc
@@ -66,8 +83,17 @@ type Server struct {
 	retiring map[string]*time.Timer // by designation: closes the drone's tab
 
 	// bodies serialises every change of which drones a directive has, so
-	// two hand overs of one directive cannot both start a body.
+	// two hand overs of one directive cannot both start a body, and two
+	// requests cannot both take the last place in a budget.
 	bodies sync.Mutex
+
+	// background counts the deliveries that run on their own.
+	background sync.WaitGroup
+
+	mailMu  sync.Mutex
+	wakes   map[string]*wake        // by directive: the wakes typed for its waiting mail
+	waiters map[int64]chan struct{} // by question: closed when its answer arrives
+	nudged  map[string]bool         // by designation: bodies reminded to answer their question
 }
 
 func (s *Server) now() time.Time {
@@ -87,6 +113,7 @@ func (s *Server) logf(format string, args ...any) {
 type caller struct {
 	block string
 	drone *store.Drone
+	gone  <-chan struct{} // closed when the caller no longer waits for the answer
 }
 
 // httpError is an error with the HTTP status it is answered with.
@@ -112,7 +139,7 @@ const (
 // not theirs. A drone is known by its block, or by its designation while its
 // terminal is being started.
 func (s *Server) identify(r *http.Request, who int) (caller, error) {
-	c := caller{block: r.Header.Get(api.BlockHeader)}
+	c := caller{block: r.Header.Get(api.BlockHeader), gone: r.Context().Done()}
 	d, err := s.Store.DroneByBlock(c.block)
 	if errors.Is(err, store.ErrNoDrone) {
 		d, err = s.Store.DroneStarting(r.Header.Get(api.DroneHeader))
@@ -126,6 +153,9 @@ func (s *Server) identify(r *http.Request, who int) (caller, error) {
 	switch {
 	case who == queenOnly && c.drone != nil:
 		return c, errorf(http.StatusForbidden, "this command is the Queen's; %s cannot run it", c.drone.Designation)
+	case who == queenOnly && r.Header.Get(api.DroneHeader) != "":
+		// The terminal of a drone that has ended is still not hers.
+		return c, errorf(http.StatusForbidden, "this command is the Queen's, and this is the terminal of the drone %s", r.Header.Get(api.DroneHeader))
 	case who == droneOnly && c.drone == nil:
 		return c, errorf(http.StatusForbidden, "this command is for drones; this terminal is not one")
 	}
@@ -187,12 +217,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/note", handle(s, droneOnly, s.note))
 	mux.HandleFunc("POST /v1/handover", handle(s, anyone, s.handover))
 	mux.HandleFunc("POST /v1/hook", handle(s, anyone, s.hook))
+	mux.HandleFunc("POST /v1/area", handle(s, anyone, s.area))
+	mux.HandleFunc("POST /v1/request", handle(s, droneOnly, s.request))
+	mux.HandleFunc("POST /v1/report", handle(s, droneOnly, s.report))
+	mux.HandleFunc("POST /v1/ask", handle(s, droneOnly, s.ask))
+	mux.HandleFunc("POST /v1/reply", handle(s, droneOnly, s.reply))
+	mux.HandleFunc("POST /v1/mail", handle(s, droneOnly, s.mail))
+	mux.HandleFunc("POST /v1/presence", handle(s, queenOnly, s.presence))
+	mux.HandleFunc("POST /v1/budget", handle(s, queenOnly, s.budget))
 	return mux
 }
 
 // Serve answers requests on the listener until ctx is cancelled or a stop is
-// requested. Alongside, it brings the drones it remembers in line with Rex:
-// once at the start, then every ReconcileEvery.
+// requested. Alongside, it brings the drones it remembers in line with Rex,
+// once at the start and then every ReconcileEvery, and offers waiting mail
+// every DeliverEvery.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
@@ -207,7 +246,11 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	s.resumeRetiring()
 	go func() {
 		check := func() {
-			if err := s.reconcile(ctx); err != nil && ctx.Err() == nil {
+			err := s.reconcile(ctx)
+			if err == nil {
+				err = s.dropEmptySessions(ctx)
+			}
+			if err != nil && ctx.Err() == nil {
 				s.logf("reconcile: %v", err)
 			}
 		}
@@ -226,6 +269,21 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 			}
 		}
 	}()
+
+	if s.DeliverEvery > 0 {
+		go func() {
+			t := time.NewTicker(s.DeliverEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					s.deliverAll(ctx)
+				}
+			}
+		}()
+	}
 
 	// Streams end with ctx, so a watcher does not hold up the shutdown.
 	srv := &http.Server{Handler: s.Handler(), BaseContext: func(net.Listener) context.Context { return ctx }}

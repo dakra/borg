@@ -186,3 +186,19 @@ func TestTheQueensLocalCommandsAreRefusedInADrone(t *testing.T) {
 		t.Error("a drone created a cube")
 	}
 }
+
+func TestASecondVinculumYieldsToOneThatAnswers(t *testing.T) {
+	w := newWorld(t)
+	w.must(w.queen("ls"))
+	began := time.Now()
+	out, err := w.queen("vinculum").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "already runs") {
+		t.Errorf("a second vinculum ended with %v: %s", err, out)
+	}
+	if took := time.Since(began); took > lockWait-500*time.Millisecond {
+		t.Errorf("a second vinculum took %v to yield", took)
+	}
+	if !w.running() {
+		t.Error("the first vinculum is gone")
+	}
+}

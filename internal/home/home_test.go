@@ -206,3 +206,94 @@ func TestSplitHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestAreas(t *testing.T) {
+	h := newHome(t)
+	if areas, err := h.Areas(); err != nil || len(areas) != 0 {
+		t.Fatalf("Areas() of a new cube = %+v, %v", areas, err)
+	}
+	write := func(name, content string) {
+		t.Helper()
+		os.MkdirAll(h.Path("areas", name), 0o755)
+		if err := os.WriteFile(h.Path("areas", name, "area.md"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("backend", "+++\ndescription = \"The API\"\nprojects = [\"/src/api\", \"/src/lib\"]\nharness = \"agy\"\nmodel = \"m\"\nworktrees = \"/wt\"\n+++\n\nRun one migration at a time.\n")
+	write("frontend", "+++\ndescription = \"The web client\"\n+++\n")
+	write("broken", "no header")
+	os.MkdirAll(h.Path("areas", "empty"), 0o755)
+
+	a, err := h.Area("backend")
+	want := Area{Name: "backend", Description: "The API", Projects: []string{"/src/api", "/src/lib"}, Harness: "agy", Model: "m", Worktrees: "/wt", Body: "Run one migration at a time."}
+	if err != nil || a.Name != want.Name || a.Description != want.Description || len(a.Projects) != 2 ||
+		a.Harness != want.Harness || a.Model != want.Model || a.Worktrees != want.Worktrees || a.Body != want.Body {
+		t.Errorf("Area = %+v, %v", a, err)
+	}
+	// Directories are absolute, and ~/ stands for the home directory.
+	t.Setenv("HOME", "/home/queen")
+	write("tilde", "+++\ndescription = \"x\"\nprojects = [\"~/src/api/\"]\nworktrees = \"~/wt\"\n+++\n")
+	if a, err := h.Area("tilde"); err != nil || a.Projects[0] != "/home/queen/src/api" || a.Worktrees != "/home/queen/wt" {
+		t.Errorf("an area with ~/ paths = %+v, %v", a, err)
+	}
+	for name, header := range map[string]string{"relproject": `projects = ["src/api"]`, "relworktrees": `worktrees = "wt"`} {
+		write(name, "+++\ndescription = \"x\"\n"+header+"\n+++\n")
+		if _, err := h.Area(name); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+			t.Errorf("an area with %s = %v", header, err)
+		}
+		os.RemoveAll(h.Path("areas", name))
+	}
+	os.RemoveAll(h.Path("areas", "tilde"))
+
+	for _, name := range []string{"missing", "empty", "", "../directives", "Back End"} {
+		if _, err := h.Area(name); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Area(%q) = %v", name, err)
+		}
+	}
+	areas, err := h.Areas()
+	if err != nil || len(areas) != 3 || areas[0].Name != "backend" || areas[2].Name != "frontend" ||
+		!strings.HasPrefix(areas[1].Description, "unreadable: ") {
+		t.Errorf("Areas() = %+v, %v", areas, err)
+	}
+}
+
+func TestUpdateDirectiveKeepsTheWords(t *testing.T) {
+	h := newHome(t)
+	words := "Do it.\n\n+++\nstill her words"
+	d, err := h.CreateDirective(Directive{Name: "x", State: StateOpen, Asker: "drone-1", Parent: "2026-12-01-top", Area: "backend",
+		Workspace: WorkspaceWorktree, Dir: "/w", Harness: "claude", Created: at}, words)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := h.Words(d.ID); !strings.Contains(body, at.Format(time.RFC3339)+" drone-1\n") {
+		t.Errorf("a requested directive's words are not its asker's:\n%s", body)
+	}
+	got, err := h.UpdateDirective(d.ID, "its worktree", func(d *Directive) {
+		d.Dir, d.Branch, d.State = "/wt/x", "borg/x", StateDelivered
+		d.Budget = &Budget{Bodies: 9}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, _ := h.Directive(d.ID)
+	if read.Dir != "/wt/x" || read.Branch != "borg/x" || read.State != StateDelivered || read.Parent != "2026-12-01-top" ||
+		read.Area != "backend" || read.Workspace != WorkspaceWorktree || read.Budget == nil || read.Budget.Bodies != 9 || got.Dir != read.Dir {
+		t.Errorf("the updated directive reads as %+v", read)
+	}
+	if body, _ := h.Words(d.ID); !strings.Contains(body, words) {
+		t.Errorf("the words changed:\n%s", body)
+	}
+	if _, err := h.UpdateDirective("2026-01-01-missing", "x", func(*Directive) {}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("UpdateDirective of nothing = %v", err)
+	}
+}
+
+func TestBudgetOver(t *testing.T) {
+	var none *Budget
+	if got := none.Over(DefaultBudget); got != DefaultBudget {
+		t.Errorf("no budget over the default = %+v", got)
+	}
+	if got := (&Budget{Bodies: 9}).Over(DefaultBudget); got != (Budget{Depth: 3, Bodies: 9}) {
+		t.Errorf("a budget that sets only bodies = %+v", got)
+	}
+}

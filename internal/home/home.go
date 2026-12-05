@@ -32,6 +32,35 @@ type Home struct {
 // Cube is the content of cube.toml.
 type Cube struct {
 	Name string `toml:"name"`
+	// Budget is the ceiling of every top directive that sets none itself.
+	Budget *Budget `toml:"budget,omitempty"`
+}
+
+// Budget is a ceiling on what one top directive may start.
+type Budget struct {
+	// Depth is how many directives deep requests may go, the top one
+	// counted.
+	Depth int `toml:"depth,omitempty"`
+	// Bodies is how many drones may run at once for the top directive and
+	// everything requested under it.
+	Bodies int `toml:"bodies,omitempty"`
+}
+
+// DefaultBudget applies where neither the directive nor the cube sets one.
+var DefaultBudget = Budget{Depth: 3, Bodies: 6}
+
+// Over returns b with every limit it leaves open taken from base.
+func (b *Budget) Over(base Budget) Budget {
+	if b == nil {
+		return base
+	}
+	if b.Depth > 0 {
+		base.Depth = b.Depth
+	}
+	if b.Bodies > 0 {
+		base.Bodies = b.Bodies
+	}
+	return base
 }
 
 // Create makes a new cube home at dir and commits its first files. dir must

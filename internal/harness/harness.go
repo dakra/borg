@@ -13,7 +13,11 @@ type Start struct {
 	Model     string // empty for the harness's default
 	SessionID string // from NewSessionID
 	Name      string // shown by the harness; the drone's designation
+	Dir       string // the directory the session works in
 	Prompt    string // the first prompt
+	// CloneOf is the session whose conversation the new one starts from;
+	// empty for a fresh session.
+	CloneOf string
 }
 
 // Hook events, named the same for every harness.
@@ -44,21 +48,33 @@ type Answer struct {
 
 // Adapter is one harness.
 type Adapter interface {
+	// Prepare readies the harness for a drone that is about to start. A
+	// harness that takes its hooks on the start line has nothing to prepare.
+	Prepare() error
 	// NewSessionID returns a session id for a new session, or "" when the
 	// harness assigns its own.
 	NewSessionID() string
+	// CanClone reports whether Argv honours Start.CloneOf.
+	CanClone() bool
 	// Argv returns the command that starts a session: without permission
 	// prompts, without connectors, and with hooks that call `borg hook`.
 	Argv(Start) []string
-	// ParseHook reads the JSON a harness passed to a hook on stdin.
+	// ParseHook reads the JSON a harness passed to a hook on stdin. A Hook
+	// without an Event is one the vinculum has no use for.
 	ParseHook(event string, stdin []byte) Hook
 	// Reply returns what the hook prints on stdout to carry out an answer.
 	Reply(event string, a Answer) string
 }
 
-// Adapters lists the harnesses borg can start, by name.
-func Adapters() map[string]Adapter {
-	return map[string]Adapter{"claude": Claude{}}
+// Adapters lists the harnesses borg can start, by name. agyRoot is the
+// directory for agy's hooks file. fake, when not empty, is the path of the
+// stand-in harness that tests run.
+func Adapters(agyRoot, fake string) map[string]Adapter {
+	all := map[string]Adapter{"claude": Claude{}, "agy": Agy{Root: agyRoot}}
+	if fake != "" {
+		all["fake"] = Fake{Bin: fake}
+	}
+	return all
 }
 
 // uuid returns a random version 4 UUID.

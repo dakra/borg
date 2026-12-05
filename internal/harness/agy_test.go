@@ -1,0 +1,134 @@
+package harness
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestAgyPrepareWritesTheHooksFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "agy")
+	a := Agy{Root: root}
+	if err := a.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".agents", "hooks.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groups map[string]map[string][]struct{ Type, Command string }
+	if err := json.Unmarshal(b, &groups); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	hooks := groups["borg"]
+	for name, event := range map[string]string{"SessionStart": "start", "PreInvocation": "prompt", "Stop": "stop"} {
+		if len(hooks[name]) != 1 || hooks[name][0].Type != "command" || !strings.Contains(hooks[name][0].Command, "borg hook agy "+event) {
+			t.Errorf("hook %s = %+v", name, hooks[name])
+		}
+	}
+
+	// A file that is as it should be is left alone; any other is replaced.
+	before, _ := os.Stat(path)
+	if err := a.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("a second Prepare rewrote the file")
+	}
+	os.WriteFile(path, []byte("{}"), 0o644)
+	if err := a.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(path); !bytes.Equal(again, b) {
+		t.Errorf("a changed file was not written again:\n%s", again)
+	}
+}
+
+// The hook line prints what borg prints, and an empty object when borg
+// prints nothing, as agy wants one from every hook.
+func TestAgyHookLine(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "borg"), []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' \"$BORG_SAYS\"\n"), 0o755)
+	run := func(env ...string) string {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", agyCommand("stop"))
+		cmd.Env = append([]string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, env...)
+		cmd.Stdin = strings.NewReader(`{"conversationId":"c"}`)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	answer := `{"decision":"continue","reason":"a\nb \\ c"}`
+	if got := run("BORG_SAYS=" + answer); got != answer+"\n" {
+		t.Errorf("the line printed %q", got)
+	}
+	if got := run(); got != "{}\n" {
+		t.Errorf("with nothing to say the line printed %q", got)
+	}
+}
+
+func TestAgyArgvAndHooks(t *testing.T) {
+	a := Agy{Root: "/cube/harness/agy"}
+	argv := a.Argv(Start{Model: "gemini", Dir: "/work/dir", Name: "alpha-2", Prompt: "go"})
+	if argv[0] != "agy" || argv[len(argv)-1] != "go" || argv[len(argv)-2] != "--prompt-interactive" ||
+		!slices.Contains(argv, "--dangerously-skip-permissions") || argv[slices.Index(argv, "--model")+1] != "gemini" ||
+		argv[slices.Index(argv, "--add-dir")+1] != "/cube/harness/agy" {
+		t.Errorf("argv = %q", argv)
+	}
+	var settings struct{ TrustedWorkspaces []string }
+	if err := json.Unmarshal([]byte(argv[slices.Index(argv, "--settings")+1]), &settings); err != nil || !slices.Equal(settings.TrustedWorkspaces, []string{"/work/dir", "/cube/harness/agy"}) {
+		t.Errorf("settings = %+v, %v", settings, err)
+	}
+	if a.CanClone() || a.NewSessionID() != "" {
+		t.Error("agy neither clones nor takes a session id")
+	}
+
+	first := a.ParseHook(EventPrompt, []byte(`{"conversationId":"c1","transcriptPath":"/t.jsonl","lastUserInput":"hello","invocationNum":0}`))
+	if first != (Hook{Event: EventPrompt, Prompt: "hello", SessionID: "c1", Transcript: "/t.jsonl"}) {
+		t.Errorf("the first model call of a turn = %+v", first)
+	}
+	if later := a.ParseHook(EventPrompt, []byte(`{"conversationId":"c1","lastUserInput":"hello","invocationNum":2}`)); later.Event != "" || later.SessionID != "c1" {
+		t.Errorf("a later model call of a turn = %+v", later)
+	}
+
+	var inject struct {
+		InjectSteps []struct {
+			SystemMessage struct{ SystemMessage string }
+		}
+	}
+	if err := json.Unmarshal([]byte(a.Reply(EventPrompt, Answer{Add: "mail"})), &inject); err != nil || inject.InjectSteps[0].SystemMessage.SystemMessage != "mail" {
+		t.Errorf("prompt reply = %+v, %v", inject, err)
+	}
+	var stop struct{ Decision, Reason string }
+	if err := json.Unmarshal([]byte(a.Reply(EventStop, Answer{Continue: "more"})), &stop); err != nil || stop.Decision != "continue" || stop.Reason != "more" {
+		t.Errorf("stop reply = %+v, %v", stop, err)
+	}
+	if out := a.Reply(EventStop, Answer{}); out != "" {
+		t.Errorf("an empty answer printed %q", out)
+	}
+}
+
+func TestCloneAndFakeArgv(t *testing.T) {
+	argv := Claude{}.Argv(Start{SessionID: "new", Name: "alpha-3", Prompt: "go", CloneOf: "old"})
+	i := slices.Index(argv, "--resume")
+	if i < 0 || argv[i+1] != "old" || argv[i+2] != "--fork-session" || argv[slices.Index(argv, "--session-id")+1] != "new" {
+		t.Errorf("a clone's argv = %q", argv)
+	}
+
+	all := Adapters("/cube/harness/agy", "/bin/fakeharness")
+	fake, ok := all["fake"]
+	if !ok || len(Adapters("/cube/harness/agy", "")) != len(all)-1 {
+		t.Fatalf("Adapters with a fake harness = %v", all)
+	}
+	if got := fake.Argv(Start{SessionID: "s", Prompt: "go", CloneOf: "old"}); !slices.Equal(got, []string{"/bin/fakeharness", "--session", "s", "--clone-of", "old", "go"}) {
+		t.Errorf("the fake's argv = %q", got)
+	}
+}

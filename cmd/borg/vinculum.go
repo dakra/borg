@@ -29,6 +29,14 @@ const maxSocketPath = 100
 // lockWait is how long a starting vinculum waits for the cube's lock.
 const lockWait = 3 * time.Second
 
+// askWait is the longest `borg ask` waits for an answer. It stays under the
+// two minutes after which harnesses end a shell command.
+const askWait = 100 * time.Second
+
+// fakeHarnessEnv names the environment variable that holds the path of the
+// stand-in harness, which tests start drones with as the harness "fake".
+const fakeHarnessEnv = "BORG_FAKE_HARNESS"
+
 func cmdVinculum(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
@@ -92,14 +100,15 @@ func runVinculum(e *env, cube string) error {
 	}
 
 	// The lock is held for the life of the process: one vinculum per cube.
-	// A vinculum that is stopping holds it a moment longer.
+	// A vinculum that is stopping holds it a moment longer; one that
+	// answers stays.
 	lock, err := os.OpenFile(filepath.Join(entry.Home, "vinculum.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
 	for deadline := time.Now().Add(lockWait); syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
+		if newClient(socket).up() || time.Now().After(deadline) {
 			return fmt.Errorf("the vinculum of cube %s already runs", name)
 		}
 	}
@@ -132,10 +141,13 @@ func runVinculum(e *env, cube string) error {
 		return err
 	}
 
-	// A drone finds its cube in the same list of cubes as the Queen.
+	// A drone finds its cube in the same list of cubes as the Queen, and
+	// a vinculum it starts runs the same stand-in harness.
 	droneEnv := map[string]string{}
-	if dir := os.Getenv(cubes.ConfigDirEnv); dir != "" {
-		droneEnv[cubes.ConfigDirEnv] = dir
+	for _, name := range []string{cubes.ConfigDirEnv, fakeHarnessEnv} {
+		if value := os.Getenv(name); value != "" {
+			droneEnv[name] = value
+		}
 	}
 
 	logger := log.New(e.stderr, "", log.LstdFlags)
@@ -144,7 +156,7 @@ func runVinculum(e *env, cube string) error {
 		Home:           h,
 		Store:          st,
 		Rex:            terminals,
-		Adapters:       harness.Adapters(),
+		Adapters:       harness.Adapters(h.Path("harness", "agy"), os.Getenv(fakeHarnessEnv)),
 		BorgBin:        self,
 		Socket:         socket,
 		DroneEnv:       droneEnv,
@@ -152,6 +164,11 @@ func runVinculum(e *env, cube string) error {
 		RetireAfter:    3 * time.Second,
 		RetireTimeout:  2 * time.Minute,
 		ReconcileEvery: 15 * time.Second,
+		DeliverEvery:   2 * time.Second,
+		WakeRetry:      20 * time.Second,
+		WakeTries:      3,
+		PresenceFor:    90 * time.Second,
+		AskWait:        askWait,
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()

@@ -163,11 +163,11 @@ func startVinculum(cube, home string) (<-chan error, error) {
 func queenEnv(environ []string) []string {
 	var out []string
 	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "REX_BLOCK" || strings.HasPrefix(name, "BORG_") && name != cubes.ConfigDirEnv {
-			continue
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "REX_BLOCK", "BORG_SOCKET", "BORG_CUBE", "BORG_DRONE":
+		default:
+			out = append(out, kv)
 		}
-		out = append(out, kv)
 	}
 	return out
 }

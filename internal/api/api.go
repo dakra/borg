@@ -35,6 +35,7 @@ type NewRequest struct {
 	Dir     string `json:"dir"`               // where the drone works
 	Harness string `json:"harness,omitempty"` // "claude" when empty
 	Model   string `json:"model,omitempty"`
+	Area    string `json:"area,omitempty"` // the area the drone belongs to
 }
 
 // Started names a directive and the drone that was started for it.
@@ -68,6 +69,65 @@ type HandoverRequest struct {
 	Replace bool `json:"replace,omitempty"`
 }
 
+// RequestRequest asks an area for work: a directive of its own under the
+// caller's, with a drone of that area.
+type RequestRequest struct {
+	Area string `json:"area"`
+	Name string `json:"name,omitempty"` // derived from Text when empty
+	Text string `json:"text"`           // the whole assignment
+	// Workspace is worktree, shared or none.
+	Workspace string `json:"workspace"`
+	// Dir overrides where the drone works, or what its worktree is taken
+	// from.
+	Dir string `json:"dir,omitempty"`
+}
+
+// AskRequest puts a quick question to an area, a drone, or "asker".
+type AskRequest struct {
+	Target string `json:"target"`
+	Text   string `json:"text"`
+	Wait   int    `json:"wait,omitempty"` // seconds to wait for the answer
+}
+
+// Asked is the answer to a question, or the news that it comes later as
+// mail.
+type Asked struct {
+	Question int64  `json:"question"`
+	Answered bool   `json:"answered"`
+	By       string `json:"by,omitempty"`
+	Answer   string `json:"answer,omitempty"`
+}
+
+// ReplyRequest answers a question. Question may be left out by a body that
+// was started for one question, and by a drone with one question open.
+type ReplyRequest struct {
+	Question int64  `json:"question,omitempty"`
+	Text     string `json:"text"`
+}
+
+// ReportRequest is a directive's result, for its asker.
+type ReportRequest struct {
+	Text string `json:"text"`
+}
+
+// AreaRequest names an area; an empty name asks for the list of areas.
+type AreaRequest struct {
+	Name string `json:"name,omitempty"`
+}
+
+// PresenceRequest says which terminal the Queen is in: its Rex block, or ""
+// for none.
+type PresenceRequest struct {
+	Block string `json:"block"`
+}
+
+// BudgetRequest sets a top directive's budget. A zero limit is left as it is.
+type BudgetRequest struct {
+	Directive string `json:"directive"`
+	Depth     int    `json:"depth,omitempty"`
+	Bodies    int    `json:"bodies,omitempty"`
+}
+
 // HookRequest is a harness hook's input, passed on as it came.
 type HookRequest struct {
 	Harness string          `json:"harness"`
@@ -83,18 +143,31 @@ type HookResponse struct {
 // Listing is the overview `borg ls` shows.
 type Listing struct {
 	Cube       string      `json:"cube"`
-	Directives []Directive `json:"directives"`
+	Directives []Directive `json:"directives"` // a requested directive follows the one it was requested from
+	Areas      []Area      `json:"areas"`
+}
+
+// Area is one area in a listing.
+type Area struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // Directive is one directive in a listing, with its drones.
 type Directive struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	State   string    `json:"state"`
-	Asker   string    `json:"asker"`
-	Dir     string    `json:"dir"`
-	Created time.Time `json:"created"`
-	Drones  []Drone   `json:"drones"` // live ones only
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	State     string    `json:"state"`
+	Asker     string    `json:"asker"`
+	Parent    string    `json:"parent,omitempty"`
+	Depth     int       `json:"depth"` // 1 for a directive the Queen started
+	Area      string    `json:"area,omitempty"`
+	Workspace string    `json:"workspace,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+	Dir       string    `json:"dir"`
+	Created   time.Time `json:"created"`
+	Waiting   int       `json:"waiting"` // mail not yet handed to its drone
+	Drones    []Drone   `json:"drones"`  // live ones only
 }
 
 // Drone is one live drone in a listing.
@@ -102,8 +175,12 @@ type Drone struct {
 	Designation string `json:"designation"`
 	Harness     string `json:"harness"`
 	Model       string `json:"model,omitempty"`
-	Activity    string `json:"activity"` // from its hooks
-	Status      string `json:"status"`   // what the harness reports to Rex
+	// Question is set for a body that answers one question for the
+	// directive's drone; CloneOf names the drone it is a clone of.
+	Question int64  `json:"question,omitempty"`
+	CloneOf  string `json:"clone_of,omitempty"`
+	Activity string `json:"activity"` // from its hooks
+	Status   string `json:"status"`   // what the harness reports to Rex
 	// StatusDetail says what a blocked drone waits for, in the harness's
 	// words.
 	StatusDetail string    `json:"status_detail,omitempty"`

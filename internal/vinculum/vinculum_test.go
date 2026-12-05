@@ -32,9 +32,18 @@ type fakeRex struct {
 	live    map[string]bool
 	started []rex.StartOptions
 	closed  []string
+	state   map[string]string // by block: what its program reports; done when unset
+	pasted  []pasted
+	labels  []string          // of the sessions
+	killed  []string          // sessions
+	within  map[string]string // by block: its session
+	asked   func()            // runs once, when a status is next read
 
 	failStart, failClose, failLive error
 }
+
+// pasted is one line typed into a terminal.
+type pasted struct{ block, text string }
 
 func (f *fakeRex) fail(which *error, err error) {
 	f.mu.Lock()
@@ -54,8 +63,40 @@ func (f *fakeRex) Start(ctx context.Context, o rex.StartOptions) (string, error)
 		f.live = map[string]bool{}
 	}
 	f.live[block] = true
+	f.place(block, o.Session)
 	f.started = append(f.started, o)
 	return block, nil
+}
+
+// place records the session of a block. It runs with f.mu held.
+func (f *fakeRex) place(block, session string) {
+	if f.within == nil {
+		f.within = map[string]string{}
+	}
+	f.within[block] = session
+}
+
+// open adds a tab that is not a drone's to a session, as the Queen would.
+func (f *fakeRex) open(block, session string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.live == nil {
+		f.live = map[string]bool{}
+	}
+	f.live[block] = true
+	f.place(block, session)
+}
+
+func (f *fakeRex) Blocks(ctx context.Context, session string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for block := range f.live {
+		if f.within[block] == session {
+			out = append(out, block)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeRex) LiveBlocks(ctx context.Context) (map[string]bool, error) {
@@ -75,12 +116,90 @@ func (f *fakeRex) SessionOf(ctx context.Context, block string) (string, error) {
 	return "session:of-" + block, nil
 }
 
-func (f *fakeRex) EnsureSession(ctx context.Context, label, dir string) (string, error) {
-	return "session:" + label, nil
+// EnsureSession makes a session with a shell tab, as Rex does.
+func (f *fakeRex) EnsureSession(ctx context.Context, label, dir string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	session := "session:" + label
+	if slices.Contains(f.labels, label) {
+		return session, "", nil
+	}
+	f.labels = append(f.labels, label)
+	shell := "shell:" + label
+	if f.live == nil {
+		f.live = map[string]bool{}
+	}
+	f.live[shell] = true
+	f.place(shell, session)
+	return session, shell, nil
+}
+
+func (f *fakeRex) Sessions(ctx context.Context) ([]rex.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []rex.Session
+	for _, label := range f.labels {
+		out = append(out, rex.Session{ID: "session:" + label, Label: label})
+	}
+	return out, nil
+}
+
+func (f *fakeRex) KillSession(ctx context.Context, session string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.killed = append(f.killed, session)
+	f.labels = slices.DeleteFunc(f.labels, func(label string) bool { return "session:"+label == session })
+	for block, in := range f.within {
+		if in == session {
+			delete(f.live, block)
+		}
+	}
+	return nil
 }
 
 func (f *fakeRex) Status(ctx context.Context, session, block string) (rex.Status, error) {
+	f.mu.Lock()
+	asked := f.asked
+	f.asked = nil
+	f.mu.Unlock()
+	if asked != nil {
+		asked()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if state, ok := f.state[block]; ok {
+		return rex.Status{State: state}, nil
+	}
 	return rex.Status{State: rex.StatusDone}, nil
+}
+
+func (f *fakeRex) setState(block, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.state == nil {
+		f.state = map[string]string{}
+	}
+	f.state[block] = state
+}
+
+func (f *fakeRex) Paste(ctx context.Context, session, block, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pasted = append(f.pasted, pasted{block, text})
+	return nil
+}
+
+// typed returns the lines typed into a block.
+func (f *fakeRex) typed(block string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, p := range f.pasted {
+		if p.block == block {
+			out = append(out, p.text)
+		}
+	}
+	return out
 }
 
 func (f *fakeRex) Close(ctx context.Context, session, block string) error {
@@ -106,11 +225,25 @@ func (f *fakeRex) tabs() int {
 	return len(f.started)
 }
 
+// blockOf returns the block of the tab with the given label, a drone's
+// designation; "" when no such tab was started.
+func (f *fakeRex) blockOf(label string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, o := range f.started {
+		if o.Label == label {
+			return fmt.Sprintf("block:%d", i+1)
+		}
+	}
+	return ""
+}
+
 // cube is a vinculum under test, with its home and its fake Rex.
 type cube struct {
 	t    *testing.T
 	dir  string
 	work string
+	agy  string // the directory of agy's hooks file
 	rex  *fakeRex
 	srv  *Server
 	http *httptest.Server
@@ -123,7 +256,7 @@ func newCube(t *testing.T) *cube {
 	if _, err := home.Create(dir, "test"); err != nil {
 		t.Fatal(err)
 	}
-	c := &cube{t: t, dir: dir, work: t.TempDir(), rex: &fakeRex{}}
+	c := &cube{t: t, dir: dir, work: t.TempDir(), agy: t.TempDir(), rex: &fakeRex{}}
 	c.start()
 	return c
 }
@@ -148,17 +281,21 @@ func (c *cube) open() {
 	if err != nil {
 		c.t.Fatal(err)
 	}
+	adapters := harness.Adapters(c.agy, "")
 	c.srv = &Server{
 		Cube:          "test",
 		Home:          h,
 		Store:         st,
 		Rex:           c.rex,
-		Adapters:      harness.Adapters(),
+		Adapters:      adapters,
 		BorgBin:       "/opt/borg/bin/borg",
 		Socket:        "/cube/vinculum.sock",
 		DroneEnv:      map[string]string{"BORG_CONFIG_DIR": "/config"},
 		RetireAfter:   10 * time.Millisecond,
 		RetireTimeout: time.Hour,
+		WakeRetry:     time.Hour,
+		PresenceFor:   time.Minute,
+		AskWait:       5 * time.Second,
 	}
 }
 
@@ -174,12 +311,20 @@ func (c *cube) stop() {
 // terminal outside Rex. It returns the HTTP status.
 func (c *cube) call(block, method, path string, in, out any) int {
 	c.t.Helper()
+	return c.callAs(block, "", method, path, in, out)
+}
+
+// callAs sends a request from a terminal with the given block, and with the
+// given BORG_DRONE in its environment.
+func (c *cube) callAs(block, drone, method, path string, in, out any) int {
+	c.t.Helper()
 	var body bytes.Buffer
 	if in != nil {
 		json.NewEncoder(&body).Encode(in)
 	}
 	req, _ := http.NewRequest(method, c.url+path, &body)
 	req.Header.Set(api.BlockHeader, block)
+	req.Header.Set(api.DroneHeader, drone)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
