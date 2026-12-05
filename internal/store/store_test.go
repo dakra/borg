@@ -52,7 +52,7 @@ func TestDesignationsAreNeverReused(t *testing.T) {
 
 func TestDroneLifecycle(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "state.db"))
-	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Model: "haiku", Subscription: "max", Level: "low", Config: "/accounts/max", Dir: "/w", SessionID: "sid", Predecessor: "drone-0", StartedAt: at})
+	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Model: "haiku", Subscription: "max", Level: "low", Config: "/accounts/max", Dir: "/w", Host: "far", SessionID: "sid", Predecessor: "drone-0", StartedAt: at})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestMigrationKeepsDrones(t *testing.T) {
 
 	s = open(t, path)
 	d, err := s.Drone("drone-1")
-	if err != nil || d.Question != 0 || d.CloneOf != "" || d.Activity != ActivityIdle {
+	if err != nil || d.Question != 0 || d.CloneOf != "" || d.Host != "" || d.Activity != ActivityIdle {
 		t.Errorf("a drone from before the migration = %+v, %v", d, err)
 	}
 	if h, err := s.Holder("d1"); err != nil || h.Designation != "drone-1" {

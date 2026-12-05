@@ -162,6 +162,7 @@ func runVinculum(e *env, cube string) error {
 		Home:           h,
 		Store:          st,
 		Rex:            terminals,
+		Reach:          func(host string) vinculum.Reach { return &rex.Rex{Server: host} },
 		Adapters:       harness.Adapters(h.Path("harness"), os.Getenv(fakeHarnessEnv)),
 		BorgBin:        self,
 		Socket:         socket,

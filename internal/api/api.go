@@ -33,6 +33,10 @@ type NewRequest struct {
 	Name  string `json:"name,omitempty"`  // derived from Words when empty
 	Words string `json:"words,omitempty"` // the Queen's first words
 	Dir   string `json:"dir"`             // where the drone works
+	// Host is the machine the drone works on and Dir lies on, as Rex
+	// names it: a host's label or a server's address. Empty for the
+	// Queen's machine.
+	Host string `json:"host,omitempty"`
 	// Harness and Model name what the drone runs on. Without them it runs
 	// on a model of the level Level, or of the cube's default level; in a
 	// cube without subscriptions, on "claude".
@@ -54,6 +58,9 @@ type Started struct {
 	Drone      string `json:"drone"`
 	RexSession string `json:"rex_session"`
 	RexBlock   string `json:"rex_block"`
+	// Host is the machine whose Rex server has the session, as Rex names
+	// it; empty for the Queen's machine.
+	Host string `json:"host,omitempty"`
 	// Text, when set, is for the caller to read: what a drone does next
 	// after handing over.
 	Text string `json:"text,omitempty"`
@@ -374,6 +381,7 @@ type Directive struct {
 	Workspace string    `json:"workspace,omitempty"`
 	Branch    string    `json:"branch,omitempty"`
 	Dir       string    `json:"dir"`
+	Host      string    `json:"host,omitempty"` // the machine Dir lies on; empty for the Queen's
 	Created   time.Time `json:"created"`
 	Grants    []string  `json:"grants,omitempty"`
 	Waiting   int       `json:"waiting"` // mail not yet handed to its drone
@@ -401,10 +409,13 @@ type Drone struct {
 	Status   string `json:"status"`   // what the harness reports to Rex
 	// StatusDetail says what a blocked drone waits for, in the harness's
 	// words.
-	StatusDetail string    `json:"status_detail,omitempty"`
-	RexSession   string    `json:"rex_session"`
-	RexBlock     string    `json:"rex_block"`
-	StartedAt    time.Time `json:"started_at"`
+	StatusDetail string `json:"status_detail,omitempty"`
+	// Host is the machine whose Rex server holds the drone's block; empty
+	// for the Queen's.
+	Host       string    `json:"host,omitempty"`
+	RexSession string    `json:"rex_session"`
+	RexBlock   string    `json:"rex_block"`
+	StartedAt  time.Time `json:"started_at"`
 }
 
 // Event is one line of the change stream.

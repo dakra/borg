@@ -32,6 +32,8 @@ type Subscription struct {
 	Vendor string `toml:"vendor"`
 	// Config is the harness's config directory for this account, as an
 	// absolute path or one that begins with ~/; empty for the harness's own.
+	// On another machine a directory below the Queen's home directory is
+	// the same one below the home directory there.
 	Config string `toml:"config"`
 	// Models names the subscription's model for each level it serves.
 	Models map[string]string `toml:"models"`

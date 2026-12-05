@@ -248,6 +248,9 @@ type cube struct {
 	srv  *Server
 	http *httptest.Server
 	url  string
+
+	fars map[string]*farRex // by name: the other machines Rex knows
+	borg string             // the borg binary, when it is to be a file that is there
 }
 
 func newCube(t *testing.T) *cube {
@@ -296,6 +299,10 @@ func (c *cube) open() {
 		WakeRetry:     time.Hour,
 		PresenceFor:   time.Minute,
 		AskWait:       5 * time.Second,
+		Reach:         c.reach,
+	}
+	if c.borg != "" {
+		c.srv.BorgBin = c.borg
 	}
 }
 
@@ -905,3 +912,13 @@ func TestServe(t *testing.T) {
 		t.Fatal("Serve did not return while a watcher was attached")
 	}
 }
+
+// here is the machine the tests run on, for those that look at a repository
+// themselves.
+var here = site{}
+
+func git(dir string, args ...string) (string, error) { return here.git(dir, args...) }
+
+func underway(dir string) string { return here.underway(dir) }
+
+func trusted(dir string) []string { return here.trusted(dir) }

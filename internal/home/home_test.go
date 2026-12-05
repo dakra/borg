@@ -244,6 +244,18 @@ func TestAreas(t *testing.T) {
 		os.RemoveAll(h.Path("areas", name))
 	}
 	os.RemoveAll(h.Path("areas", "tilde"))
+	// On another machine the Queen's home directory names nothing.
+	write("far", "+++\ndescription = \"x\"\nhost = \"nether\"\nprojects = [\"/srv/api/\"]\n+++\n")
+	if a, err := h.Area("far"); err != nil || a.Host != "nether" || a.Projects[0] != "/srv/api" {
+		t.Errorf("an area on another machine = %+v, %v", a, err)
+	}
+	for _, header := range []string{`projects = ["~/src/api"]`, `worktrees = "~/wt"`} {
+		write("far", "+++\ndescription = \"x\"\nhost = \"nether\"\n"+header+"\n+++\n")
+		if _, err := h.Area("far"); err == nil || !strings.Contains(err.Error(), "is on the machine nether: name it as an absolute path there") {
+			t.Errorf("an area on another machine with %s = %v", header, err)
+		}
+	}
+	os.RemoveAll(h.Path("areas", "far"))
 
 	for _, name := range []string{"missing", "empty", "", "../directives", "Back End"} {
 		if _, err := h.Area(name); !errors.Is(err, ErrNotFound) {

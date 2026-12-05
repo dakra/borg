@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -326,25 +325,6 @@ func (s *Server) available(name string) []string {
 	s.publish("subscription.available", "", "", name)
 	s.logf("the subscription %s is available again", name)
 	return s.bodiesBack(name)
-}
-
-// trusted lists the directories a harness is told to trust for a body that
-// works in dir: dir, the root of its repository, and the main checkout a
-// worktree belongs to.
-func trusted(dir string) []string {
-	dirs := []string{dir}
-	add := func(d string) {
-		if d != "" && !slices.Contains(dirs, d) {
-			dirs = append(dirs, d)
-		}
-	}
-	if root, err := git(dir, "rev-parse", "--show-toplevel"); err == nil {
-		add(root)
-		if common, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && filepath.Base(common) == ".git" {
-			add(filepath.Dir(common))
-		}
-	}
-	return dirs
 }
 
 // span reads how long a subscription stays marked: a duration such as 5h or

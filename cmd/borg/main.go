@@ -11,15 +11,19 @@ import (
 const usage = `borg lets one person work through many coding-agent sessions at once.
 
 For the Queen:
-  borg new [--name NAME] [--area AREA] [--dir DIR] [--level LEVEL | --harness HARNESS
-           --model MODEL] [--worktree] [--grant GRANT]… [WORDS]
+  borg new [--name NAME] [--area AREA] [--dir DIR] [--host HOST] [--level LEVEL |
+           --harness HARNESS --model MODEL] [--worktree] [--grant GRANT]… [WORDS]
                                start a directive with a drone, in DIR as it is or
                                in a worktree of its own taken from DIR. The drone
                                runs on a model of the level, picked from
-                               subscriptions.toml, or on what is named
+                               subscriptions.toml, or on what is named. With
+                               --host it runs on another machine, named as Rex
+                               names it, and DIR is a directory there
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
-  borg inbox [N] [--all]       what needs you, or one item in full
+  borg inbox [N] [--all]       what needs you in all your cubes, or one item in
+                               full. An item of another cube than the default
+                               one is named CUBE:N
   borg answer N [accept|refuse] [TEXT]
                                answer an item: words for a question, accept or
                                refuse for an approval or a result. With --seen SEAL
@@ -123,6 +127,7 @@ var commands = map[string]func(e *env, args []string) error{
 	"handover":     cmdHandover,
 	"hook":         cmdHook,
 	"drone-exec":   cmdDroneExec,
+	"link":         cmdLink,
 }
 
 func main() {

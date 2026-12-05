@@ -199,7 +199,10 @@ func (s *Server) deliver(ctx context.Context, directive string) {
 	if holder.Activity == store.ActivityStarting && s.now().Sub(holder.StartedAt) < startGrace {
 		return // its first prompt carries the mail
 	}
-	status, err := s.Rex.Status(ctx, holder.RexSession, holder.RexBlock)
+	if !s.linked(holder.Host) {
+		return // its machine is not reached: the mail waits
+	}
+	status, err := s.rex(holder.Host).Status(ctx, holder.RexSession, holder.RexBlock)
 	if err != nil || !status.AtRest() || s.present(holder.RexBlock) {
 		return
 	}
@@ -222,7 +225,7 @@ func (s *Server) deliver(ctx context.Context, directive string) {
 			})
 		return
 	}
-	if err := s.Rex.Paste(ctx, holder.RexSession, holder.RexBlock, WakeLine); err != nil {
+	if err := s.rex(holder.Host).Paste(ctx, holder.RexSession, holder.RexBlock, WakeLine); err != nil {
 		s.logf("wake %s: %v", holder.Designation, err)
 		return
 	}
@@ -401,7 +404,7 @@ func (s *Server) addressee(ctx context.Context, asker store.Drone, target string
 	if !ok || !adapter.CanClone() {
 		return to, nil
 	}
-	if status, err := s.Rex.Status(ctx, holder.RexSession, holder.RexBlock); err != nil || status.State != rex.StatusWorking {
+	if status, err := s.rex(holder.Host).Status(ctx, holder.RexSession, holder.RexBlock); err != nil || status.State != rex.StatusWorking {
 		return to, nil
 	}
 	prefix, _, _ := cutLast(holder.Designation, "-")
@@ -409,6 +412,7 @@ func (s *Server) addressee(ctx context.Context, asker store.Drone, target string
 		Directive: asker.Directive,
 		Prefix:    prefix,
 		Dir:       holder.Dir,
+		Host:      holder.Host,
 		run:       runOf(holder),
 		CloneOf:   &holder,
 	}
@@ -425,9 +429,13 @@ func (s *Server) areaAddressee(asker store.Drone, name string) (addressee, error
 	if err != nil {
 		return addressee{}, err
 	}
-	b := &body{Directive: asker.Directive, Prefix: area.Name, Dir: asker.Dir}
-	if len(area.Projects) > 0 && !within(asker.Dir, area.Projects) {
+	b := &body{Directive: asker.Directive, Prefix: area.Name, Dir: asker.Dir, Host: hostFor(asker, area)}
+	switch {
+	case len(area.Projects) > 0 && (asker.Host != b.Host || !within(asker.Dir, area.Projects)):
 		b.Dir = area.Projects[0]
+	case asker.Host != b.Host:
+		return addressee{}, errorf(http.StatusConflict,
+			"the drones of the area %s work on %s, and the area names no project there for one to answer in", area.Name, b.Host)
 	}
 	if b.run, err = s.runForArea(area, asker, d); err != nil {
 		return addressee{}, err
@@ -447,6 +455,9 @@ func cutLast(s, sep string) (before, after string, found bool) {
 // startQuestionBody starts a body that answers one question, within the
 // budget of the asker's top directive.
 func (s *Server) startQuestionBody(ctx context.Context, asker store.Drone, b body) (store.Drone, error) {
+	if err := s.site(b.Host).reach(ctx); err != nil {
+		return store.Drone{}, err
+	}
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
 	d, err := s.Home.Directive(asker.Directive)
@@ -463,7 +474,7 @@ func (s *Server) startQuestionBody(ctx context.Context, asker store.Drone, b bod
 	if err := s.roomFor(top); err != nil {
 		return store.Drone{}, err
 	}
-	if b.Session, b.Shell, err = s.droneSession(ctx, top, b.Dir); err != nil {
+	if b.Session, b.Shell, err = s.droneSession(ctx, top, b.Host, b.Dir); err != nil {
 		return store.Drone{}, err
 	}
 	return s.startBody(ctx, b)

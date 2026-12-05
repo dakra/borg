@@ -2,9 +2,9 @@ package vinculum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/dakra/borg/internal/api"
@@ -120,18 +120,20 @@ func (s *Server) landed(d home.Directive) error {
 	if d.Branch == "" || from == "" {
 		return nil
 	}
-	if _, err := os.Stat(from); err != nil {
+	m := s.site(d.Host)
+	if there, err := m.exists(from); err != nil {
+		return err
+	} else if !there {
 		return nil // nothing is left to compare with, or to remove from
 	}
 	const kept = "Nothing is torn down while work has not landed."
-	target, _ := git(from, "rev-parse", "--abbrev-ref", "HEAD")
-	there := func(commit string) bool {
-		_, err := git(from, "merge-base", "--is-ancestor", commit, "HEAD")
-		return err == nil
+	target, _ := m.git(from, "rev-parse", "--abbrev-ref", "HEAD")
+	tree, err := m.exists(d.Dir)
+	if err != nil {
+		return err
 	}
-	_, tree := os.Stat(d.Dir)
-	if tree == nil {
-		left, err := uncommitted(d.Dir)
+	if tree {
+		left, err := m.uncommitted(d.Dir)
 		if err != nil {
 			return err
 		}
@@ -140,17 +142,30 @@ func (s *Server) landed(d home.Directive) error {
 		}
 	}
 	branch := "refs/heads/" + d.Branch
-	if _, err := git(from, "rev-parse", "--verify", "-q", branch); err == nil && !there(branch) {
-		return errorf(http.StatusConflict,
-			"the branch %s of %s has not landed on %s, in %s: merge it there, or have it landed with `borg act land`. %s",
-			d.Branch, d.ID, target, from, kept)
+	if has, err := m.gitOK(from, "rev-parse", "--verify", "-q", branch); err != nil {
+		return err
+	} else if has {
+		if there, err := m.gitOK(from, "merge-base", "--is-ancestor", branch, "HEAD"); err != nil {
+			return err
+		} else if !there {
+			return errorf(http.StatusConflict,
+				"the branch %s of %s has not landed on %s, in %s: merge it there, or have it landed with `borg act land`. %s",
+				d.Branch, d.ID, target, from, kept)
+		}
 	}
 	// Commits made with no branch checked out would go with the worktree.
-	if tree == nil {
-		if at, err := git(d.Dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil && !there(at) {
-			return errorf(http.StatusConflict,
-				"the worktree of %s, %s, is at the commit %s, which is on no branch that has landed on %s: "+
-					"put it on %s and have that landed. %s", d.ID, d.Dir, at[:min(len(at), 10)], target, d.Branch, kept)
+	if tree {
+		at, err := m.git(d.Dir, "rev-parse", "--verify", "-q", "HEAD")
+		if exit := (*exited)(nil); err != nil && !errors.As(err, &exit) {
+			return err
+		} else if err == nil {
+			if there, err := m.gitOK(from, "merge-base", "--is-ancestor", at, "HEAD"); err != nil {
+				return err
+			} else if !there {
+				return errorf(http.StatusConflict,
+					"the worktree of %s, %s, is at the commit %s, which is on no branch that has landed on %s: "+
+						"put it on %s and have that landed. %s", d.ID, d.Dir, at[:min(len(at), 10)], target, d.Branch, kept)
+			}
 		}
 	}
 	return nil
@@ -175,7 +190,7 @@ func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string)
 				continue
 			}
 			if dr.RexBlock != "" {
-				if err := s.Rex.Close(ctx, dr.RexSession, dr.RexBlock); err != nil {
+				if err := s.rex(dr.Host).Close(ctx, dr.RexSession, dr.RexBlock); err != nil {
 					return api.Text{}, fmt.Errorf("close the terminal of %s: %w", dr.Designation, err)
 				}
 			}
@@ -183,7 +198,7 @@ func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string)
 			ended++
 		}
 		if d.Branch != "" && d.From != "" {
-			gone, err := removeWorktree(d.From, d)
+			gone, err := s.site(d.Host).removeWorktree(d)
 			if err != nil {
 				return api.Text{}, fmt.Errorf("%s is not closed: %w", d.ID, err)
 			}
@@ -217,24 +232,29 @@ func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string)
 
 // removeWorktree removes a directive's worktree and its branch, whose work
 // has landed. It reports whether there was a worktree to remove.
-func removeWorktree(from string, d home.Directive) (bool, error) {
-	if _, err := os.Stat(from); err != nil {
-		return false, nil
+func (m site) removeWorktree(d home.Directive) (bool, error) {
+	from := d.From
+	if there, err := m.exists(from); err != nil || !there {
+		return false, err
 	}
 	gone := false
-	if _, err := os.Stat(d.Dir); err == nil {
-		root, err := git(d.Dir, "rev-parse", "--show-toplevel")
+	if there, err := m.exists(d.Dir); err != nil {
+		return false, err
+	} else if there {
+		root, err := m.git(d.Dir, "rev-parse", "--show-toplevel")
 		if err != nil {
 			return false, err
 		}
-		if _, err := git(from, "worktree", "remove", root); err != nil {
+		if _, err := m.git(from, "worktree", "remove", root); err != nil {
 			return false, err
 		}
 		gone = true
 	}
-	_, _ = git(from, "worktree", "prune")
-	if _, err := git(from, "rev-parse", "--verify", "-q", "refs/heads/"+d.Branch); err == nil {
-		if _, err := git(from, "branch", "-q", "-d", d.Branch); err != nil {
+	_, _ = m.git(from, "worktree", "prune")
+	if has, err := m.gitOK(from, "rev-parse", "--verify", "-q", "refs/heads/"+d.Branch); err != nil {
+		return gone, err
+	} else if has {
+		if _, err := m.git(from, "branch", "-q", "-d", d.Branch); err != nil {
 			return gone, err
 		}
 	}

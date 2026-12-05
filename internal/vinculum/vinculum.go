@@ -18,6 +18,7 @@ import (
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
+	"github.com/dakra/borg/internal/machine"
 	"github.com/dakra/borg/internal/rex"
 	"github.com/dakra/borg/internal/store"
 )
@@ -41,10 +42,14 @@ type Terminals interface {
 
 // Server is a cube's vinculum.
 type Server struct {
-	Cube     string
-	Home     *home.Home
-	Store    *store.Store
-	Rex      Terminals
+	Cube  string
+	Home  *home.Home
+	Store *store.Store
+	Rex   Terminals
+	// Reach returns the Rex server of another machine, by the name Rex
+	// has for it. Without it the cube's drones run on the Queen's machine
+	// only.
+	Reach    func(host string) Reach
 	Adapters map[string]harness.Adapter
 	BorgBin  string // the borg binary that drones run
 	Socket   string // the socket drones call back on
@@ -53,7 +58,8 @@ type Server struct {
 	GitHooks string
 	// Gh is the GitHub client that opens pull requests; "gh" when empty.
 	Gh string
-	// DroneEnv is added to every drone's environment.
+	// DroneEnv is added to the environment of every drone on the Queen's
+	// machine.
 	DroneEnv map[string]string
 	Log      *log.Logger
 
@@ -112,6 +118,10 @@ type Server struct {
 	consolidating sync.Mutex
 	memoryMu      sync.Mutex
 	settled       map[string]int
+
+	// linkMu guards links: by machine, the vinculum's link to it.
+	linkMu sync.Mutex
+	links  map[string]*linkState
 
 	mailMu  sync.Mutex
 	wakes   map[string]*wake        // by directive: the wakes typed for its waiting mail
@@ -231,11 +241,14 @@ func writeError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	var he *httpError
 	var none *noBody
+	var away *unreached
 	switch {
 	case errors.As(err, &he):
 		code = he.code
 	case errors.As(err, &none):
 		code = http.StatusConflict
+	case errors.As(err, &away):
+		code = http.StatusServiceUnavailable
 	case errors.Is(err, home.ErrNotFound), errors.Is(err, store.ErrNoDrone):
 		code = http.StatusNotFound
 	case errors.Is(err, home.ErrBadName):
@@ -278,17 +291,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/close", handle(s, anyone, s.closeDirective))
 	mux.HandleFunc("POST /v1/inbox", handle(s, queenOnly, s.inbox))
 	mux.HandleFunc("POST /v1/answer", handle(s, queenOnly, s.answerItem))
+	mux.HandleFunc("POST "+machine.PollPath, s.linkPoll)
+	mux.HandleFunc("POST "+machine.DonePath, s.linkDone)
 	return mux
 }
 
 // Serve answers requests on the listener until ctx is cancelled or a stop is
 // requested. Alongside, it brings the drones it remembers in line with Rex,
-// once at the start and then every ReconcileEvery, puts those that wait for
-// a person in the inbox, takes the mark off the subscriptions whose quota is
-// back, and offers waiting mail every DeliverEvery.
+// once at the start and then every ReconcileEvery, sets up the links to the
+// other machines that drones run on, puts the drones that wait for a person
+// in the inbox, takes the mark off the subscriptions whose quota is back, and
+// offers waiting mail every DeliverEvery.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
+	defer s.unlink()
 	defer func() {
 		s.retireMu.Lock()
 		defer s.retireMu.Unlock()
@@ -306,6 +323,10 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 			}
 			if err != nil && ctx.Err() == nil {
 				s.logf("reconcile: %v", err)
+			}
+			s.relink(ctx)
+			if ctx.Err() != nil {
+				return
 			}
 			s.watchBlocked(ctx)
 			s.lapse()

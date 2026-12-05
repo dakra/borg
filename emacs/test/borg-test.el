@@ -102,6 +102,9 @@ MORE are further fields."
                                           '(status_detail . "Allow the tool?")
                                           '(model . "opus") '(level . "high")
                                           '(outside . "curl example.com")))))
+   `((id . "d3") (state . "open") (depth . 1) (dir . "/srv/app") (host . "far")
+     (drones . ,(vector (borg-test--drone "drone-3" "" "session:3" "block:3"
+                                          '(host . "far")))))
    '((id . "d0") (state . "closed") (depth . 1) (dir . "/src/old") (drones . [])))
   "What the cube work lists as its directives.")
 
@@ -471,16 +474,21 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (should (string-match-p "^work  2 in your inbox\n" text))
         (should (string-match-p "^  d1  parked  /src/app  granted: commit\n    drone-1  idle  claude\n" text))
         (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus (high)  read outside content\n" text))
+        (should (string-match-p "^  d3  open  /srv/app on far\n    drone-3  idle  claude\n" text))
         (should-not (string-match-p "d0" text))
         (should (string-match-p "^  Areas\n    alpha  The API\n" text)))
 
       (borg-test--goto "alpha-2  blocked")
       (borg-visit)
-      (should (equal (car shown) '("session:2" "block:2")))
+      (should (equal (car shown) '("session:2" "block:2" nil)))
+      ;; A drone on another machine is shown from the Rex server there.
+      (borg-test--goto "drone-3  idle")
+      (borg-visit)
+      (should (equal (car shown) '("session:3" "block:3" "far")))
       ;; A directive leads to the drone that holds it.
       (borg-test--goto "  d1  parked")
       (borg-visit)
-      (should (equal (car shown) '("session:1" "block:1")))
+      (should (equal (car shown) '("session:1" "block:1" nil)))
       (goto-char (point-min))
       (should-error (borg-visit) :type 'user-error))
 
@@ -490,10 +498,10 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (borg-inbox)
       (borg-test--goto "12 question")
       (borg-visit)
-      (should (equal (car shown) '("session:1" "block:1")))
+      (should (equal (car shown) '("session:1" "block:1" nil)))
       (borg-test--goto "13 result")
       (borg-visit)
-      (should (equal (car shown) '("session:2" "block:2"))))))
+      (should (equal (car shown) '("session:2" "block:2" nil))))))
 
 (ert-deftest borg-test-a-cube-that-does-not-answer-is-shown-as-such ()
   (borg-test--with-borg
@@ -554,6 +562,10 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
                    (lambda (block) (and (equal block "block:1") terminal)))
                   ((symbol-function 'rexel--connect-directory)
                    (lambda (callback &rest _) (funcall callback 'conn)))
+                  ((symbol-function 'rexel--hosts)
+                   (lambda () '((nil "/run/rex.sock") ("far" "ssh://far"))))
+                  ((symbol-function 'rexel--connect)
+                   (lambda (host callback) (funcall callback (car host))))
                   ((symbol-function 'rexel--with-session)
                    (lambda (conn session callback)
                      (push (list 'attach conn session) calls)
@@ -574,7 +586,13 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
             (setq popped nil)
             (ert-with-message-capture said
               (borg-show-block "session:2" "block:3")
-              (should (string-match-p "the terminal is gone" said)))))
+              (should (string-match-p "the terminal is gone" said)))
+            ;; One on another machine is shown from the Rex server there.
+            (setq popped t calls nil)
+            (borg-show-block "session:4" "block:4" "far")
+            (should (equal calls '((pop "far" "block:4") (attach "far" "session:4"))))
+            (should-error (borg-show-block "session:4" "block:4" "nowhere")
+                          :type 'user-error)))
       (kill-buffer terminal))))
 
 ;;; Starting a directive
@@ -606,8 +624,19 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (delete-file (expand-file-name "fail-new" borg-test--dir))
       (borg-words-send)
       (borg-test--until shown)
-      (should (equal shown '(("session:9" "block:9"))))
-      (should-not (get-buffer "*borg-directive*")))))
+      (should (equal shown '(("session:9" "block:9" nil))))
+      (should-not (get-buffer "*borg-directive*"))
+
+      ;; A directory on another machine is passed on as it was named.
+      (borg-test--write "new.out" '((directive . "d10") (drone . "drone-10") (host . "far")
+                                    (rex_session . "session:10") (rex_block . "block:10")))
+      (borg-new-words '("--dir=/srv/~app" "--host=far"))
+      (insert "Look around.")
+      (borg-words-send)
+      (borg-test--until (cdr shown))
+      (should (equal (car (last (borg-test--calls "new")))
+                     "new --dir=/srv/~app --host=far --json -"))
+      (should (equal (car shown) '("session:10" "block:10" "far"))))))
 
 (ert-deftest borg-test-grants-are-read-one-by-one ()
   (let ((answers '("commit" "run:make test, twice" ""))

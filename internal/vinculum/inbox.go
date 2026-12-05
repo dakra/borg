@@ -89,10 +89,10 @@ func (s *Server) watchBlocked(ctx context.Context) {
 		return
 	}
 	for _, d := range drones {
-		if d.RexBlock == "" {
+		if d.RexBlock == "" || !s.linked(d.Host) {
 			continue
 		}
-		status, err := s.Rex.Status(ctx, d.RexSession, d.RexBlock)
+		status, err := s.rex(d.Host).Status(ctx, d.RexSession, d.RexBlock)
 		if err != nil {
 			continue
 		}

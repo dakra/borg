@@ -1,32 +1,32 @@
 package vinculum
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/home"
+	"github.com/dakra/borg/internal/machine"
 	"github.com/dakra/borg/internal/policy"
 	"github.com/dakra/borg/internal/store"
 )
 
 // action is a lasting action a drone asked for, as the vinculum performs it.
 type action struct {
-	Kind    string   `json:"kind"`
-	Dir     string   `json:"dir"`               // where git, or the command, runs
+	Kind string `json:"kind"`
+	Dir  string `json:"dir"` // where git, or the command, runs
+	// Host is the machine Dir lies on, and for area the proposed
+	// projects; empty for the Queen's.
+	Host    string   `json:"host,omitempty"`
 	Message string   `json:"message,omitempty"` // commit, land
 	Files   []string `json:"files,omitempty"`   // commit: below Dir
 
@@ -69,7 +69,11 @@ var notAreas = []string{"drone", "queen", "asker", vinculumName}
 
 // area returns the area an action proposes.
 func (a action) area() home.Area {
-	return home.Area{Name: a.Area, Description: a.Description, Projects: a.Projects, Body: a.Body}
+	area := home.Area{Name: a.Area, Description: a.Description, Projects: a.Projects, Body: a.Body}
+	if len(a.Projects) > 0 {
+		area.Host = a.Host
+	}
+	return area
 }
 
 // staleError says that what an action would do is no longer what its draft
@@ -97,51 +101,6 @@ func seal(parts ...string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(parts, "\x00"))))
 }
 
-// diff runs git diff so that it prints the same whatever the Queen's own
-// settings for it are.
-func diff(dir string, env []string, args ...string) (string, error) {
-	return gitEnv(dir, env, append([]string{"diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"}, args...)...)
-}
-
-// underway names what is half done in a working tree, such as a merge that
-// waits for its conflicts to be resolved; "" when nothing is.
-func underway(dir string) string {
-	for what, marks := range map[string][]string{
-		"a merge": {"MERGE_HEAD"}, "a cherry-pick": {"CHERRY_PICK_HEAD"}, "a revert": {"REVERT_HEAD"},
-		"a rebase": {"rebase-merge", "rebase-apply"},
-	} {
-		for _, mark := range marks {
-			path, err := git(dir, "rev-parse", "--path-format=absolute", "--git-path", mark)
-			if err != nil {
-				continue
-			}
-			if _, err := os.Stat(path); err == nil {
-				return what
-			}
-		}
-	}
-	return ""
-}
-
-// gitTimeout bounds a git or gh call that talks to another machine.
-const gitTimeout = 5 * time.Minute
-
-// remote runs a command that talks to another machine, in dir, without a
-// prompt for a name or a password.
-func remote(ctx context.Context, dir, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1")
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%s %s: %w: %s", filepath.Base(name), args[0], err, strings.TrimSpace(out.String()))
-	}
-	return strings.TrimSpace(out.String()), nil
-}
-
 // act handles `borg act`: the vinculum performs the action at once where a
 // grant covers it, and otherwise puts it in the Queen's inbox with the exact
 // thing it would do.
@@ -161,13 +120,16 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 	if err != nil {
 		return api.Acted{}, err
 	}
+	if err := s.site(d.Host).reach(ctx); err != nil {
+		return api.Acted{}, err
+	}
 	a, err := s.planAction(drone, d, req)
 	if err != nil {
-		return api.Acted{}, err
+		return api.Acted{}, s.site(d.Host).said(err)
 	}
 	title, draft, err := s.prepare(&a)
 	if err != nil {
-		return api.Acted{}, err
+		return api.Acted{}, s.site(a.Host).said(err)
 	}
 
 	grant, ok := s.granted(drone, d, top, a)
@@ -217,39 +179,32 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 // granted reports whether an action is performed without asking the Queen,
 // and names the grant that covers it; "" when none does. Grants sit on the
 // directive the Queen started and stand in the rules of the drone's area.
-// A grant for a command line holds where the drone works. None holds for a
-// session that has read content from outside the machine.
+// A grant for a command line holds where the drone works, and not while
+// its machine cannot be asked where that is. None holds for a session that
+// has read content from outside the machine.
 func (s *Server) granted(drone store.Drone, d, top home.Directive, a action) (string, bool) {
 	if !policy.Allows(s.grantsFor(d, top), a.Kind, a.Command) {
 		return "", false
 	}
 	if a.Kind == policy.Run {
-		dirs := []string{workspaceOf(d)}
-		for _, project := range s.projectsOf(d) {
-			dirs = append(dirs, resolved(project))
+		m := s.site(a.Host)
+		work, err := m.workspaceOf(d)
+		if err != nil {
+			return "", false
 		}
-		if !within(resolved(a.Dir), dirs) {
+		dirs := []string{work}
+		for _, project := range s.projectsOf(d) {
+			dir, err := m.resolved(project)
+			if err != nil {
+				return "", false
+			}
+			dirs = append(dirs, dir)
+		}
+		if dir, err := m.resolved(a.Dir); err != nil || !within(dir, dirs) {
 			return "", false
 		}
 	}
 	return policy.Grant(a.Kind, a.Command), drone.Outside == ""
-}
-
-// workspaceOf returns the working tree a directive's drone works in, or its
-// directory when that lies in no repository.
-func workspaceOf(d home.Directive) string {
-	if root, err := git(d.Dir, "rev-parse", "--show-toplevel"); err == nil && root != "" {
-		return root
-	}
-	return resolved(d.Dir)
-}
-
-// resolved returns a directory's path without symbolic links.
-func resolved(dir string) string {
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		return real
-	}
-	return dir
 }
 
 // grantsFor lists the grants in effect for a directive under a top one.
@@ -272,7 +227,9 @@ func (s *Server) grantsFor(d, top home.Directive) []string {
 // planAction turns a drone's request into the action the vinculum would
 // perform, and refuses what is not the drone's to ask for.
 func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequest) (action, error) {
-	a := action{Kind: req.Action, Message: strings.TrimSpace(req.Message)}
+	a := action{Kind: req.Action, Host: d.Host, Message: strings.TrimSpace(req.Message)}
+	m := s.site(d.Host)
+	git := m.git
 	switch req.Action {
 	case policy.Commit:
 		switch {
@@ -291,7 +248,7 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 		}
 		a.Dir = root
 		for _, file := range req.Files {
-			rel, err := below(root, file)
+			rel, err := m.below(root, file)
 			if err != nil {
 				return a, err
 			}
@@ -314,11 +271,11 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 				"your branch is %s's to take over: commit your work on %s and report", d.Asker, d.Branch)
 		case landing.Branch == "":
 			return a, errorf(http.StatusBadRequest, "%s has no worktree of its own, so no branch to land", landing.ID)
-		case landing.ID != d.ID && d.Branch != "":
+		case landing.ID != d.ID && d.Branch != "" && s.tookFrom(landing, d):
 			return a, errorf(http.StatusBadRequest,
 				"you work in a worktree of your own: merge it yourself with `git merge %s`", landing.Branch)
 		}
-		a.Directive, a.Branch, a.Tree, a.Dir = landing.ID, landing.Branch, landing.Dir, landing.From
+		a.Directive, a.Branch, a.Tree, a.Dir, a.Host = landing.ID, landing.Branch, landing.Dir, landing.From, landing.Host
 		if a.Dir == "" {
 			return a, errorf(http.StatusConflict, "%s does not record where its worktree was taken from", landing.ID)
 		}
@@ -387,7 +344,7 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 			return a, errorf(http.StatusBadRequest, "say in one line what the area holds: --description TEXT")
 		}
 		for _, project := range req.Projects {
-			if info, err := os.Stat(project); !filepath.IsAbs(project) || err != nil || !info.IsDir() {
+			if !filepath.IsAbs(project) || !m.isDir(project) {
 				return a, errorf(http.StatusBadRequest, "the project %q is not a directory", project)
 			}
 			a.Projects = append(a.Projects, filepath.Clean(project))
@@ -426,17 +383,35 @@ func ghRepo(address string) string {
 	return host + "/" + path
 }
 
+// tookFrom reports whether the worktree of a requested directive was taken
+// from the working tree its asker works in, where the asker can merge its
+// branch.
+func (s *Server) tookFrom(requested, asker home.Directive) bool {
+	if requested.Host != asker.Host {
+		return false
+	}
+	m := s.site(asker.Host)
+	from, err := m.git(requested.From, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return true
+	}
+	mine, err := m.git(asker.Dir, "rev-parse", "--show-toplevel")
+	return err != nil || from == mine
+}
+
 // below returns file as a path below root, and refuses one that lies
 // elsewhere.
-func below(root, file string) (string, error) {
+func (m site) below(root, file string) (string, error) {
 	if !filepath.IsAbs(file) {
 		return "", errorf(http.StatusBadRequest, "the file %q is not an absolute path", file)
 	}
 	// The file may be gone, when its removal is what is committed; its
 	// directory is not.
-	if dir, err := filepath.EvalSymlinks(filepath.Dir(file)); err == nil {
-		file = filepath.Join(dir, filepath.Base(file))
+	dir, err := m.resolved(filepath.Dir(file))
+	if err != nil {
+		return "", err
 	}
+	file = filepath.Join(dir, filepath.Base(file))
 	rel, err := filepath.Rel(root, file)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errorf(http.StatusBadRequest, "%s is not a file in %s", file, root)
@@ -448,18 +423,19 @@ func below(root, file string) (string, error) {
 // shown it, and seals the action to it. It fails when there is nothing to
 // do, or when the action could not be performed as things stand.
 func (s *Server) prepare(a *action) (title, draft string, err error) {
+	m := s.site(a.Host)
 	switch a.Kind {
 	case policy.Commit:
-		title, draft, index, err := commitDraft(a)
-		os.Remove(index)
+		title, draft, index, err := m.commitDraft(a)
+		m.remove(index)
 		return title, draft, err
 	case policy.Land:
-		return landDraft(a)
+		return m.landDraft(a)
 	case policy.Push, policy.PR:
-		return pushDraft(a)
+		return m.pushDraft(a)
 	case policy.Run:
 		a.Seal = ""
-		return "run: " + firstLine(a.Command, 70), fmt.Sprintf("Run this command line as you, in %s:\n\n    %s\n", a.Dir, a.Command), nil
+		return "run: " + firstLine(a.Command, 70), fmt.Sprintf("Run this command line as you, in %s:\n\n    %s\n", on(a.Host, a.Dir), a.Command), nil
 	case actArea:
 		if _, err := s.Home.Area(a.Area); !errors.Is(err, home.ErrNotFound) {
 			return "", "", errorf(http.StatusConflict, "the area %s exists already", a.Area)
@@ -488,17 +464,17 @@ func firstLine(text string, max int) string {
 // builds that in an index file of its own, so that the tree's index stays as
 // it is, and returns the file's name: a commit from it records exactly what
 // the draft shows. The caller removes the file.
-func commitDraft(a *action) (title, draft, index string, err error) {
-	if what := underway(a.Dir); what != "" {
+func (m site) commitDraft(a *action) (title, draft, index string, err error) {
+	git, gitEnv, diff := m.git, m.gitEnv, m.diff
+	if what := m.underway(a.Dir); what != "" {
 		return "", "", "", errorf(http.StatusConflict, "%s is under way in %s: nothing is committed there until it is over", what, a.Dir)
 	}
-	tmp, err := os.CreateTemp("", "borg-index-*")
+	// A name for the index file, which git makes itself.
+	tmp, err := m.do(machine.Op{Kind: machine.Temp})
 	if err != nil {
 		return "", "", "", err
 	}
-	tmp.Close()
-	index = tmp.Name()
-	os.Remove(index) // git makes the file itself
+	index = tmp.Path
 	env := []string{"GIT_INDEX_FILE=" + index}
 
 	if _, err := git(a.Dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
@@ -523,7 +499,7 @@ func commitDraft(a *action) (title, draft, index string, err error) {
 	a.Seal = seal(branch, a.Message, changes)
 	title = fmt.Sprintf("commit on %s: %s", branch, firstLine(a.Message, 60))
 	draft = fmt.Sprintf("Commit these files on %s, in %s:\n\n    %s\n\nwith the message:\n\n%s\n\n%s\n",
-		branch, a.Dir, strings.Join(a.Files, "\n    "), indent(a.Message), changes)
+		branch, on(m.host, a.Dir), strings.Join(a.Files, "\n    "), indent(a.Message), changes)
 	return title, draft, index, nil
 }
 
@@ -533,17 +509,20 @@ func indent(text string) string {
 
 // landDraft computes what merging a directive's branch would change in the
 // tree it was taken from.
-func landDraft(a *action) (string, string, error) {
+func (m site) landDraft(a *action) (string, string, error) {
+	git, diff := m.git, m.diff
 	tip, err := git(a.Dir, "rev-parse", "--verify", "-q", "refs/heads/"+a.Branch)
 	if err != nil {
 		return "", "", errorf(http.StatusConflict, "the branch %s is gone", a.Branch)
 	}
 	a.Tip = tip
-	if what := underway(a.Dir); what != "" {
+	if what := m.underway(a.Dir); what != "" {
 		return "", "", errorf(http.StatusConflict, "%s is under way in %s: nothing lands there until it is over", what, a.Dir)
 	}
-	if _, err := os.Stat(a.Tree); err == nil {
-		if left, err := uncommitted(a.Tree); err != nil {
+	if there, err := m.exists(a.Tree); err != nil {
+		return "", "", err
+	} else if there {
+		if left, err := m.uncommitted(a.Tree); err != nil {
 			return "", "", err
 		} else if left != "" {
 			return "", "", errorf(http.StatusConflict, "commit the work on %s first. Not committed in %s:\n%s", a.Branch, a.Tree, left)
@@ -573,12 +552,13 @@ func landDraft(a *action) (string, string, error) {
 	a.Seal = seal(target, tip, changes)
 	title := fmt.Sprintf("land %s on %s", a.Branch, target)
 	draft := fmt.Sprintf("Merge the branch %s into %s, in %s.\n\nIts commits:\n\n%s\n\nWhat changes in %s:\n\n%s\n",
-		a.Branch, target, a.Dir, indent(commits), target, changes)
+		a.Branch, target, on(m.host, a.Dir), indent(commits), target, changes)
 	return title, draft, nil
 }
 
 // pushDraft computes what a push, or a pull request, would publish.
-func pushDraft(a *action) (string, string, error) {
+func (m site) pushDraft(a *action) (string, string, error) {
+	git, diff := m.git, m.diff
 	tip, err := git(a.Dir, "rev-parse", "--verify", "-q", "refs/heads/"+a.Branch)
 	if err != nil {
 		return "", "", errorf(http.StatusConflict, "the branch %s is gone", a.Branch)
@@ -634,17 +614,19 @@ func pushDraft(a *action) (string, string, error) {
 // seal stands for. It returns what came of it, for the drone that asked.
 func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 	if a.Kind == policy.Run {
-		return s.run(ctx, *a)
+		return s.run(*a)
 	}
 	// One change to a repository at a time.
 	s.acting.Lock()
 	defer s.acting.Unlock()
 	sealed := a.Seal
+	m := s.site(a.Host)
+	git, gitEnv, remote := m.git, m.gitEnv, m.remote
 	var title, draft, index string
 	var err error
 	if a.Kind == policy.Commit {
-		title, draft, index, err = commitDraft(a)
-		defer os.Remove(index)
+		title, draft, index, err = m.commitDraft(a)
+		defer m.remove(index)
 	} else {
 		title, draft, err = s.prepare(a)
 	}
@@ -675,7 +657,7 @@ func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 		if _, err := git(a.Dir, "merge", "-q", "--no-edit", "-m", message, a.Tip); err != nil {
 			// The draft found nothing under way, so a merge that is now is
 			// this one.
-			if underway(a.Dir) == "a merge" {
+			if m.underway(a.Dir) == "a merge" {
 				_, _ = git(a.Dir, "merge", "--abort")
 			}
 			return "", err
@@ -684,7 +666,7 @@ func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 		return fmt.Sprintf("Landed: %s is in %s, which is at %s now.", a.Branch, target, at), nil
 
 	case policy.Push, policy.PR:
-		if _, err := remote(ctx, a.Dir, "git", "push", a.Remote, a.Tip+":refs/heads/"+a.Branch); err != nil {
+		if _, err := remote(a.Dir, "git", "push", a.Remote, a.Tip+":refs/heads/"+a.Branch); err != nil {
 			return "", err
 		}
 		pushed := fmt.Sprintf("Pushed: %s is on %s at %s.", a.Branch, a.Remote, a.Tip[:min(len(a.Tip), 10)])
@@ -698,7 +680,7 @@ func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 		if a.Draft {
 			args = append(args, "--draft")
 		}
-		out, err := remote(ctx, a.Dir, s.gh(), args...)
+		out, err := remote(a.Dir, s.gh(), args...)
 		if err != nil {
 			return "", &partError{done: pushed, err: fmt.Errorf("no pull request was opened: %w", err)}
 		}
@@ -728,39 +710,33 @@ const (
 	recordKeep = 2000
 )
 
-// run runs one command line with the vinculum's own environment, which is
-// the Queen's.
-func (s *Server) run(ctx context.Context, a action) (string, error) {
+// run runs one command line on the machine the action names, as the account
+// the vinculum's link runs as there: on her own machine, as the Queen.
+func (s *Server) run(a action) (string, error) {
 	limit := s.RunTimeout
 	if limit <= 0 {
 		limit = 30 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", a.Command)
-	cmd.Dir = a.Dir
 	// A command that is stopped takes what it started with it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	ended := "exit status 0"
-	var exit *exec.ExitError
-	switch {
-	case ctx.Err() != nil:
-		ended = fmt.Sprintf("no end after %s, and was stopped", limit)
-	case errors.As(err, &exit):
-		ended = exit.Error()
-	case err != nil:
+	res, err := s.site(a.Host).do(machine.Op{
+		Kind: machine.Run, Dir: a.Dir, Argv: []string{"sh", "-c", a.Command},
+		Merged: true, Group: true, Keep: runKeep, Timeout: limit,
+	})
+	if err != nil {
 		return "", err
 	}
-	text := out.String()
-	if len(text) > runKeep {
-		text = "…\n" + text[len(text)-runKeep:]
+	ended := "exit status 0"
+	switch {
+	case res.TimedOut:
+		ended = fmt.Sprintf("no end after %s, and was stopped", limit)
+	case res.Status != "":
+		ended = res.Status
 	}
-	return fmt.Sprintf("Ran `%s` in %s: %s.\n\n%s", a.Command, a.Dir, ended, strings.TrimRight(text, "\n")), nil
+	text := res.Out
+	if res.Cut {
+		text = "…\n" + text
+	}
+	return fmt.Sprintf("Ran `%s` in %s: %s.\n\n%s", a.Command, on(a.Host, a.Dir), ended, strings.TrimRight(text, "\n")), nil
 }
 
 // performThen performs an action on its own and waits up to wait for it.

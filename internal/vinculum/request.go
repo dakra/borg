@@ -107,14 +107,18 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 	if name == "" {
 		return api.Started{}, errorf(http.StatusBadRequest, "give the request a name: --name NAME")
 	}
-	base, err := baseDir(asker, area, req.Dir)
+	m := s.site(hostFor(asker, area))
+	if err := m.reach(ctx); err != nil {
+		return api.Started{}, err
+	}
+	base, err := m.baseDir(asker, area, req.Dir)
 	if err != nil {
 		return api.Started{}, err
 	}
 	var tree worktree
 	if req.Workspace == home.WorkspaceWorktree {
-		if tree, err = planWorktree(base, area); err != nil {
-			return api.Started{}, err
+		if tree, err = m.planWorktree(base, area); err != nil {
+			return api.Started{}, m.said(err)
 		}
 	}
 
@@ -147,6 +151,7 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		Area:      area.Name,
 		Workspace: req.Workspace,
 		Dir:       base,
+		Host:      m.host,
 		Created:   s.now(),
 	}
 	runs, err := s.runsFor(&child, req, area, asker, parent, top)
@@ -186,8 +191,9 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		Drone:      drone.Designation,
 		RexSession: drone.RexSession,
 		RexBlock:   drone.RexBlock,
+		Host:       drone.Host,
 		Text: fmt.Sprintf("%s works on it as the directive %s, in %s. Its report arrives as mail: "+
-			"go on with other work, or end your turn and you are woken.", drone.Designation, child.ID, child.Dir),
+			"go on with other work, or end your turn and you are woken.", drone.Designation, child.ID, on(child.Host, child.Dir)),
 	}, nil
 }
 
@@ -291,7 +297,7 @@ func (s *Server) report(ctx context.Context, c caller, req api.ReportRequest) (a
 	about := ""
 	switch d.Workspace {
 	case home.WorkspaceWorktree:
-		if left, err := uncommitted(d.Dir); err != nil {
+		if left, err := s.site(d.Host).uncommitted(d.Dir); err != nil {
 			return api.Text{}, err
 		} else if left != "" {
 			return api.Text{}, errorf(http.StatusConflict,

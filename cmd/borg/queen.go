@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -32,6 +33,7 @@ func cmdNew(e *env, args []string) error {
 	cube := o.str("cube")
 	name := o.str("name", "n")
 	dir := o.str("dir", "d")
+	host := o.str("host")
 	model := o.str("model", "m")
 	harness := o.str("harness")
 	area := o.str("area", "a")
@@ -49,19 +51,26 @@ func cmdNew(e *env, args []string) error {
 			return err
 		}
 	}
-	if *dir == "" {
-		*dir = "."
-	}
-	abs, err := filepath.Abs(*dir)
-	if err != nil {
-		return err
+	// A directory on another machine is named as it is there.
+	abs := *dir
+	if *host != "" {
+		if !path.IsAbs(abs) {
+			return errors.New("with --host, name the directory on that machine as an absolute path: --dir DIR")
+		}
+	} else {
+		if abs == "" {
+			abs = "."
+		}
+		if abs, err = filepath.Abs(abs); err != nil {
+			return err
+		}
 	}
 	c, err := connect(*cube, queenWait)
 	if err != nil {
 		return err
 	}
 	var started api.Started
-	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model, Level: *level, Area: *area, Grants: *grants}
+	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Host: *host, Harness: *harness, Model: *model, Level: *level, Area: *area, Grants: *grants}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
 	}
@@ -107,6 +116,9 @@ func cmdLs(e *env, args []string) error {
 			fmt.Fprintln(e.stdout)
 		}
 		line := fmt.Sprintf("%s%s  %s  %s", indent, d.ID, d.State, d.Dir)
+		if d.Host != "" {
+			line += " on " + d.Host
+		}
 		if d.Workspace != "" {
 			line += "  (" + d.Workspace + ")"
 		}
@@ -232,7 +244,21 @@ func itemNumber(arg string) (int64, error) {
 	return id, nil
 }
 
-// cmdInbox lists what needs the Queen, or shows one item in full.
+// itemRef reads how an inbox item is named: by its number in the cube
+// --cube names or the default one, or as CUBE:N.
+func itemRef(arg, cube string) (string, int64, error) {
+	if named, number, ok := strings.Cut(arg, ":"); ok {
+		if cube != "" && cube != named {
+			return "", 0, fmt.Errorf("%s is an item of the cube %s, not of %s", arg, named, cube)
+		}
+		cube, arg = named, number
+	}
+	id, err := itemNumber(arg)
+	return cube, id, err
+}
+
+// cmdInbox lists what needs the Queen, or shows one item in full. Without
+// a cube named, it lists the items of all her cubes.
 func cmdInbox(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
@@ -244,54 +270,121 @@ func cmdInbox(e *env, args []string) error {
 	}
 	req := api.InboxRequest{All: *all}
 	if len(rest) > 1 {
-		return errors.New("usage: borg inbox [N] [--all]")
+		return errors.New("usage: borg inbox [N|CUBE:N] [--all]")
 	}
 	if len(rest) == 1 {
-		if req.ID, err = itemNumber(rest[0]); err != nil {
+		if *cube, req.ID, err = itemRef(rest[0], *cube); err != nil {
 			return err
 		}
 	}
-	c, err := connect(*cube, queenWait)
+	// One cube: the one that is named, the one an item is of, and the one
+	// whose listing is asked for as JSON.
+	if *cube != "" || req.ID != 0 || *asJSON || inDrone() || os.Getenv("BORG_CUBE") != "" {
+		in, err := inboxOf(*cube, req)
+		switch {
+		case err != nil:
+			return err
+		case *asJSON:
+			return printJSON(e, in)
+		case req.ID != 0:
+			printItem(e, in.Items[0], refPrefix(in.Cube)+strconv.FormatInt(req.ID, 10))
+		default:
+			prefix := refPrefix(in.Cube)
+			printInbox(e, in, prefix)
+			if len(in.Items) > 0 {
+				fmt.Fprintf(e.stdout, "\n`borg inbox %[1]sN` shows one in full; `borg answer %[1]sN …` answers it.\n", prefix)
+			}
+		}
+		return nil
+	}
+	reg, err := cubes.Load()
 	if err != nil {
 		return err
 	}
-	var in api.Inbox
-	if err := c.call(context.Background(), "POST", "/v1/inbox", req, &in); err != nil {
+	if _, _, err := reg.Resolve(""); err != nil {
 		return err
 	}
-	switch {
-	case *asJSON:
-		return printJSON(e, in)
-	case req.ID != 0:
-		printItem(e, in.Items[0])
-	case len(in.Items) == 0:
-		fmt.Fprintf(e.stdout, "cube %s: nothing needs you\n", in.Cube)
-	default:
-		fmt.Fprintf(e.stdout, "cube %s\n", in.Cube)
-		for _, i := range in.Items {
-			line := fmt.Sprintf("%4d  %-8s  %s  %s", i.ID, i.Kind, i.Directive, i.Title)
-			if i.Drone != "" {
-				line += "  (" + i.Drone + ")"
-			}
-			if i.Outside != "" {
-				line += "  [read outside content]"
-			}
-			if !i.Closed.IsZero() {
-				line += "  " + i.Verdict
-			}
-			fmt.Fprintln(e.stdout, line)
+	// The default cube comes first, and its items go by their number alone.
+	names := append([]string{reg.Default}, slices.DeleteFunc(reg.Names(), func(name string) bool { return name == reg.Default })...)
+	items, failed := 0, 0
+	for _, name := range names {
+		in, err := inboxOf(name, req)
+		if err != nil {
+			failed++
+			fmt.Fprintf(e.stdout, "cube %s: %v\n", name, err)
+			continue
 		}
-		fmt.Fprintln(e.stdout, "\n`borg inbox N` shows one in full; `borg answer N …` answers it.")
+		prefix := name + ":"
+		if name == reg.Default {
+			prefix = ""
+		}
+		printInbox(e, in, prefix)
+		items += len(in.Items)
+	}
+	if items > 0 {
+		hint := "\n`borg inbox N` shows one in full; `borg answer N …` answers it."
+		if len(names) > 1 {
+			hint += " An item of another cube than " + reg.Default + " is named with its cube, as in CUBE:N."
+		}
+		fmt.Fprintln(e.stdout, hint)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d cubes did not answer", failed, len(names))
 	}
 	return nil
 }
 
-func printItem(e *env, i api.Item) {
+// refPrefix returns what stands before the number of an item of a cube
+// where `borg inbox` and `borg answer` take it: nothing for the cube that a
+// number alone names.
+func refPrefix(cube string) string {
+	if named, _, err := resolveCube(""); err == nil && named == cube {
+		return ""
+	}
+	return cube + ":"
+}
+
+// inboxOf asks one cube for its inbox.
+func inboxOf(cube string, req api.InboxRequest) (api.Inbox, error) {
+	var in api.Inbox
+	c, err := connect(cube, queenWait)
+	if err != nil {
+		return in, err
+	}
+	return in, c.call(context.Background(), "POST", "/v1/inbox", req, &in)
+}
+
+// printInbox lists a cube's items, each named with the prefix before its
+// number.
+func printInbox(e *env, in api.Inbox, prefix string) {
+	if len(in.Items) == 0 {
+		fmt.Fprintf(e.stdout, "cube %s: nothing needs you\n", in.Cube)
+		return
+	}
+	fmt.Fprintf(e.stdout, "cube %s\n", in.Cube)
+	for _, i := range in.Items {
+		line := fmt.Sprintf("%4s  %-8s  %s  %s", prefix+strconv.FormatInt(i.ID, 10), i.Kind, i.Directive, i.Title)
+		if i.Drone != "" {
+			line += "  (" + i.Drone + ")"
+		}
+		if i.Outside != "" {
+			line += "  [read outside content]"
+		}
+		if !i.Closed.IsZero() {
+			line += "  " + i.Verdict
+		}
+		fmt.Fprintln(e.stdout, line)
+	}
+}
+
+// printItem shows one item in full. ref is how the Queen names it: its
+// number, or CUBE:N.
+func printItem(e *env, i api.Item, ref string) {
 	state := "open"
 	if !i.Closed.IsZero() {
 		state = i.Verdict + ", " + i.Closed.Local().Format("2006-01-02 15:04")
 	}
-	fmt.Fprintf(e.stdout, "item %d: %s, %s\n", i.ID, i.Kind, state)
+	fmt.Fprintf(e.stdout, "item %s: %s, %s\n", ref, i.Kind, state)
 	from := i.Directive
 	if i.Area != "" {
 		from += ", area " + i.Area
@@ -315,11 +408,11 @@ func printItem(e *env, i api.Item) {
 			fmt.Fprintf(e.stdout, "\nAnswer:\n\n%s\n", i.Answer)
 		}
 	case i.Kind == "question":
-		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %d TEXT`, or in the drone's terminal.\n", i.ID)
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s TEXT`, or in the drone's terminal.\n", ref)
 	case i.Kind == "approval":
-		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %d accept`, or `borg answer %d refuse WHY`.\n", i.ID, i.ID)
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, or `borg answer %s refuse WHY`.\n", ref, ref)
 	case i.Kind == "result":
-		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %d accept`, which closes the directive, or `borg answer %d WHAT IS MISSING`.\n", i.ID, i.ID)
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, which closes the directive, or `borg answer %s WHAT IS MISSING`.\n", ref, ref)
 	default:
 		fmt.Fprintln(e.stdout, "\nIt closes by itself when this is over.")
 	}
@@ -336,10 +429,10 @@ func cmdAnswer(e *env, args []string) error {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: borg answer N [accept|refuse] [--seen SEAL] [TEXT]")
+		return errors.New("usage: borg answer N|CUBE:N [accept|refuse] [--seen SEAL] [TEXT]")
 	}
 	req := api.AnswerRequest{Seen: *seen}
-	if req.ID, err = itemNumber(rest[0]); err != nil {
+	if *cube, req.ID, err = itemRef(rest[0], *cube); err != nil {
 		return err
 	}
 	rest = rest[1:]

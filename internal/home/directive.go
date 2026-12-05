@@ -53,6 +53,10 @@ type Directive struct {
 	// on what is checked out there.
 	From string `toml:"from,omitempty"`
 	Dir  string `toml:"dir"` // where its drones work
+	// Host is the machine the directive's drones work on, and its
+	// directories lie on, as Rex names it: a host's label or a server's
+	// address. Empty for the Queen's machine.
+	Host string `toml:"host,omitempty"`
 	// Harness and Model name what the directive's drones run on, when
 	// that was named outright. Without a harness they run on a model of
 	// the level Level, picked from the cube's subscriptions.

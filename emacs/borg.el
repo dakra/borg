@@ -42,6 +42,8 @@
 (declare-function rexel-block-id "ext:rexel" (&optional buffer))
 (declare-function rexel-block-buffer "ext:rexel" (block-id))
 (declare-function rexel--connect-directory "ext:rexel" (callback &optional running))
+(declare-function rexel--connect "ext:rexel" (host callback))
+(declare-function rexel--hosts "ext:rexel")
 (declare-function rexel--with-session "ext:rexel" (conn sid callback))
 (declare-function rexel--pop-to-block "ext:rexel" (conn bid &optional action))
 (declare-function ghostel-ensure-module "ext:ghostel")
@@ -66,7 +68,8 @@ The notification is shown by `alert', in the category `borg'."
 
 (defcustom borg-show-block-function #'borg-show-block
   "The function that shows a drone's terminal.
-It is called with the IDs of the terminal's Rex session and block."
+It is called with the IDs of the terminal's Rex session and block, and
+with the name Rex has for their machine, nil for this one."
   :type 'function)
 
 (defcustom borg-presence-idle 300
@@ -878,7 +881,10 @@ ALL are the directives to look for its requests in."
                       (propertize "parked" 'font-lock-face 'warning)
                     .state)
                   (and .area (borg--shadow "  " .area))
-                  (borg--shadow "  " (abbreviate-file-name .dir)
+                  (borg--shadow "  "
+                                (if .host
+                                    (concat .dir " on " .host)
+                                  (abbreviate-file-name .dir))
                                 (if .workspace (format " (%s)" .workspace) ""))
                   (and .grants
                        (borg--shadow "  granted: " (string-join .grants ", ")))))
@@ -911,27 +917,34 @@ ALL are the directives to look for its requests in."
 
 ;;; Terminals
 
-(defun borg-show-block (session block)
+(defun borg-show-block (session block &optional host)
   "Show the terminal of the Rex BLOCK of SESSION, with rexel.
-A session that Emacs is not attached to is attached first."
+A session that Emacs is not attached to is attached first.  HOST is the
+name Rex has for the machine of the session, nil for this one."
   (unless (require 'rexel nil t)
     (user-error "Showing a drone's terminal needs rexel"))
   (if-let* ((buffer (rexel-block-buffer block)))
       (pop-to-buffer buffer)
     (unless (and (fboundp 'rexel--connect-directory)
+                 (fboundp 'rexel--connect)
+                 (fboundp 'rexel--hosts)
                  (fboundp 'rexel--with-session)
                  (fboundp 'rexel--pop-to-block))
       (user-error "Attach to the drone's Rex session first, with `rexel-attach'"))
     (when (fboundp 'ghostel-ensure-module)
       (ghostel-ensure-module))
-    (let ((default-directory (expand-file-name "~/")))
-      (rexel--connect-directory
-       (lambda (conn)
-         (rexel--with-session
-          conn session
-          (lambda (_view)
-            (unless (rexel--pop-to-block conn block)
-              (message "borg: the terminal is gone")))))))))
+    (let ((default-directory (expand-file-name "~/"))
+          (show (lambda (conn)
+                  (rexel--with-session
+                   conn session
+                   (lambda (_view)
+                     (unless (rexel--pop-to-block conn block)
+                       (message "borg: the terminal is gone")))))))
+      (if host
+          (rexel--connect (or (assoc host (rexel--hosts))
+                              (user-error "No Rex server known for %s" host))
+                          show)
+        (rexel--connect-directory show)))))
 
 (defun borg-visit ()
   "Show the terminal of the drone at point.
@@ -951,7 +964,8 @@ the drone that holds it."
     (unless drone
       (user-error "Its drone has ended"))
     (funcall borg-show-block-function
-             (alist-get 'rex_session drone) (alist-get 'rex_block drone))))
+             (alist-get 'rex_session drone) (alist-get 'rex_block drone)
+             (alist-get 'host drone))))
 
 (defun borg--drone (cube directive designation)
   "Return the drone DESIGNATION of DIRECTIVE in CUBE, as borg lists it.
@@ -986,6 +1000,15 @@ The areas of all cubes are offered."
                             borg--cubes))
                    nil nil initial-input history))
 
+(defun borg--read-dir (prompt initial-input history)
+  "Read a directive's directory with PROMPT, INITIAL-INPUT and HISTORY.
+With a machine named in the menu, the directory is one on that machine
+and read as text."
+  (if (seq-some (lambda (arg) (string-prefix-p "--host=" arg))
+                (transient-get-value))
+      (read-string prompt initial-input history)
+    (transient-read-existing-directory prompt initial-input history)))
+
 (defun borg--read-grants (prompt _initial-input history)
   "Read grants one by one with PROMPT and HISTORY, up to an empty one.
 A space is typed as such: a command that is granted has them."
@@ -1013,7 +1036,8 @@ A space is typed as such: a command that is granted has them."
              (unless (file-remote-p dir)
                (list (concat "--dir=" (abbreviate-file-name dir))))))
   ["A directive"
-   ("-d" "Directory" "--dir=" :reader transient-read-existing-directory)
+   ("-d" "Directory" "--dir=" :reader borg--read-dir)
+   ("-o" "On another machine, as Rex names it" "--host=")
    ("-w" "In a worktree of its own, taken from the directory" "--worktree")
    ("-a" "Area" "--area=" :reader borg--read-area)
    ("-n" "Name" "--name=")
@@ -1056,11 +1080,15 @@ A space is typed as such: a command that is granted has them."
   (interactive)
   (let ((words (string-trim (buffer-string)))
         (buffer (current-buffer))
-        (args (mapcar (lambda (arg)
-                        (if (string-prefix-p "--dir=" arg)
-                            (concat "--dir=" (expand-file-name (substring arg 6)))
-                          arg))
-                      borg--new-args)))
+        (args (if (seq-some (lambda (arg) (string-prefix-p "--host=" arg))
+                            borg--new-args)
+                  ;; The directory is one on that machine.
+                  borg--new-args
+                (mapcar (lambda (arg)
+                          (if (string-prefix-p "--dir=" arg)
+                              (concat "--dir=" (expand-file-name (substring arg 6)))
+                            arg))
+                        borg--new-args))))
     (cond ((string-empty-p words)
            (user-error "A directive starts with your words"))
           (borg--sending
@@ -1079,7 +1107,7 @@ A space is typed as such: a command that is granted has them."
            (message "borg: %s" answer)
          (let-alist answer
            (message "borg: %s started for %s" .drone .directive)
-           (funcall borg-show-block-function .rex_session .rex_block))))
+           (funcall borg-show-block-function .rex_session .rex_block .host))))
      words)))
 
 (defun borg-words-cancel ()

@@ -68,6 +68,9 @@ type Entry struct {
 	// Checked lists what the entry was checked against: a file as its
 	// absolute path, and the commit it was read at, as PATH@COMMIT.
 	Checked []string `toml:"checked,omitempty"`
+	// Host is the machine those files lie on, as Rex names it; empty for
+	// the Queen's.
+	Host string `toml:"host,omitempty"`
 	// Expires is the last day the entry is shown.
 	Expires Date `toml:"expires,omitempty"`
 	// Pinned entries come first and do not expire. Only the Queen pins.

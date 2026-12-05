@@ -174,6 +174,30 @@ func queenEnv(environ []string) []string {
 	return out
 }
 
+// post sends one request and returns the HTTP status it was answered with,
+// whatever that is. An answer of 200 is decoded into out.
+func (c *client) post(ctx context.Context, path string, in, out any) (int, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://borg"+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK && out != nil {
+		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+			return 0, err
+		}
+	}
+	return res.StatusCode, nil
+}
+
 // call sends one request. in and out may be nil.
 func (c *client) call(ctx context.Context, method, path string, in, out any) error {
 	res, err := c.send(ctx, method, path, in)

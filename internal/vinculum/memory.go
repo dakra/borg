@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -88,14 +87,26 @@ func (s *Server) learn(ctx context.Context, c caller, req api.LearnRequest) (api
 	if e.Expires, err = lastDay(today, req.Expires); err != nil {
 		return api.Text{}, errorf(http.StatusBadRequest, "%v", err)
 	}
-	// An absolute path is a file. Words that begin with a slash are words,
-	// unless they name a file that is there.
+	// An absolute path is a file, on the machine of who names it. Words
+	// that begin with a slash are words, unless they name a file that is
+	// there.
+	host := ""
+	if c.drone != nil {
+		host = c.drone.Host
+	}
+	m := s.site(host)
 	for _, checked := range req.Checked {
 		checked = strings.TrimSpace(checked)
-		if _, err := os.Stat(checked); filepath.IsAbs(checked) && (err == nil || !strings.ContainsAny(checked, " \t\n")) {
-			if checked, err = cite(checked); err != nil {
+		if !filepath.IsAbs(checked) {
+		} else if there, err := m.exists(checked); notReached(err) {
+			return api.Text{}, err
+		} else if there || !strings.ContainsAny(checked, " \t\n") {
+			if checked, err = m.cite(checked); notReached(err) {
+				return api.Text{}, err
+			} else if err != nil {
 				return api.Text{}, errorf(http.StatusBadRequest, "%v", err)
 			}
+			e.Host = host
 		}
 		if checked != "" {
 			e.Checked = append(e.Checked, checked)
@@ -169,21 +180,34 @@ func lastDay(today home.Date, given string) (home.Date, error) {
 // cite names a file an entry was checked against, as it is kept in the
 // entry: the file's place in the main checkout of its repository, and the
 // commit the drone read it at. The file must be committed as it is.
-func cite(file string) (string, error) {
-	file = resolved(file)
-	if info, err := os.Stat(file); err != nil || info.IsDir() {
+func (m site) cite(file string) (string, error) {
+	git := m.git
+	file, err := m.resolved(file)
+	if err != nil {
+		return "", err
+	}
+	if there, isDir, err := m.stat(file); err != nil {
+		return "", err
+	} else if !there || isDir {
 		return "", fmt.Errorf("%s is not a file", file)
 	}
 	dir := filepath.Dir(file)
 	root, err := git(dir, "rev-parse", "--show-toplevel")
-	if err != nil || root == "" {
+	if notReached(err) {
+		return "", err
+	} else if err != nil || root == "" {
 		return "", fmt.Errorf("%s is in no git repository: name what else the entry was checked against in words", file)
 	}
-	rel, err := filepath.Rel(resolved(root), file)
+	if root, err = m.resolved(root); err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, file)
 	if err != nil {
 		return "", err
 	}
-	if _, err := git(root, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); err != nil {
+	if _, err := git(root, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); notReached(err) {
+		return "", err
+	} else if err != nil {
 		return "", fmt.Errorf("%s is not committed: an entry is checked against committed code", file)
 	}
 	if status, err := git(root, "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain", "--", rel); err != nil {
@@ -213,32 +237,49 @@ func cited(checked string) (file, commit string, ok bool) {
 // stale says why an entry that cites a file at a commit is not verified:
 // the file is no longer what it was at that commit, or that cannot be told.
 // It returns "" while the file is as it was.
-func stale(file, commit string) string {
+func (m site) stale(file, commit string) string {
+	if err := m.reach(context.Background()); err != nil {
+		return fmt.Sprintf("%s cannot be compared with %s: %v", file, commit, err)
+	}
+	git := m.git
+	away := func(err error) string {
+		return fmt.Sprintf("%s cannot be compared with %s: %v", file, commit, err)
+	}
 	// The file's directory may be gone with the file.
 	dir := filepath.Dir(file)
-	for dir != filepath.Dir(dir) {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			break
-		}
+	for dir != filepath.Dir(dir) && !m.isDir(dir) {
 		dir = filepath.Dir(dir)
 	}
 	root, err := git(dir, "rev-parse", "--show-toplevel")
-	if err != nil || root == "" {
+	if notReached(err) {
+		return away(err)
+	} else if err != nil || root == "" {
 		return fmt.Sprintf("%s cannot be compared with %s, as no repository is there", file, commit)
 	}
-	rel, err := filepath.Rel(resolved(root), filepath.Join(resolved(filepath.Dir(file)), filepath.Base(file)))
+	if root, err = m.resolved(root); err != nil {
+		return away(err)
+	}
+	in, err := m.resolved(filepath.Dir(file))
+	if err != nil {
+		return away(err)
+	}
+	rel, err := filepath.Rel(root, filepath.Join(in, filepath.Base(file)))
 	if err != nil {
 		return fmt.Sprintf("%s cannot be compared with %s", file, commit)
 	}
-	if _, err := git(root, "cat-file", "-e", commit+":"+filepath.ToSlash(rel)); err != nil {
+	if _, err := git(root, "cat-file", "-e", commit+":"+filepath.ToSlash(rel)); notReached(err) {
+		return away(err)
+	} else if err != nil {
 		return fmt.Sprintf("%s cannot be compared with %s: the repository does not have that commit, or the file is not in it", file, commit)
 	}
 	_, err = git(root, "-c", "core.fsmonitor=false", "--no-optional-locks", "diff", "--quiet", "--no-ext-diff", "--no-textconv", commit, "--", rel)
-	var exit *exec.ExitError
+	var exit *exited
 	switch {
 	case err == nil:
 		return ""
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
+	case notReached(err):
+		return away(err)
+	case errors.As(err, &exit) && exit.code == 1:
 		return fmt.Sprintf("%s has changed since %s", file, commit)
 	}
 	return fmt.Sprintf("%s cannot be compared with %s", file, commit)
@@ -304,10 +345,10 @@ func (s *Server) known(a home.Area) string {
 			file, commit, ok := cited(checked)
 			if !ok {
 				fmt.Fprintf(&b, "Checked against: %s\n", checked)
-			} else if why := stale(file, commit); why != "" {
+			} else if why := s.site(e.Host).stale(file, commit); why != "" {
 				fmt.Fprintf(&b, "UNVERIFIED: %s. Check the entry before you rely on it.\n", why)
 			} else {
-				fmt.Fprintf(&b, "Checked against %s, which is as it was at %s.\n", file, commit)
+				fmt.Fprintf(&b, "Checked against %s, which is as it was at %s.\n", on(e.Host, file), commit)
 			}
 		}
 		if e.Outside != "" {
@@ -411,9 +452,9 @@ func (s *Server) consolidate(ctx context.Context, asker store.Drone, area string
 		s.logf("consolidate the area %s: %v", area, err)
 		return
 	}
-	b := body{Directive: asker.Directive, Prefix: area, Dir: asker.Dir, Question: q.ID}
+	b := body{Directive: asker.Directive, Prefix: area, Dir: asker.Dir, Host: asker.Host, Question: q.ID}
 	if len(a.Projects) > 0 {
-		b.Dir = a.Projects[0]
+		b.Dir, b.Host = a.Projects[0], a.Host
 	}
 	if b.run, err = s.runForArea(a, asker, d); err != nil {
 		s.logf("consolidate the area %s: %v", area, err)
@@ -631,10 +672,14 @@ func (s *Server) search(ctx context.Context, c caller, req api.SearchRequest) (a
 		return api.Text{}, err
 	}
 	shown = 0
-	began, cut := time.Now(), false
+	began, cut, elsewhere := time.Now(), false, 0
 	for i := len(drones) - 1; i >= 0 && shown < limit; i-- {
 		dr := drones[i]
 		if dr.Transcript == "" || !in(dr.Designation, dr.Directive) {
+			continue
+		}
+		if dr.Host != "" {
+			elsewhere++
 			continue
 		}
 		if time.Since(began) > searchTime {
@@ -649,8 +694,13 @@ func (s *Server) search(ctx context.Context, c caller, req api.SearchRequest) (a
 	hits += shown
 
 	asked := strings.Join(words, " ")
+	// A transcript lies on the machine its drone runs on.
+	unread := ""
+	if elsewhere > 0 {
+		unread = fmt.Sprintf("The transcripts of %d drones on other machines were not read.\n", elsewhere)
+	}
 	if hits == 0 {
-		return api.Text{Text: fmt.Sprintf("Nothing holds %q.\n", asked)}, nil
+		return api.Text{Text: fmt.Sprintf("Nothing holds %q.\n", asked) + unread}, nil
 	}
 	head := fmt.Sprintf("%d places hold %q, the newest first; at most %d are shown of mail, of words and records, and of transcripts.\n", hits, asked, limit)
 	if hits == 1 {
@@ -659,6 +709,7 @@ func (s *Server) search(ctx context.Context, c caller, req api.SearchRequest) (a
 	if cut {
 		head += "Not every transcript was read: the search ran out of time.\n"
 	}
+	head += unread
 	return api.Text{Text: head + b.String()}, nil
 }
 

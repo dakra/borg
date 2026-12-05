@@ -1,37 +1,16 @@
 package vinculum
 
 import (
-	"bytes"
+	"context"
 	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/dakra/borg/internal/home"
+	"github.com/dakra/borg/internal/machine"
 	"github.com/dakra/borg/internal/store"
 )
-
-// git runs git in a project directory.
-func git(dir string, args ...string) (string, error) {
-	return gitEnv(dir, nil, args...)
-}
-
-// gitEnv runs git in a project directory, with env added to its environment.
-func gitEnv(dir string, env []string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(string(out)), nil
-}
 
 // within reports whether dir is one of the directories or lies below one.
 func within(dir string, dirs []string) bool {
@@ -44,10 +23,21 @@ func within(dir string, dirs []string) bool {
 	return false
 }
 
+// hostFor is the machine a drone of an area works on when asker asks for
+// it: the area's, when the area names one or has projects, which lie on the
+// Queen's machine unless it says otherwise; else the asker's.
+func hostFor(asker store.Drone, area home.Area) string {
+	if area.Host != "" || len(area.Projects) > 0 {
+		return area.Host
+	}
+	return asker.Host
+}
+
 // baseDir is the directory a requested drone works in, or takes its
-// worktree from: the one the request names, else the asker's when the area
-// covers it, else the area's first project.
-func baseDir(asker store.Drone, area home.Area, named string) (string, error) {
+// worktree from, on the machine m: the one the request names, else the
+// asker's when it lies on that machine and the area covers it, else the
+// area's first project.
+func (m site) baseDir(asker store.Drone, area home.Area, named string) (string, error) {
 	dir := asker.Dir
 	switch {
 	case named != "":
@@ -55,17 +45,23 @@ func baseDir(asker store.Drone, area home.Area, named string) (string, error) {
 			return "", errorf(http.StatusBadRequest, "the directory %q is not an absolute path", named)
 		}
 		dir = named
-	case len(area.Projects) > 0 && !within(asker.Dir, area.Projects):
+	case len(area.Projects) > 0 && (asker.Host != m.host || !within(asker.Dir, area.Projects)):
 		dir = area.Projects[0]
+	case asker.Host != m.host:
+		return "", errorf(http.StatusBadRequest,
+			"the drones of the area %s work on %s, and the area names no project there: name the directory with --dir", area.Name, m.host)
 	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return "", errorf(http.StatusBadRequest, "%s is not a directory", dir)
+	if _, isDir, err := m.stat(dir); err != nil {
+		return "", err
+	} else if !isDir {
+		return "", errorf(http.StatusBadRequest, "%s is not a directory", on(m.host, dir))
 	}
 	return dir, nil
 }
 
 // worktree describes a worktree that can be made for a directive.
 type worktree struct {
+	at     site   // the machine it is made on
 	base   string // the directory it is taken from
 	prefix string // where base lies below the root of its tree
 	root   string // the directory new worktrees go in
@@ -75,9 +71,17 @@ type worktree struct {
 	exclude string
 }
 
-// planWorktree checks that a worktree can be taken from base.
-func planWorktree(base string, area home.Area) (worktree, error) {
-	w := worktree{base: base, root: area.Worktrees}
+// planWorktree checks that a worktree can be taken from base. The area's
+// own directory for worktrees is used on the machine the area is on.
+func (m site) planWorktree(base string, area home.Area) (worktree, error) {
+	w := worktree{at: m, base: base}
+	if area.Host == m.host {
+		w.root = area.Worktrees
+	}
+	git := m.git
+	if err := m.reach(context.Background()); err != nil {
+		return w, err
+	}
 	if inside, err := git(base, "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true" {
 		return w, errorf(http.StatusBadRequest, "%s is not in the working tree of a git repository, so no worktree can be taken from it", base)
 	}
@@ -117,19 +121,19 @@ func planWorktree(base string, area home.Area) (worktree, error) {
 func (w worktree) add(id string) (dir, branch string, err error) {
 	path := filepath.Join(w.root, id)
 	branch = "borg/" + id
-	if err := os.MkdirAll(w.root, 0o755); err != nil {
+	if _, err := w.at.do(machine.Op{Kind: machine.Mkdir, Path: w.root}); err != nil {
 		return "", "", err
 	}
 	if w.exclude != "" {
-		if err := excludeBorg(w.exclude); err != nil {
+		if _, err := w.at.do(machine.Op{Kind: machine.Exclude, Path: w.exclude}); err != nil {
 			return "", "", err
 		}
 	}
-	if _, err := git(w.base, "worktree", "add", "-q", "--no-track", "-b", branch, path, "HEAD"); err != nil {
+	if _, err := w.at.git(w.base, "worktree", "add", "-q", "--no-track", "-b", branch, path, "HEAD"); err != nil {
 		return "", "", err
 	}
 	dir = filepath.Join(path, w.prefix)
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+	if !w.at.isDir(dir) {
 		dir = path
 	}
 	return dir, branch, nil
@@ -137,33 +141,6 @@ func (w worktree) add(id string) (dir, branch string, err error) {
 
 // remove takes back what add made for a directive.
 func (w worktree) remove(id string) {
-	_, _ = git(w.base, "worktree", "remove", "--force", filepath.Join(w.root, id))
-	_, _ = git(w.base, "branch", "-D", "borg/"+id)
-}
-
-// excludeBorg keeps the .borg directory out of the repository's status,
-// through its info/exclude file, which is not part of the project's files.
-func excludeBorg(path string) error {
-	content, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	for _, line := range strings.Split(string(content), "\n") {
-		if strings.TrimSpace(line) == "/.borg/" {
-			return nil
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if len(content) > 0 && !bytes.HasSuffix(content, []byte("\n")) {
-		content = append(content, '\n')
-	}
-	return os.WriteFile(path, append(content, "/.borg/\n"...), 0o644)
-}
-
-// uncommitted lists what is not committed in a worktree, as git prints it,
-// untracked files included whatever the Queen's settings hide.
-func uncommitted(dir string) (string, error) {
-	return git(dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+	_, _ = w.at.git(w.base, "worktree", "remove", "--force", filepath.Join(w.root, id))
+	_, _ = w.at.git(w.base, "branch", "-D", "borg/"+id)
 }

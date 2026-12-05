@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +19,8 @@ import (
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/githook"
 	"github.com/dakra/borg/internal/harness"
+	"github.com/dakra/borg/internal/machine"
+	"github.com/dakra/borg/internal/vinculum"
 )
 
 const (
@@ -598,4 +601,21 @@ func cmdDroneExec(e *env, args []string) error {
 		return err
 	}
 	return syscall.Exec(bin, args, os.Environ())
+}
+
+// cmdLink is the far end of a vinculum's link to this machine: it does here
+// what the vinculum asks, through the socket the link forwards. A vinculum
+// starts it; it ends when that vinculum has no use for it any more.
+func cmdLink(e *env, args []string) error {
+	socket, token := os.Getenv("BORG_SOCKET"), os.Getenv(vinculum.LinkEnv)
+	if socket == "" || token == "" {
+		return errors.New("borg link is started by a vinculum, for a machine its drones run on")
+	}
+	// What it runs is run as the account's own, not as a drone's.
+	for _, name := range []string{"BORG_SOCKET", vinculum.LinkEnv, "BORG_CUBE", "BORG_DRONE", "REX_BLOCK"} {
+		os.Unsetenv(name)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer cancel()
+	return machine.Serve(ctx, token, newClient(socket).post)
 }

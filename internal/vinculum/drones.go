@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -27,8 +28,14 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if !filepath.IsAbs(req.Dir) {
 		return api.Started{}, errorf(http.StatusBadRequest, "the directory %q is not an absolute path", req.Dir)
 	}
-	if info, err := os.Stat(req.Dir); err != nil || !info.IsDir() {
-		return api.Started{}, errorf(http.StatusBadRequest, "%s is not a directory", req.Dir)
+	m := s.site(req.Host)
+	if err := m.reach(ctx); err != nil {
+		return api.Started{}, err
+	}
+	if _, isDir, err := m.stat(req.Dir); err != nil {
+		return api.Started{}, err
+	} else if !isDir {
+		return api.Started{}, errorf(http.StatusBadRequest, "%s is not a directory", on(req.Host, req.Dir))
 	}
 	var area home.Area
 	if req.Area != "" {
@@ -82,8 +89,8 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	case "":
 	case home.WorkspaceWorktree:
 		var err error
-		if tree, err = planWorktree(req.Dir, area); err != nil {
-			return api.Started{}, err
+		if tree, err = m.planWorktree(req.Dir, area); err != nil {
+			return api.Started{}, m.said(err)
 		}
 	default:
 		return api.Started{}, errorf(http.StatusBadRequest,
@@ -102,6 +109,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Asker:   home.AskerQueen,
 		Area:    req.Area,
 		Dir:     req.Dir,
+		Host:    req.Host,
 		Harness: req.Harness,
 		Model:   req.Model,
 		Level:   req.Level,
@@ -133,7 +141,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
-	return api.Started{Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock}, nil
+	return api.Started{Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock, Host: drone.Host}, nil
 }
 
 // sessionFor picks the Rex session a directive's drone opens in. The drone
@@ -146,14 +154,15 @@ func (s *Server) sessionFor(ctx context.Context, d home.Directive, callerBlock s
 		if err != nil {
 			return "", "", err
 		}
-		return s.droneSession(ctx, top, d.Dir)
+		return s.droneSession(ctx, top, d.Host, d.Dir)
 	}
-	if callerBlock != "" {
+	// Where she sits is a session of her own machine's Rex.
+	if callerBlock != "" && d.Host == "" {
 		if session, err := s.Rex.SessionOf(ctx, callerBlock); err == nil {
 			return session, "", nil
 		}
 	}
-	session, _, err = s.Rex.EnsureSession(ctx, "borg-"+s.Cube, d.Dir)
+	session, _, err = s.rex(d.Host).EnsureSession(ctx, "borg-"+s.Cube, d.Dir)
 	return session, "", err
 }
 
@@ -162,41 +171,57 @@ func (s *Server) sessionFor(ctx context.Context, d home.Directive, callerBlock s
 // directives, and the bodies that answer questions. shell is the shell tab of
 // a session that was just made; the body that opens the session's first
 // drone tab closes it, so that the session holds nothing but what is put in
-// it.
-func (s *Server) droneSession(ctx context.Context, top home.Directive, dir string) (session, shell string, err error) {
-	return s.Rex.EnsureSession(ctx, "borg-"+s.Cube+"-"+top.ID, dir)
+// it. The session is one of the Rex server of the machine the drone runs on.
+func (s *Server) droneSession(ctx context.Context, top home.Directive, host, dir string) (session, shell string, err error) {
+	return s.rex(host).EnsureSession(ctx, "borg-"+s.Cube+"-"+top.ID, dir)
 }
 
-// dropEmptySessions ends the drone sessions that hold no tab any more: Rex
-// holds a limited number of sessions. A tab the Queen opened in one keeps it.
+// dropEmptySessions ends the drone sessions that hold no tab any more, on
+// the Queen's machine and on those that are linked: Rex holds a limited
+// number of sessions. A tab the Queen opened in one keeps it.
 func (s *Server) dropEmptySessions(ctx context.Context) error {
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
-	sessions, err := s.Rex.Sessions(ctx)
-	if err != nil {
-		return err
-	}
 	drones, err := s.Store.Drones(true)
 	if err != nil {
 		return err
 	}
 	used := map[string]bool{}
 	for _, d := range drones {
-		used[d.RexSession] = true
+		used[d.Host+"\x00"+d.RexSession] = true
 	}
-	for _, session := range sessions {
-		id, ours := strings.CutPrefix(session.Label, "borg-"+s.Cube+"-")
-		if !ours || used[session.ID] {
+	hosts := []string{""}
+	s.linkMu.Lock()
+	for host, st := range s.links {
+		if st.link != nil && st.link.alive() {
+			hosts = append(hosts, host)
+		}
+	}
+	s.linkMu.Unlock()
+	for _, host := range hosts {
+		r := s.rex(host)
+		sessions, err := r.Sessions(ctx)
+		if err != nil {
+			if host == "" {
+				return err
+			}
+			s.logf("the sessions of %s: %v", host, err)
 			continue
 		}
-		if _, err := s.Home.Directive(id); err != nil {
-			continue
-		}
-		if blocks, err := s.Rex.Blocks(ctx, session.ID); err != nil || len(blocks) > 0 {
-			continue
-		}
-		if err := s.Rex.KillSession(ctx, session.ID); err != nil {
-			s.logf("end the session %s: %v", session.Label, err)
+		for _, session := range sessions {
+			id, ours := strings.CutPrefix(session.Label, "borg-"+s.Cube+"-")
+			if !ours || used[host+"\x00"+session.ID] {
+				continue
+			}
+			if _, err := s.Home.Directive(id); err != nil {
+				continue
+			}
+			if blocks, err := r.Blocks(ctx, session.ID); err != nil || len(blocks) > 0 {
+				continue
+			}
+			if err := r.KillSession(ctx, session.ID); err != nil {
+				s.logf("end the session %s: %v", session.Label, err)
+			}
 		}
 	}
 	return nil
@@ -207,6 +232,7 @@ type body struct {
 	Directive string // the directive it holds; for a question, the asker's
 	Prefix    string // of its designation: its area, or "drone"
 	Dir       string
+	Host      string // the machine Dir lies on, and the body runs on; "" for the Queen's
 	run
 	Session     string // the Rex session its tab opens in
 	Shell       string // a shell tab to close in that session once the body's tab is open
@@ -232,15 +258,16 @@ func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, runs 
 		prefix = "drone"
 	}
 	return s.startBody(ctx, body{
-		Directive: d.ID, Prefix: prefix, Dir: d.Dir, run: runs,
+		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Host: d.Host, run: runs,
 		Session: session, Shell: shell, Predecessor: predecessor,
 		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
 }
 
-// projectsOf lists the project directories of a directive's area.
+// projectsOf lists the project directories of a directive's area that lie
+// on the machine the directive works on.
 func (s *Server) projectsOf(d home.Directive) []string {
-	if area, err := s.Home.Area(d.Area); err == nil {
+	if area, err := s.Home.Area(d.Area); err == nil && area.Host == d.Host {
 		return area.Projects
 	}
 	return nil
@@ -248,14 +275,34 @@ func (s *Server) projectsOf(d home.Directive) []string {
 
 // startBody starts a harness session as a tab in a Rex session.
 func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
-	adapter, ok := s.Adapters[b.Harness]
+	// On another machine the drone runs the borg binary of the cube's
+	// directory there, calls back on the socket the link forwards, and
+	// finds its hooks where the link wrote them.
+	borg, socket, hooks, adapters := s.BorgBin, s.Socket, s.GitHooks, s.Adapters
+	if b.Host != "" {
+		l, err := s.link(ctx, b.Host)
+		if err != nil {
+			return store.Drone{}, &unreached{host: b.Host, err: err}
+		}
+		borg, socket, hooks, adapters = l.borg, l.socket, l.hooks, l.adapters
+		// An account's config directory below the Queen's home directory
+		// is the same one below the home directory there.
+		if home, err := os.UserHomeDir(); err == nil {
+			if rest, ok := strings.CutPrefix(b.Config, home+string(filepath.Separator)); ok {
+				b.Config = path.Join(l.home, filepath.ToSlash(rest))
+			}
+		}
+	}
+	adapter, ok := adapters[b.Harness]
 	if !ok {
 		return store.Drone{}, errorf(http.StatusBadRequest, "unknown harness %q", b.Harness)
 	}
-	if err := adapter.Prepare(); err != nil {
-		return store.Drone{}, fmt.Errorf("prepare %s: %w", b.Harness, err)
+	if b.Host == "" {
+		if err := adapter.Prepare(); err != nil {
+			return store.Drone{}, fmt.Errorf("prepare %s: %w", b.Harness, err)
+		}
 	}
-	start := harness.Start{Model: b.Model, SessionID: adapter.NewSessionID(), Dir: b.Dir, Trust: trusted(b.Dir), Prompt: FirstPrompt}
+	start := harness.Start{Model: b.Model, SessionID: adapter.NewSessionID(), Dir: b.Dir, Trust: s.site(b.Host).trusted(b.Dir), Prompt: FirstPrompt}
 	row := store.Drone{
 		Directive:    b.Directive,
 		Harness:      b.Harness,
@@ -264,6 +311,7 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		Level:        b.Level,
 		Config:       b.Config,
 		Dir:          b.Dir,
+		Host:         b.Host,
 		SessionID:    start.SessionID,
 		Predecessor:  b.Predecessor,
 		Question:     b.Question,
@@ -279,16 +327,18 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 	}
 	start.Name = drone.Designation
 	env := map[string]string{
-		"BORG_SOCKET": s.Socket,
+		"BORG_SOCKET": socket,
 		"BORG_CUBE":   s.Cube,
 		"BORG_DRONE":  drone.Designation,
 	}
-	if s.GitHooks != "" {
-		env[githook.HooksEnv] = s.GitHooks
+	if hooks != "" {
+		env[githook.HooksEnv] = hooks
 		env[githook.BranchEnv] = b.Branch
 		env[githook.DirsEnv] = strings.Join(append([]string{b.Dir}, b.Protect...), string(os.PathListSeparator))
 	}
-	maps.Copy(env, s.DroneEnv)
+	if b.Host == "" {
+		maps.Copy(env, s.DroneEnv)
+	}
 	// The account of the body's subscription is the one signed in under
 	// its config directory.
 	if name := adapter.ConfigEnv(); name != "" && b.Config != "" {
@@ -298,15 +348,16 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		start.Connectors = area.Reach.Connectors
 		limit(env, area.Reach)
 	}
-	block, err := s.Rex.Start(ctx, rex.StartOptions{
+	terminals := s.rex(b.Host)
+	block, err := terminals.Start(ctx, rex.StartOptions{
 		Session: b.Session,
 		Dir:     b.Dir,
 		Label:   drone.Designation,
 		Env:     env,
-		Argv:    append([]string{s.BorgBin, "drone-exec", "--"}, adapter.Argv(start)...),
+		Argv:    append([]string{borg, "drone-exec", "--"}, adapter.Argv(start)...),
 	})
 	if b.Shell != "" {
-		if cerr := s.Rex.Close(ctx, b.Session, b.Shell); cerr != nil {
+		if cerr := terminals.Close(ctx, b.Session, b.Shell); cerr != nil {
 			s.logf("close the shell tab %s: %v", b.Shell, cerr)
 		}
 	}
@@ -318,7 +369,7 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 	}
 	if err := s.Store.Attach(drone.Designation, b.Session, block); err != nil {
 		// A tab the vinculum cannot find again must not stay open.
-		if cerr := s.Rex.Close(ctx, b.Session, block); cerr != nil {
+		if cerr := terminals.Close(ctx, b.Session, block); cerr != nil {
 			s.logf("close %s: %v", block, cerr)
 		}
 		s.ended(drone, "its terminal could not be recorded")
@@ -401,6 +452,17 @@ func (s *Server) atLevel(d home.Directive, level string) (home.Directive, error)
 // it still has is closed at once when she asks for that, and is in her way
 // otherwise.
 func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest) (api.Started, error) {
+	// The link to the directive's machine is set up before the lock is
+	// taken, which may take its time.
+	host := ""
+	if c.drone != nil {
+		host = c.drone.Host
+	} else if d, err := s.Home.FindDirective(req.Directive); err == nil {
+		host = d.Host
+	}
+	if err := s.site(host).reach(ctx); err != nil {
+		return api.Started{}, err
+	}
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
 	if c.drone != nil {
@@ -463,7 +525,7 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 		return api.Started{}, err
 	}
 	for _, old := range running {
-		if err := s.Rex.Close(ctx, old.RexSession, old.RexBlock); err != nil {
+		if err := s.rex(old.Host).Close(ctx, old.RexSession, old.RexBlock); err != nil {
 			return api.Started{}, err
 		}
 		s.end(old, "the Queen handed the directive over")
@@ -472,7 +534,7 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 	if err != nil {
 		return api.Started{}, err
 	}
-	return api.Started{Directive: d.ID, Drone: fresh.Designation, RexSession: fresh.RexSession, RexBlock: fresh.RexBlock}, nil
+	return api.Started{Directive: d.ID, Drone: fresh.Designation, RexSession: fresh.RexSession, RexBlock: fresh.RexBlock, Host: fresh.Host}, nil
 }
 
 // droneHandover runs with s.bodies held.
@@ -536,7 +598,7 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	}
 	prefix, _, _ := cutLast(old.Designation, "-")
 	fresh, err := s.startBody(ctx, body{
-		Directive: d.ID, Prefix: prefix, Dir: d.Dir, run: runs,
+		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Host: d.Host, run: runs,
 		Session: old.RexSession, Predecessor: old.Designation,
 		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
@@ -552,6 +614,7 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 		Drone:      fresh.Designation,
 		RexSession: fresh.RexSession,
 		RexBlock:   fresh.RexBlock,
+		Host:       fresh.Host,
 		Text: fresh.Designation + " takes this directive over from the record. " +
 			"Say so in one line, then stop: do no more work here. This terminal closes after your reply.",
 	}, nil
@@ -584,7 +647,7 @@ func (s *Server) retireAfter(d store.Drone, delay time.Duration) {
 		if err != nil || current.State != store.StateLive {
 			return
 		}
-		if err := s.Rex.Close(ctx, current.RexSession, current.RexBlock); err != nil {
+		if err := s.rex(current.Host).Close(ctx, current.RexSession, current.RexBlock); err != nil {
 			s.logf("close %s: %v", d.Designation, err)
 			return
 		}
@@ -608,21 +671,35 @@ func (s *Server) resumeRetiring() {
 	}
 }
 
-// reconcile ends every drone whose Rex block is gone.
+// reconcile ends every drone whose Rex block is gone. The drones of a
+// machine whose Rex does not answer are left as they are.
 func (s *Server) reconcile(ctx context.Context) error {
 	drones, err := s.Store.Drones(true)
 	if err != nil || len(drones) == 0 {
 		return err
 	}
-	live, err := s.Rex.LiveBlocks(ctx)
-	if err != nil {
-		return err
-	}
+	blocks := map[string]map[string]bool{}
 	for _, d := range drones {
 		if d.RexBlock == "" && s.now().Sub(d.StartedAt) < time.Minute {
 			continue // its terminal is being started
 		}
-		if !live[d.RexBlock] {
+		live, asked := blocks[d.Host]
+		if !asked && !s.linked(d.Host) {
+			// Nothing is known of a machine that is not linked.
+			live, asked = nil, true
+			blocks[d.Host] = nil
+		}
+		if !asked {
+			if live, err = s.rex(d.Host).LiveBlocks(ctx); err != nil {
+				if d.Host == "" {
+					return err
+				}
+				s.logf("the terminals of %s: %v", d.Host, err)
+				live = nil
+			}
+			blocks[d.Host] = live
+		}
+		if live != nil && !live[d.RexBlock] {
 			s.end(d, "its terminal is gone")
 		}
 	}
@@ -667,7 +744,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 		for _, d := range children[parent] {
 			entry := api.Directive{
 				ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Parent: d.Parent, Depth: depth,
-				Area: d.Area, Level: d.Level, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Created: d.Created,
+				Area: d.Area, Level: d.Level, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Host: d.Host, Created: d.Created,
 				Grants: d.Grants, Drones: []api.Drone{},
 			}
 			if waiting, err := s.Store.Waiting(d.ID); err == nil {
@@ -692,12 +769,13 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 // listed describes a live drone for a listing, with what its harness
 // reports to Rex.
 func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
-	status, err := s.Rex.Status(ctx, dr.RexSession, dr.RexBlock)
-	if err != nil {
-		s.logf("status %s: %v", dr.Designation, err)
-	}
+	var status rex.Status
 	detail := ""
-	if status.State == rex.StatusBlocked {
+	if !s.linked(dr.Host) {
+		detail = "the machine " + dr.Host + " is not reached"
+	} else if st, err := s.rex(dr.Host).Status(ctx, dr.RexSession, dr.RexBlock); err != nil {
+		s.logf("status %s: %v", dr.Designation, err)
+	} else if status = st; status.State == rex.StatusBlocked {
 		detail = status.Msg
 	}
 	return api.Drone{
@@ -712,6 +790,7 @@ func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
 		Activity:     dr.Activity,
 		Status:       status.State,
 		StatusDetail: detail,
+		Host:         dr.Host,
 		RexSession:   dr.RexSession,
 		RexBlock:     dr.RexBlock,
 		StartedAt:    dr.StartedAt,

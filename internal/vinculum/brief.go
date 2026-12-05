@@ -117,7 +117,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	b.WriteString("- When your context is nearly full, or when you are asked to hand over: write what matters with `borg note`, " +
 		"then run `borg handover`. A fresh body starts from the record, and this terminal closes.\n")
 
-	if rules := workspaceRules(d); rules != "" {
+	if rules := s.workspaceRules(d); rules != "" {
 		b.WriteString("\n## Your workspace\n\n" + rules)
 	}
 	b.WriteString("\n## Lasting steps\n\n" + s.lastingSteps(drone, d))
@@ -206,7 +206,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 }
 
 // workspaceRules says what a drone may do to the files it works on.
-func workspaceRules(d home.Directive) string {
+func (s *Server) workspaceRules(d home.Directive) string {
 	switch {
 	case d.Workspace == home.WorkspaceWorktree && d.Parent == "":
 		return fmt.Sprintf("You work in a git worktree of your own, %s, on the branch %s, taken from %s. "+
@@ -226,7 +226,7 @@ func workspaceRules(d home.Directive) string {
 	case d.Workspace == home.WorkspaceNone:
 		return "This work changes no files. Read, run and inspect what you need, and report what you find.\n"
 	}
-	if inside, err := git(d.Dir, "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true" {
+	if inside, err := s.site(d.Host).git(d.Dir, "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true" {
 		return ""
 	}
 	return fmt.Sprintf("You work in the Queen's own tree, %s, and she may work there too. Change only what the work needs. "+

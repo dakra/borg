@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -18,19 +19,41 @@ import (
 type Rex struct {
 	// Bin is the rex binary; "rex" when empty.
 	Bin string
+	// Server is the Rex server that is talked to, as rex takes it with -S:
+	// a host's label or a server's address. Empty for the server of this
+	// machine.
+	Server string
 }
 
-// callTimeout bounds one call to the rex binary.
-const callTimeout = 15 * time.Second
+// callTimeout bounds one call to the rex binary, and copyTimeout one that
+// copies files.
+const (
+	callTimeout = 15 * time.Second
+	copyTimeout = 10 * time.Minute
+)
 
-func (r *Rex) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
+// command returns the rex binary with the arguments that pick the server,
+// followed by args.
+func (r *Rex) command(ctx context.Context, args ...string) *exec.Cmd {
 	bin := r.Bin
 	if bin == "" {
 		bin = "rex"
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
+	if r.Server != "" {
+		// A server elsewhere is not this machine's to start.
+		args = append([]string{"-S", r.Server, "--autostart=false"}, args...)
+	}
+	return exec.CommandContext(ctx, bin, args...)
+}
+
+func (r *Rex) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	return r.runFor(ctx, callTimeout, stdin, args...)
+}
+
+func (r *Rex) runFor(ctx context.Context, limit time.Duration, stdin []byte, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cmd := r.command(ctx, args...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -248,6 +271,130 @@ func (r *Rex) Close(ctx context.Context, session, block string) error {
 		}
 	}
 	return err
+}
+
+// Wait runs a command as a tab in a session, without a shell and without
+// taking focus, waits until it has ended, and returns its exit status.
+func (r *Rex) Wait(ctx context.Context, session string, argv ...string) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	cmd := r.command(ctx, append([]string{"run", "-s", session, "--focus=false", "--wait", "--shell=none", "--json", "--"}, argv...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, nil
+	// Rex writes what it created before it waits: with that on standard
+	// output, the exit status is the command's.
+	case errors.As(err, &exit) && ctx.Err() == nil && bytes.Contains(out, []byte("block_ids")):
+		return exit.ExitCode(), nil
+	}
+	return 0, fmt.Errorf("rex run: %w: %s", err, strings.TrimSpace(stderr.String()))
+}
+
+// Copy copies a file, or with tree a directory and everything in it, between
+// this machine and the server's. A name that begins with a colon is on the
+// server's machine. Nothing appears at the destination before the whole
+// copy has arrived.
+func (r *Rex) Copy(ctx context.Context, session, from, to string, tree bool) error {
+	args := []string{"cp", "-s", session}
+	if tree {
+		args = append(args, "-r")
+	}
+	_, err := r.runFor(ctx, copyTimeout, nil, append(args, from, to)...)
+	return err
+}
+
+// forward is a forward as rex lists it.
+type forward struct {
+	Block  string `json:"block_id"`
+	State  string `json:"state"`
+	Listen string `json:"listen"`
+}
+
+func (r *Rex) forwards(ctx context.Context, session string) ([]forward, error) {
+	out, err := r.run(ctx, nil, "forward", "ls", "-s", session, "--json")
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Forwards []forward `json:"forwards"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, fmt.Errorf("rex forward ls: %w", err)
+	}
+	return list.Forwards, nil
+}
+
+// forwardUp is how long a forward gets to begin listening.
+const forwardUp = 10 * time.Second
+
+// Forward listens on the socket there, on the server's machine, and connects
+// what arrives to the socket here, on this one. Both are absolute paths
+// without a colon. A forward that listens on there already is closed first:
+// a program that was killed leaves one behind. The forward lasts until stop
+// is called, and gone is closed when it has ended. Its block is kept in the
+// session.
+func (r *Rex) Forward(ctx context.Context, session, there, here string) (stop func(), gone <-chan struct{}, err error) {
+	if strings.Contains(there, ":") || strings.Contains(here, ":") {
+		return nil, nil, fmt.Errorf("rex forwards no socket with a colon in its path: %s, %s", there, here)
+	}
+	old, err := r.forwards(ctx, session)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, f := range old {
+		if f.Listen == there {
+			if _, err := r.run(ctx, nil, "forward", "close", "-s", session, f.Block); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	// The forward outlives ctx, which bounds only its start.
+	cmd := r.command(context.Background(), "forward", "new", "-s", session, "-R", there+":"+here)
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	if err := cmd.Start(); err != nil {
+		return nil, nil, fmt.Errorf("rex forward new: %w", err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(ended)
+	}()
+	stop = func() {
+		cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-ended:
+		case <-time.After(3 * time.Second):
+			cmd.Process.Kill()
+			<-ended
+		}
+	}
+	for deadline := time.Now().Add(forwardUp); ; {
+		select {
+		case <-ended:
+			return nil, nil, fmt.Errorf("rex forward new: %s", strings.TrimSpace(said.String()))
+		case <-time.After(100 * time.Millisecond):
+		}
+		list, err := r.forwards(ctx, session)
+		if err == nil {
+			for _, f := range list {
+				if f.Listen == there && f.State == "active" {
+					return stop, ended, nil
+				}
+			}
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			stop()
+			if err == nil {
+				err = errors.New("it does not listen")
+			}
+			return nil, nil, fmt.Errorf("rex forward new: %w", err)
+		}
+	}
 }
 
 // ErrNoRex is returned when the rex binary cannot be found.

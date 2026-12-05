@@ -21,6 +21,10 @@ type Area struct {
 	// leading ~/ stands for the home directory. A drone of the area works
 	// in the first one unless its asker already works in one of them.
 	Projects []string `toml:"projects,omitempty"`
+	// Host is the machine the area's directories lie on and its drones
+	// work on, as Rex names it; empty for the Queen's. On another machine
+	// a directory is named without ~/.
+	Host string `toml:"host,omitempty"`
 	// Harness and Model are what the area's drones run on; empty for what
 	// the asking drone runs on.
 	Harness string `toml:"harness,omitempty"`
@@ -109,17 +113,26 @@ func (h *Home) Area(name string) (Area, error) {
 		return a, fmt.Errorf("%s: %w", areaFile(name), err)
 	}
 	for i, project := range a.Projects {
-		if a.Projects[i], err = absolute(project); err != nil {
+		if a.Projects[i], err = absoluteOn(a.Host, project); err != nil {
 			return a, fmt.Errorf("%s: projects: %w", areaFile(name), err)
 		}
 	}
 	if a.Worktrees != "" {
-		if a.Worktrees, err = absolute(a.Worktrees); err != nil {
+		if a.Worktrees, err = absoluteOn(a.Host, a.Worktrees); err != nil {
 			return a, fmt.Errorf("%s: worktrees: %w", areaFile(name), err)
 		}
 	}
 	a.Name, a.Body = name, strings.TrimSpace(body)
 	return a, nil
+}
+
+// absoluteOn returns a directory the Queen named on a machine as a clean
+// absolute path. Her home directory is known on her own machine only.
+func absoluteOn(host, path string) (string, error) {
+	if host != "" && strings.HasPrefix(path, "~/") {
+		return "", fmt.Errorf("%q is on the machine %s: name it as an absolute path there", path, host)
+	}
+	return absolute(path)
 }
 
 // absolute returns a directory the Queen named as a clean absolute path.
