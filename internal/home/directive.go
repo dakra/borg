@@ -44,15 +44,23 @@ type Directive struct {
 	// directive the Queen started.
 	Parent string `toml:"parent,omitempty"`
 	Area   string `toml:"area,omitempty"`
-	// Workspace is what a requested directive works in: a worktree of its
-	// own, the asker's tree shared, or none for work that changes no files.
-	Workspace string    `toml:"workspace,omitempty"`
-	Branch    string    `toml:"branch,omitempty"` // of its worktree
-	Dir       string    `toml:"dir"`              // where its drones work
-	Harness   string    `toml:"harness"`
-	Model     string    `toml:"model,omitempty"`
-	Budget    *Budget   `toml:"budget,omitempty"` // on a top directive, over the cube's
-	Created   time.Time `toml:"created"`
+	// Workspace is what a directive works in: a worktree of its own, the
+	// asker's tree shared, or none for work that changes no files. Empty
+	// for a directive the Queen started in her own tree.
+	Workspace string `toml:"workspace,omitempty"`
+	Branch    string `toml:"branch,omitempty"` // of its worktree
+	// From is the directory the worktree was taken from: its branch lands
+	// on what is checked out there.
+	From    string `toml:"from,omitempty"`
+	Dir     string `toml:"dir"` // where its drones work
+	Harness string `toml:"harness"`
+	Model   string `toml:"model,omitempty"`
+	// Grants are the lasting actions the vinculum performs without asking
+	// the Queen, for a directive she started and all requested under it:
+	// commit, land, push, pr, or run: and one exact command line.
+	Grants  []string  `toml:"grants,omitempty"`
+	Budget  *Budget   `toml:"budget,omitempty"` // on a top directive, over the cube's
+	Created time.Time `toml:"created"`
 }
 
 // Workspaces a request can name.

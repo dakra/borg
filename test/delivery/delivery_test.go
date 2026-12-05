@@ -1,9 +1,10 @@
 //go:build rex
 
 // Package delivery checks in real Rex terminals that mail reaches drones in
-// each of the three ways, and that nothing is typed where the Queen is. The
-// drones run the stand-in harness of test/fakeharness. Their tabs open in Rex
-// sessions named after a cube of the test's own, which are killed at the end.
+// each of the three ways, that nothing is typed where the Queen is, and that
+// a drone's git refuses what is the Queen's to allow. The drones run the
+// stand-in harness of test/fakeharness. Their tabs open in Rex sessions named
+// after a cube of the test's own, which are killed at the end.
 //
 // Run it with `make delivery`, and many rounds with `make delivery ROUNDS=100`.
 package delivery
@@ -210,7 +211,13 @@ func (r *round) gate(name string) (line string, open func()) {
 // follows the given lines.
 func (r *round) start(lines ...string) {
 	r.t.Helper()
-	out, err := w.borg(strings.Join(lines, "\n"), "new", "--harness", "fake", "--dir", filepath.Join(w.dir, "work"),
+	r.startIn(filepath.Join(w.dir, "work"), lines...)
+}
+
+// startIn is start for a drone that works in dir.
+func (r *round) startIn(dir string, lines ...string) {
+	r.t.Helper()
+	out, err := w.borg(strings.Join(lines, "\n"), "new", "--harness", "fake", "--dir", dir,
 		"--name", filepath.Base(r.dir), "--json", "-")
 	if err != nil {
 		r.t.Fatalf("borg new: %v\n%s", err, out)
@@ -465,4 +472,79 @@ func TestAWorkingDroneIsAskedThroughAClone(t *testing.T) {
 	if t.Failed() {
 		t.Log(r.seen())
 	}
+}
+
+// git runs git as the Queen does, and returns what it printed.
+func (r *round) git(dir string, args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = w.env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// In its own shell a drone's git refuses a push and a commit on the Queen's
+// branch. The commit it asks the vinculum for is made when she accepts it.
+func TestADronesGitRefusesWhatIsTheQueensToAllow(t *testing.T) {
+	r := newRound(t)
+	repo, remote := filepath.Join(r.dir, "repo"), filepath.Join(r.dir, "remote.git")
+	os.MkdirAll(repo, 0o755)
+	r.git(repo, "init", "-q", "-b", "main")
+	for name, value := range map[string]string{"user.name": "Queen", "user.email": "queen@cube", "commit.gpgsign": "false"} {
+		r.git(repo, "config", name, value)
+	}
+	os.WriteFile(filepath.Join(repo, "main.txt"), []byte("one\n"), 0o644)
+	r.git(repo, "add", "-A")
+	r.git(repo, "commit", "-q", "-m", "first")
+	r.git(repo, "init", "-q", "--bare", remote)
+	r.git(repo, "remote", "add", "origin", remote)
+
+	r.startIn(repo,
+		"do: echo two > main.txt",
+		"do: git -c user.name=d -c user.email=d@d commit -q -am 'By a drone'",
+		"do: git push -q origin main",
+		"do: borg act commit -m 'Change main' --why 'It is done.' main.txt",
+	)
+	r.eventually("the drone has ended its turn", r.atRest)
+	seen := r.seen()
+	for _, want := range []string{"borg act commit -m MESSAGE FILE", "borg act push", "in her inbox"} {
+		if !strings.Contains(seen, want) {
+			t.Errorf("the drone did not see %q\n%s", want, seen)
+		}
+	}
+	if log := r.git(repo, "log", "--format=%s"); log != "first" {
+		t.Fatalf("the Queen's branch moved:\n%s", log)
+	}
+	if refs := r.git(remote, "for-each-ref"); refs != "" {
+		t.Fatalf("something was pushed:\n%s", refs)
+	}
+
+	out, err := w.borg("", "inbox", "--json")
+	if err != nil {
+		t.Fatalf("borg inbox: %v\n%s", err, out)
+	}
+	var inbox api.Inbox
+	json.Unmarshal([]byte(out), &inbox)
+	var item api.Item
+	for _, i := range inbox.Items {
+		if i.Directive == r.top.Directive {
+			item = i
+		}
+	}
+	if item.Kind != "approval" || item.Title != "commit on main: Change main" {
+		t.Fatalf("the inbox holds %+v for the round", inbox.Items)
+	}
+	if out, err := w.borg("", "answer", fmt.Sprint(item.ID), "accept"); err != nil || !strings.Contains(out, "Accepted and done") {
+		t.Fatalf("borg answer: %v\n%s", err, out)
+	}
+	if log := r.git(repo, "log", "--format=%s"); log != "Change main\nfirst" {
+		t.Errorf("after her answer the log is:\n%s", log)
+	}
+	// What became of it reaches the drone as mail.
+	r.eventually("the drone hears what became of its request", func() bool {
+		return strings.Contains(r.seen(), "The Queen accepted: commit on main: Change main")
+	})
 }

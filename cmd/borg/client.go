@@ -18,6 +18,7 @@ import (
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/cubes"
+	"github.com/dakra/borg/internal/githook"
 )
 
 // client talks to one cube's vinculum over its Unix socket.
@@ -159,10 +160,11 @@ func startVinculum(cube, home string) (<-chan error, error) {
 }
 
 // queenEnv returns an environment without what marks a drone's terminal, so
-// that a vinculum started from one does not take itself for a drone.
+// that a vinculum started from one does not take itself for a drone, and
+// runs git as the Queen does.
 func queenEnv(environ []string) []string {
 	var out []string
-	for _, kv := range environ {
+	for _, kv := range githook.Strip(environ) {
 		switch name, _, _ := strings.Cut(kv, "="); name {
 		case "REX_BLOCK", "BORG_SOCKET", "BORG_CUBE", "BORG_DRONE":
 		default:

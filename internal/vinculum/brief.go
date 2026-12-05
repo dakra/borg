@@ -9,6 +9,7 @@ import (
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
+	"github.com/dakra/borg/internal/policy"
 	"github.com/dakra/borg/internal/store"
 )
 
@@ -90,10 +91,16 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			b.WriteString(", or to `asker`")
 		}
 		b.WriteString(". The answer is printed, or arrives as mail when it takes long.\n")
+		b.WriteString("- When you have taken the result of a request over, close it with `borg close DIRECTIVE`: its drone ends and its worktree is removed.\n")
 	} else if !fromQueen {
 		b.WriteString("- A quick question to your asker goes to `borg ask asker`. The answer is printed, or arrives as mail when it takes long.\n")
 	}
+	if fromQueen {
+		b.WriteString("- A question only the Queen can settle goes to her inbox: `borg ask queen TEXT`. Write it to stand on its own: " +
+			"the options, what you recommend, and what waits on the answer. Say it in your reply as well; she answers in either place.\n")
+	}
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
+	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
 	if fromQueen {
 		b.WriteString("- When the request is met, run `borg report` with the result and the evidence that it is met, and tell the Queen in your reply.\n")
 	} else {
@@ -105,6 +112,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	if rules := workspaceRules(d); rules != "" {
 		b.WriteString("\n## Your workspace\n\n" + rules)
 	}
+	b.WriteString("\n## Lasting steps\n\n" + s.lastingSteps(drone, d))
 
 	b.WriteString(`
 ## Commands
@@ -116,7 +124,12 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
     borg handover [TEXT]         hand the directive to a fresh body
     borg mail                    fetch mail that was not handed to you
     borg reply [--to N] TEXT     answer a question from your mail
+    borg act ACTION …            ask for a lasting step
 `)
+	if fromQueen {
+		b.WriteString("    borg ask queen TEXT          a question for the Queen's inbox\n" +
+			"    borg settle N                close your question N, when she answered it here\n")
+	}
 	if len(areas) > 0 {
 		b.WriteString(`    borg area [NAME]             the areas, or one area's rules
     borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
@@ -126,6 +139,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
                                  first project when the area does not cover your
                                  directory; --dir names another directory
     borg ask TARGET TEXT         a quick question to an area, a drone or ` + "`asker`" + `
+    borg close DIRECTIVE         close a directive you requested, once you have its result
 `)
 	} else if !fromQueen {
 		b.WriteString("    borg ask asker TEXT          a quick question to your asker\n")
@@ -168,22 +182,60 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	return b.String(), nil
 }
 
-// workspaceRules says what a requested drone may do to the files it works on.
+// workspaceRules says what a drone may do to the files it works on.
 func workspaceRules(d home.Directive) string {
-	switch d.Workspace {
-	case home.WorkspaceWorktree:
+	switch {
+	case d.Workspace == home.WorkspaceWorktree && d.Parent == "":
+		return fmt.Sprintf("You work in a git worktree of your own, %s, on the branch %s, taken from %s. "+
+			"Commit there freely with plain git, and touch no other branch or worktree. "+
+			"Your work reaches the Queen's branch when yours lands there: when it is done and committed, ask with `borg act land`.\n",
+			d.Dir, d.Branch, d.From)
+	case d.Workspace == home.WorkspaceWorktree:
 		return fmt.Sprintf("You work in a git worktree of your own, %s, on the branch %s. "+
 			"Commit there freely with plain git, and commit everything before you report: your asker merges that branch. "+
-			"Do not push, and do not touch other branches or worktrees.\n", d.Dir, d.Branch)
-	case home.WorkspaceShared:
+			"Touch no other branch or worktree.\n", d.Dir, d.Branch)
+	case d.Workspace == home.WorkspaceShared:
 		return fmt.Sprintf("You work in the tree %s, and so do others: the drone that asked for this work, other drones, or the Queen. "+
 			"Change only the files and hunks your assignment covers, and leave everything else as you find it, "+
-			"also when it looks unfinished or wrong. Do not commit, stash, reset or check out: "+
-			"leave your changes in the tree and name the files you changed in your report.\n", d.Dir)
-	case home.WorkspaceNone:
+			"also when it looks unfinished or wrong. Do not stash, reset or check out. "+
+			"A commit there is a lasting step: when your assignment asks for one, commit files of yours with `borg act commit -m MESSAGE FILE…`. "+
+			"Otherwise leave your changes in the tree. Name the files you changed in your report.\n", d.Dir)
+	case d.Workspace == home.WorkspaceNone:
 		return "This work changes no files. Read, run and inspect what you need, and report what you find.\n"
 	}
-	return ""
+	if inside, err := git(d.Dir, "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true" {
+		return ""
+	}
+	return fmt.Sprintf("You work in the Queen's own tree, %s, and she may work there too. Change only what the work needs. "+
+		"A commit there is a lasting step: commit files of yours with `borg act commit -m MESSAGE FILE…`.\n", d.Dir)
+}
+
+// lastingSteps tells a drone how to ask for what it may not do itself, and
+// what the Queen has granted.
+func (s *Server) lastingSteps(drone store.Drone, d home.Directive) string {
+	var b strings.Builder
+	b.WriteString("A commit in a tree you share, a branch that lands, a push, a pull request, and any command that publishes, " +
+		"deploys or changes something outside your workspace are lasting steps, and the Queen's to allow. " +
+		"git refuses them to you, and the vinculum refuses `--no-verify` and `gh` commands that change something. Ask instead:\n\n" +
+		"    borg act commit -m MESSAGE FILE…   commit files of yours in a tree you share\n" +
+		"    borg act land [DIRECTIVE]          merge a directive's branch into the tree it was taken from\n" +
+		"    borg act push                      push the branch you work on\n" +
+		"    borg act pr --title TITLE [--body TEXT] [--base BRANCH] [--draft]\n" +
+		"                                       push it and open a pull request\n" +
+		"    borg act run -- COMMAND LINE       have one command line run as the Queen\n\n" +
+		"Add `--why TEXT` with what she needs to know to decide. What she has granted, the vinculum does at once. " +
+		"Anything else goes to her inbox with the exact diff or command, and her answer arrives as mail.\n")
+	top, _, err := s.top(d)
+	if err != nil {
+		return b.String()
+	}
+	switch granted := s.grantsFor(d, top); {
+	case drone.Outside != "":
+		fmt.Fprintf(&b, "\nYour session has read content from outside this machine (%s), so every lasting step waits for her word, whatever she has granted.\n", drone.Outside)
+	case len(granted) > 0:
+		fmt.Fprintf(&b, "\nShe has granted for this work: %s.\n", strings.Join(granted, ", "))
+	}
+	return b.String()
 }
 
 // requestsOf lists the directives requested under one, so that a fresh body
@@ -306,8 +358,42 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 		answer.Add = s.prompted(drone, h.Prompt)
 	case harness.EventStop:
 		answer.Continue = s.turnEnded(drone)
+	case harness.EventTool:
+		answer.Deny = s.toolCalled(drone, h)
 	}
 	return api.HookResponse{Stdout: adapter.Reply(req.Event, answer)}, nil
+}
+
+// toolCalled handles a tool call a drone is about to make. It marks a
+// session that reads content from outside the machine, and returns why the
+// call is refused, or "".
+func (s *Server) toolCalled(drone store.Drone, h harness.Hook) string {
+	if why := policy.Refused(h.Command); why != "" {
+		s.publish("tool.refused", drone.Directive, drone.Designation, firstLine(h.Command, 200))
+		s.logf("%s was refused: %s", drone.Designation, firstLine(h.Command, 200))
+		return "Refused by the vinculum: " + why
+	}
+	if drone.Outside != "" {
+		return ""
+	}
+	what := ""
+	switch {
+	case h.Command != "":
+		what = policy.OutsideCommand(h.Command)
+	case policy.OutsideTool(h.Tool):
+		what = strings.TrimSpace(h.Tool + " " + h.Target)
+	}
+	if what == "" {
+		return ""
+	}
+	what = firstLine(what, 200)
+	if marked, err := s.Store.Mark(drone.Designation, what); err != nil {
+		s.logf("mark %s: %v", drone.Designation, err)
+	} else if marked {
+		s.publish("drone.marked", drone.Directive, drone.Designation, what)
+		s.logf("%s has read outside content: %s", drone.Designation, what)
+	}
+	return ""
 }
 
 // prompted handles a prompt submitted in a drone's terminal, and returns
@@ -316,29 +402,35 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 func (s *Server) prompted(drone store.Drone, prompt string) string {
 	s.setActivity(drone, store.ActivityWorking)
 	prompt = strings.TrimSpace(prompt)
-	if prompt != "" && prompt != FirstPrompt && prompt != WakeLine {
-		s.queenSaid(drone, prompt)
+	hers := prompt != "" && prompt != FirstPrompt && prompt != WakeLine
+	if hers {
+		s.herWords(drone.Directive, drone.Designation, prompt, drone.Question == 0)
 	}
 	mail := s.take(drone, byPromptHook)
 	if mail == "" && prompt == WakeLine {
 		return "No mail is waiting any more. If nothing else is left to do, end your turn."
 	}
+	if hers && drone.Question == 0 {
+		// She may be answering here what the drone asked her inbox.
+		mail = strings.TrimSpace(mail + "\n\n" + s.questionsToQueen(drone.Directive))
+	}
 	return mail
 }
 
-// queenSaid records what the Queen typed to a drone, verbatim. A delivered
-// directive is open again, and the asker of a requested directive is told
-// what she said.
-func (s *Server) queenSaid(drone store.Drone, words string) {
-	if err := s.Home.AppendWords(drone.Directive, drone.Designation, words, s.now()); err != nil {
-		s.logf("record the Queen's words for %s: %v", drone.Designation, err)
+// herWords records what the Queen said to a drone, verbatim: typed into its
+// terminal, or answered from her inbox. When the drone holds its directive,
+// a delivered directive is open again, and the asker of a requested
+// directive is told what she said.
+func (s *Server) herWords(directive, designation, words string, holds bool) {
+	if err := s.Home.AppendWords(directive, designation, words, s.now()); err != nil {
+		s.logf("record the Queen's words for %s: %v", designation, err)
 		return
 	}
-	s.publish("words.recorded", drone.Directive, drone.Designation, "")
-	if drone.Question != 0 {
+	s.publish("words.recorded", directive, designation, "")
+	if !holds {
 		return
 	}
-	d, err := s.Home.Directive(drone.Directive)
+	d, err := s.Home.Directive(directive)
 	if err != nil {
 		return
 	}
@@ -346,12 +438,13 @@ func (s *Server) queenSaid(drone store.Drone, words string) {
 		if _, err := s.Home.UpdateDirective(d.ID, "open again", func(d *home.Directive) { d.State = home.StateOpen }); err != nil {
 			s.logf("reopen %s: %v", d.ID, err)
 		}
+		s.drop(d.ID, "", "the Queen spoke to its drone", store.ItemResult)
 	}
 	if d.Parent != "" {
 		if _, err := s.send(store.Message{
-			Kind: store.KindWords, Sender: drone.Designation, FromDirective: d.ID, ToDirective: d.Parent, Body: words,
+			Kind: store.KindWords, Sender: designation, FromDirective: d.ID, ToDirective: d.Parent, Body: words,
 		}); err != nil {
-			s.logf("pass the Queen's words on from %s: %v", drone.Designation, err)
+			s.logf("pass the Queen's words on from %s: %v", designation, err)
 		}
 	}
 }

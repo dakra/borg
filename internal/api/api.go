@@ -36,6 +36,12 @@ type NewRequest struct {
 	Harness string `json:"harness,omitempty"` // "claude" when empty
 	Model   string `json:"model,omitempty"`
 	Area    string `json:"area,omitempty"` // the area the drone belongs to
+	// Workspace is "worktree" for a drone that works in a worktree of its
+	// own, taken from Dir; empty for one that works in Dir itself.
+	Workspace string `json:"workspace,omitempty"`
+	// Grants are the lasting actions the vinculum performs for this
+	// directive without asking the Queen.
+	Grants []string `json:"grants,omitempty"`
 }
 
 // Started names a directive and the drone that was started for it.
@@ -92,10 +98,97 @@ type AskRequest struct {
 // Asked is the answer to a question, or the news that it comes later as
 // mail.
 type Asked struct {
-	Question int64  `json:"question"`
+	Question int64  `json:"question,omitempty"`
 	Answered bool   `json:"answered"`
 	By       string `json:"by,omitempty"`
 	Answer   string `json:"answer,omitempty"`
+	// Item is the inbox item of a question that went to the Queen.
+	Item int64 `json:"item,omitempty"`
+}
+
+// ActRequest asks the vinculum for a lasting action.
+type ActRequest struct {
+	Action string `json:"action"`        // commit, land, push, pr or run
+	Why    string `json:"why,omitempty"` // what the Queen needs to know to decide
+
+	Message   string   `json:"message,omitempty"`   // commit, land
+	Files     []string `json:"files,omitempty"`     // commit: absolute paths
+	Directive string   `json:"directive,omitempty"` // land: whose branch lands; the caller's when empty
+	Remote    string   `json:"remote,omitempty"`    // push, pr
+	Title     string   `json:"title,omitempty"`     // pr
+	Body      string   `json:"body,omitempty"`      // pr
+	Base      string   `json:"base,omitempty"`      // pr: the branch it asks to merge into
+	Draft     bool     `json:"draft,omitempty"`     // pr
+	Command   string   `json:"command,omitempty"`   // run: the command line
+	Dir       string   `json:"dir,omitempty"`       // run: where; the drone's directory when empty
+}
+
+// Acted says what became of a request to act.
+type Acted struct {
+	// Item is the inbox item when the request waits for the Queen.
+	Item int64  `json:"item,omitempty"`
+	Done bool   `json:"done"`
+	Text string `json:"text"`
+}
+
+// InboxRequest asks for the Queen's inbox: the open items, or one item in
+// full.
+type InboxRequest struct {
+	ID  int64 `json:"id,omitempty"`
+	All bool  `json:"all,omitempty"` // closed items too
+}
+
+// Inbox is what needs the Queen in one cube.
+type Inbox struct {
+	Cube  string `json:"cube"`
+	Items []Item `json:"items"`
+}
+
+// Item is one inbox item. Kind is question, approval, result, stuck or
+// blocked.
+type Item struct {
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"`
+	Directive string `json:"directive"`
+	Area      string `json:"area,omitempty"`
+	Drone     string `json:"drone,omitempty"`
+	Title     string `json:"title"`
+	Body      string `json:"body,omitempty"`
+	// Draft is the exact thing an approval is for. A list leaves it out.
+	Draft string `json:"draft,omitempty"`
+	// Outside is what content from outside the machine the session had
+	// read when it raised the item.
+	Outside string    `json:"outside,omitempty"`
+	Created time.Time `json:"created"`
+	Closed  time.Time `json:"closed,omitzero"`
+	Verdict string    `json:"verdict,omitempty"`
+	Answer  string    `json:"answer,omitempty"`
+}
+
+// AnswerRequest is the Queen's answer to an inbox item.
+type AnswerRequest struct {
+	ID      int64  `json:"id"`
+	Verdict string `json:"verdict,omitempty"` // accept or refuse; empty for an answer in words
+	Text    string `json:"text,omitempty"`
+}
+
+// SettleRequest closes a question that the Queen answered in the drone's
+// terminal.
+type SettleRequest struct {
+	ID   int64  `json:"id"`
+	Text string `json:"text,omitempty"` // what she answered
+}
+
+// CloseRequest closes a directive: its drones end and its worktrees go.
+type CloseRequest struct {
+	Directive string `json:"directive"`
+}
+
+// GrantRequest shows or changes the grants of a directive the Queen started.
+type GrantRequest struct {
+	Directive string   `json:"directive"`
+	Add       []string `json:"add,omitempty"`
+	Revoke    []string `json:"revoke,omitempty"`
 }
 
 // ReplyRequest answers a question. Question may be left out by a body that
@@ -166,7 +259,9 @@ type Directive struct {
 	Branch    string    `json:"branch,omitempty"`
 	Dir       string    `json:"dir"`
 	Created   time.Time `json:"created"`
+	Grants    []string  `json:"grants,omitempty"`
 	Waiting   int       `json:"waiting"` // mail not yet handed to its drone
+	Items     int       `json:"items"`   // open inbox items
 	Drones    []Drone   `json:"drones"`  // live ones only
 }
 
@@ -179,6 +274,9 @@ type Drone struct {
 	// directive's drone; CloneOf names the drone it is a clone of.
 	Question int64  `json:"question,omitempty"`
 	CloneOf  string `json:"clone_of,omitempty"`
+	// Outside is what content from outside the machine the session read
+	// first; no grant holds for a session that read some.
+	Outside  string `json:"outside,omitempty"`
 	Activity string `json:"activity"` // from its hooks
 	Status   string `json:"status"`   // what the harness reports to Rex
 	// StatusDetail says what a blocked drone waits for, in the harness's

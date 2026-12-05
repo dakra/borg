@@ -14,7 +14,12 @@ var claudeHooks = map[string]string{
 	"SessionStart":     EventStart,
 	"UserPromptSubmit": EventPrompt,
 	"Stop":             EventStop,
+	"PreToolUse":       EventTool,
 }
+
+// claudeTools matches the tools the tool hook runs for: the shell, and
+// those that read content from outside the machine.
+const claudeTools = "Bash|WebFetch|WebSearch|mcp__.*"
 
 func (Claude) Argv(s Start) []string {
 	type command struct {
@@ -22,11 +27,16 @@ func (Claude) Argv(s Start) []string {
 		Command string `json:"command"`
 	}
 	type group struct {
-		Hooks []command `json:"hooks"`
+		Matcher string    `json:"matcher,omitempty"`
+		Hooks   []command `json:"hooks"`
 	}
 	hooks := map[string][]group{}
 	for name, event := range claudeHooks {
-		hooks[name] = []group{{Hooks: []command{{Type: "command", Command: "borg hook claude " + event}}}}
+		g := group{Hooks: []command{{Type: "command", Command: "borg hook claude " + event}}}
+		if event == EventTool {
+			g.Matcher = claudeTools
+		}
+		hooks[name] = []group{g}
 	}
 	settings, _ := json.Marshal(map[string]any{"hooks": hooks})
 
@@ -53,15 +63,27 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 		Transcript string `json:"transcript_path"`
 		Source     string `json:"source"`
 		Prompt     string `json:"prompt"`
+		Tool       string `json:"tool_name"`
+		Input      struct {
+			Command string `json:"command"`
+			URL     string `json:"url"`
+			Query   string `json:"query"`
+		} `json:"tool_input"`
 	}
 	_ = json.Unmarshal(stdin, &in) // a hook without usable input is still an event
-	return Hook{
+	h := Hook{
 		Event:      event,
 		Source:     in.Source,
 		Prompt:     in.Prompt,
+		Tool:       in.Tool,
+		Target:     in.Input.URL + in.Input.Query,
 		SessionID:  in.SessionID,
 		Transcript: in.Transcript,
 	}
+	if in.Tool == "Bash" {
+		h.Command = in.Input.Command
+	}
+	return h
 }
 
 func (Claude) Reply(event string, a Answer) string {
@@ -73,6 +95,12 @@ func (Claude) Reply(event string, a Answer) string {
 		out = claudeContext("UserPromptSubmit", a.Add)
 	case event == EventStop && a.Continue != "":
 		out = map[string]string{"decision": "block", "reason": a.Continue}
+	case event == EventTool && a.Deny != "":
+		out = map[string]any{"hookSpecificOutput": map[string]string{
+			"hookEventName":            "PreToolUse",
+			"permissionDecision":       "deny",
+			"permissionDecisionReason": a.Deny,
+		}}
 	default:
 		return ""
 	}

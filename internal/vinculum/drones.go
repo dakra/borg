@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dakra/borg/internal/api"
+	"github.com/dakra/borg/internal/githook"
 	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/rex"
@@ -28,9 +29,10 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if info, err := os.Stat(req.Dir); err != nil || !info.IsDir() {
 		return api.Started{}, errorf(http.StatusBadRequest, "%s is not a directory", req.Dir)
 	}
+	var area home.Area
 	if req.Area != "" {
-		area, err := s.Home.Area(req.Area)
-		if err != nil {
+		var err error
+		if area, err = s.Home.Area(req.Area); err != nil {
 			return api.Started{}, errorf(http.StatusNotFound, "there is no area %q", req.Area)
 		}
 		if req.Harness == "" {
@@ -54,6 +56,22 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if name == "" {
 		return api.Started{}, errorf(http.StatusBadRequest, "give the directive a name or first words")
 	}
+	var tree worktree
+	switch req.Workspace {
+	case "":
+	case home.WorkspaceWorktree:
+		var err error
+		if tree, err = planWorktree(req.Dir, area); err != nil {
+			return api.Started{}, err
+		}
+	default:
+		return api.Started{}, errorf(http.StatusBadRequest,
+			"a directive of yours works in the directory as it is, or in a worktree of its own: unknown workspace %q", req.Workspace)
+	}
+	granted, err := grants(req.Grants)
+	if err != nil {
+		return api.Started{}, err
+	}
 
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
@@ -65,12 +83,29 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Dir:     req.Dir,
 		Harness: req.Harness,
 		Model:   req.Model,
+		Grants:  granted,
 		Created: s.now(),
 	}, words)
 	if err != nil {
 		return api.Started{}, err
 	}
 	s.publish("directive.created", d.ID, "", "")
+	if req.Workspace == home.WorkspaceWorktree {
+		dir, branch, err := tree.add(d.ID)
+		if err != nil {
+			s.abandon(d, err)
+			return api.Started{}, err
+		}
+		updated, err := s.Home.UpdateDirective(d.ID, "its worktree", func(d *home.Directive) {
+			d.Workspace, d.Dir, d.Branch, d.From = home.WorkspaceWorktree, dir, branch, req.Dir
+		})
+		if err != nil {
+			tree.remove(d.ID)
+			s.abandon(d, err)
+			return api.Started{}, err
+		}
+		d = updated
+	}
 
 	drone, err := s.startDirectiveBody(ctx, d, "", c.block)
 	if err != nil {
@@ -155,6 +190,10 @@ type body struct {
 	Session     string // the Rex session its tab opens in
 	Shell       string // a shell tab to close in that session once the body's tab is open
 	Predecessor string // the drone it takes the directive over from
+	// Branch is the one branch the body commits on with plain git, and
+	// Protect lists further directories whose repositories it works in.
+	Branch  string
+	Protect []string
 
 	Question int64        // the question it answers, if that is all it does
 	CloneOf  *store.Drone // the drone whose conversation it starts from
@@ -173,7 +212,16 @@ func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, prede
 	return s.startBody(ctx, body{
 		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Harness: d.Harness, Model: d.Model,
 		Session: session, Shell: shell, Predecessor: predecessor,
+		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
+}
+
+// projectsOf lists the project directories of a directive's area.
+func (s *Server) projectsOf(d home.Directive) []string {
+	if area, err := s.Home.Area(d.Area); err == nil {
+		return area.Projects
+	}
+	return nil
 }
 
 // startBody starts a harness session as a tab in a Rex session.
@@ -197,7 +245,8 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		StartedAt:   s.now(),
 	}
 	if b.CloneOf != nil {
-		row.CloneOf, start.CloneOf = b.CloneOf.Designation, b.CloneOf.SessionID
+		// A clone has read what the session it starts from has read.
+		row.CloneOf, row.Outside, start.CloneOf = b.CloneOf.Designation, b.CloneOf.Outside, b.CloneOf.SessionID
 	}
 	drone, err := s.Store.NewDrone(b.Prefix, row)
 	if err != nil {
@@ -208,6 +257,11 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		"BORG_SOCKET": s.Socket,
 		"BORG_CUBE":   s.Cube,
 		"BORG_DRONE":  drone.Designation,
+	}
+	if s.GitHooks != "" {
+		env[githook.HooksEnv] = s.GitHooks
+		env[githook.BranchEnv] = b.Branch
+		env[githook.DirsEnv] = strings.Join(append([]string{b.Dir}, b.Protect...), string(os.PathListSeparator))
 	}
 	maps.Copy(env, s.DroneEnv)
 	block, err := s.Rex.Start(ctx, rex.StartOptions{
@@ -262,6 +316,7 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	}
 	s.publish("drone.ended", d.Directive, d.Designation, why)
 	s.logf("%s ended: %s", d.Designation, why)
+	s.drop(d.Directive, d.Designation, "the drone has ended", store.ItemBlocked)
 	return true
 }
 
@@ -275,12 +330,18 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 	if c.drone != nil {
 		return s.droneHandover(ctx, c.drone.Designation, req)
 	}
+	if err := c.queen(); err != nil {
+		return api.Started{}, err
+	}
 	if req.Directive == "" {
 		return api.Started{}, errorf(http.StatusBadRequest, "name the directive to hand over")
 	}
 	d, err := s.Home.FindDirective(req.Directive)
 	if err != nil {
 		return api.Started{}, err
+	}
+	if d.State == home.StateClosed {
+		return api.Started{}, errorf(http.StatusConflict, "%s is closed", d.ID)
 	}
 	// A drone whose tab she just closed no longer runs.
 	if err := s.reconcile(ctx); err != nil {
@@ -335,6 +396,9 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	if err != nil {
 		return api.Started{}, err
 	}
+	if d.State == home.StateClosed {
+		return api.Started{}, errorf(http.StatusConflict, "%s is closed", d.ID)
+	}
 	if text := strings.TrimSpace(req.Text); text != "" {
 		if err := s.Home.AppendRecord(d.ID, old.Designation, "hand over", text, s.now()); err != nil {
 			return api.Started{}, err
@@ -344,6 +408,7 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	fresh, err := s.startBody(ctx, body{
 		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Harness: d.Harness, Model: d.Model,
 		Session: old.RexSession, Predecessor: old.Designation,
+		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
 	if err != nil {
 		return api.Started{}, err
@@ -472,10 +537,13 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 			entry := api.Directive{
 				ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Parent: d.Parent, Depth: depth,
 				Area: d.Area, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Created: d.Created,
-				Drones: []api.Drone{},
+				Grants: d.Grants, Drones: []api.Drone{},
 			}
 			if waiting, err := s.Store.Waiting(d.ID); err == nil {
 				entry.Waiting = len(waiting)
+			}
+			if items, err := s.Store.OpenItems(d.ID); err == nil {
+				entry.Items = len(items)
 			}
 			for _, dr := range drones {
 				if dr.Directive == d.ID {
@@ -507,6 +575,7 @@ func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
 		Model:        dr.Model,
 		Question:     dr.Question,
 		CloneOf:      dr.CloneOf,
+		Outside:      dr.Outside,
 		Activity:     dr.Activity,
 		Status:       status.State,
 		StatusDetail: detail,

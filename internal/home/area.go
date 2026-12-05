@@ -29,6 +29,9 @@ type Area struct {
 	// in, given like a project; empty for .borg/worktrees inside the
 	// project.
 	Worktrees string `toml:"worktrees,omitempty"`
+	// Grants are the lasting actions the vinculum performs for the area's
+	// drones without asking the Queen, written as on a directive.
+	Grants []string `toml:"grants,omitempty"`
 
 	Body string `toml:"-"`
 }

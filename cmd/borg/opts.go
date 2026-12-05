@@ -7,15 +7,26 @@ import (
 )
 
 // opts parses a subcommand's arguments. Flags may come before, between or
-// after the other arguments. An argument that contains white space is never
-// a flag, so free text may begin with a hyphen.
+// after the other arguments. An argument that contains white space is a flag
+// only as NAME=VALUE of a flag that takes a value, so free text may begin
+// with a hyphen.
 type opts struct {
 	strings map[string]*string
+	lists   map[string]*[]string
 	bools   map[string]*bool
 }
 
 func newOpts() *opts {
-	return &opts{strings: map[string]*string{}, bools: map[string]*bool{}}
+	return &opts{strings: map[string]*string{}, lists: map[string]*[]string{}, bools: map[string]*bool{}}
+}
+
+// list declares a flag that takes a value and may be given several times.
+func (o *opts) list(names ...string) *[]string {
+	v := new([]string)
+	for _, n := range names {
+		o.lists[n] = v
+	}
+	return v
 }
 
 // str declares a flag that takes a value, under one or more names.
@@ -44,17 +55,22 @@ func (o *opts) parse(args []string) ([]string, error) {
 		if arg == "--" {
 			return append(rest, args[i+1:]...), nil
 		}
-		if len(arg) < 2 || arg[0] != '-' || strings.ContainsAny(arg, " \t\n") {
+		if len(arg) < 2 || arg[0] != '-' {
 			rest = append(rest, arg)
 			continue
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		s, one := o.strings[name]
+		l, many := o.lists[name]
+		if strings.ContainsAny(arg, " \t\n") && !(hasValue && (one || many)) {
+			rest = append(rest, arg)
+			continue
+		}
 		if b, ok := o.bools[name]; ok && !hasValue {
 			*b = true
 			continue
 		}
-		s, ok := o.strings[name]
-		if !ok {
+		if !one && !many {
 			return nil, fmt.Errorf("unknown flag %s", arg)
 		}
 		if !hasValue {
@@ -64,7 +80,11 @@ func (o *opts) parse(args []string) ([]string, error) {
 			i++
 			value = args[i]
 		}
-		*s = value
+		if many {
+			*l = append(*l, value)
+		} else {
+			*s = value
+		}
 	}
 	return rest, nil
 }

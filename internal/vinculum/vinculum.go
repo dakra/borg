@@ -48,6 +48,11 @@ type Server struct {
 	Adapters map[string]harness.Adapter
 	BorgBin  string // the borg binary that drones run
 	Socket   string // the socket drones call back on
+	// GitHooks is the directory of the hooks git runs for drones; without
+	// it drones run git as the Queen does.
+	GitHooks string
+	// Gh is the GitHub client that opens pull requests; "gh" when empty.
+	Gh string
 	// DroneEnv is added to every drone's environment.
 	DroneEnv map[string]string
 	Log      *log.Logger
@@ -73,8 +78,12 @@ type Server struct {
 	WakeTries int
 	// PresenceFor is how long a report of where the Queen is holds.
 	PresenceFor time.Duration
-	// AskWait is the longest `borg ask` waits for an answer.
+	// AskWait is the longest `borg ask` waits for an answer, and the
+	// longest a command waits for an action the vinculum performs.
 	AskWait time.Duration
+	// RunTimeout stops a command line run with `borg act run` that does
+	// not end; half an hour when zero.
+	RunTimeout time.Duration
 
 	bus  bus
 	stop context.CancelFunc
@@ -87,8 +96,15 @@ type Server struct {
 	// requests cannot both take the last place in a budget.
 	bodies sync.Mutex
 
-	// background counts the deliveries that run on their own.
+	// background counts the deliveries and actions that run on their own.
 	background sync.WaitGroup
+
+	// acting serialises the lasting actions on repositories. inboxMu
+	// guards the notices added to the inbox and answering, the approvals
+	// whose answer is being carried out.
+	acting    sync.Mutex
+	inboxMu   sync.Mutex
+	answering map[int64]bool
 
 	mailMu  sync.Mutex
 	wakes   map[string]*wake        // by directive: the wakes typed for its waiting mail
@@ -113,7 +129,19 @@ func (s *Server) logf(format string, args ...any) {
 type caller struct {
 	block string
 	drone *store.Drone
-	gone  <-chan struct{} // closed when the caller no longer waits for the answer
+	// was names the drone whose terminal a caller without a live drone
+	// sits in: one that has ended.
+	was  string
+	gone <-chan struct{} // closed when the caller no longer waits for the answer
+}
+
+// queen refuses a caller that is no live drone and still not the Queen: the
+// terminal of a drone that has ended.
+func (c caller) queen() error {
+	if c.drone == nil && c.was != "" {
+		return errorf(http.StatusForbidden, "this command is the Queen's, and this is the terminal of the drone %s", c.was)
+	}
+	return nil
 }
 
 // httpError is an error with the HTTP status it is answered with.
@@ -149,13 +177,16 @@ func (s *Server) identify(r *http.Request, who int) (caller, error) {
 		c.drone = &d
 	case !errors.Is(err, store.ErrNoDrone):
 		return c, err
+	default:
+		c.was = r.Header.Get(api.DroneHeader)
 	}
 	switch {
 	case who == queenOnly && c.drone != nil:
 		return c, errorf(http.StatusForbidden, "this command is the Queen's; %s cannot run it", c.drone.Designation)
-	case who == queenOnly && r.Header.Get(api.DroneHeader) != "":
-		// The terminal of a drone that has ended is still not hers.
-		return c, errorf(http.StatusForbidden, "this command is the Queen's, and this is the terminal of the drone %s", r.Header.Get(api.DroneHeader))
+	case who == queenOnly && c.drone == nil:
+		if err := c.queen(); err != nil {
+			return c, err
+		}
 	case who == droneOnly && c.drone == nil:
 		return c, errorf(http.StatusForbidden, "this command is for drones; this terminal is not one")
 	}
@@ -225,13 +256,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/mail", handle(s, droneOnly, s.mail))
 	mux.HandleFunc("POST /v1/presence", handle(s, queenOnly, s.presence))
 	mux.HandleFunc("POST /v1/budget", handle(s, queenOnly, s.budget))
+	mux.HandleFunc("POST /v1/grant", handle(s, queenOnly, s.grant))
+	mux.HandleFunc("POST /v1/act", handle(s, droneOnly, s.act))
+	mux.HandleFunc("POST /v1/settle", handle(s, droneOnly, s.settle))
+	mux.HandleFunc("POST /v1/close", handle(s, anyone, s.closeDirective))
+	mux.HandleFunc("POST /v1/inbox", handle(s, queenOnly, s.inbox))
+	mux.HandleFunc("POST /v1/answer", handle(s, queenOnly, s.answerItem))
 	return mux
 }
 
 // Serve answers requests on the listener until ctx is cancelled or a stop is
 // requested. Alongside, it brings the drones it remembers in line with Rex,
-// once at the start and then every ReconcileEvery, and offers waiting mail
-// every DeliverEvery.
+// once at the start and then every ReconcileEvery, puts those that wait for
+// a person in the inbox, and offers waiting mail every DeliverEvery.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
@@ -253,6 +290,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 			if err != nil && ctx.Err() == nil {
 				s.logf("reconcile: %v", err)
 			}
+			s.watchBlocked(ctx)
 		}
 		check()
 		if s.ReconcileEvery <= 0 {

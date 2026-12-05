@@ -25,6 +25,7 @@ const (
 	EventStart  = "start"  // a session started, resumed or was compacted
 	EventPrompt = "prompt" // a prompt was submitted
 	EventStop   = "stop"   // a turn ended
+	EventTool   = "tool"   // a tool is about to be called
 )
 
 // Hook is what a harness told one of its hooks.
@@ -32,6 +33,9 @@ type Hook struct {
 	Event      string
 	Source     string // for start: startup, resume, fork, compact or clear
 	Prompt     string // for prompt: the submitted text
+	Tool       string // for tool: the tool's name
+	Command    string // for tool: the command line, when the tool is the shell
+	Target     string // for tool: what a tool that reads the web is pointed at
 	SessionID  string
 	Transcript string
 }
@@ -44,6 +48,8 @@ type Answer struct {
 	Add string
 	// Continue, for a stop hook, keeps the turn going with this text.
 	Continue string
+	// Deny, for a tool hook, refuses the call with this reason.
+	Deny string
 }
 
 // Adapter is one harness.
@@ -58,6 +64,8 @@ type Adapter interface {
 	CanClone() bool
 	// Argv returns the command that starts a session: without permission
 	// prompts, without connectors, and with hooks that call `borg hook`.
+	// The tool hook runs at least for the shell and for the tools that
+	// read the web.
 	Argv(Start) []string
 	// ParseHook reads the JSON a harness passed to a hook on stdin. A Hook
 	// without an Event is one the vinculum has no use for.

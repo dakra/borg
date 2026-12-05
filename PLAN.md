@@ -1,6 +1,6 @@
 # Borg: build plan
 
-Status: plan. Stages 0 to 2 are done; nothing else described here is built.
+Status: plan. Stages 0 to 3 are done; nothing else described here is built.
 [VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
 
 ## Stack
@@ -33,6 +33,7 @@ internal/home/        a cube's files and their git commits
 internal/rex/         every call to the `rex` binary
 internal/harness/     one adapter per harness
 internal/policy/      grants, the refuse list, marking
+internal/githook/     the git hooks that run for a drone
 emacs/borg.el         the Emacs client
 test/fakeharness/     a stand-in harness for tests
 test/delivery/        mail delivery in real Rex terminals, with the stand-in harness
@@ -66,6 +67,7 @@ Nothing is shared between cubes.
       directive.md       header, then the Queen's words with times
       record.md          decisions, state of the work, open points, closing account
   harness/               hook files for a harness that takes hooks only from a file
+  githooks/              the hooks git runs for drones, written by the vinculum
   state.db               SQLite, not in git
 ```
 
@@ -77,7 +79,7 @@ The vinculum commits the home after each change and never pushes it.
 
 `area.md` has a TOML header and a prose body.
 
-- **Header:** the one-line description, the project directories the area covers, what its drones can reach (SSH, connectors, named identities), and its standing grants.
+- **Header:** the one-line description, the project directories the area covers, what its drones can reach (SSH, connectors, named identities), and its standing grants (`grants`).
   Until levels exist, `harness` and `model` name what the area's drones run on; without them a drone runs on what its asker runs on. `worktrees` names the directory its worktrees go in.
 - **Body:** what suits the project, such as which workspace to use and why, how to set up a worktree, and which operations must run one at a time.
 
@@ -106,7 +108,9 @@ Two more header fields exist: `pinned`, set only by the Queen, and `outside`, se
 
 A directive is a directory. A child directive has its own directory and names its parent.
 
-- **`directive.md` header:** state (open, parked, delivered, closed), asker, parent, area, level, workspace, commit setting, grants, budget.
+- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, level, workspace, the branch of its worktree and the directory that was taken from, grants, budget.
+  The grant `commit` is the commit setting: with it the vinculum commits at once, without it the Queen checks first.
+  Parked is shown, not stored: an open directive is parked while a question or an approval of it waits in the inbox.
 - **`directive.md` body:** the Queen's words, verbatim, with times, appended as she says them.
 - **`record.md`:** decisions, the state of the work and open points, appended by the drones; the closing account at the end.
 
@@ -136,7 +140,10 @@ The Rex tab's label carries the designation.
 ### Environment
 
 - A drone starts with the Queen's environment, minus the routes that publish.
-- Git hooks set through the drone's environment refuse a push and any update to a protected branch. They affect drones only.
+- Git hooks set through the drone's environment refuse a push, and any update to a branch that is not the drone's own. They affect drones only.
+  - `borg drone-exec` points `core.hooksPath` at `githooks/` through `GIT_CONFIG_COUNT`, so no repository's configuration changes.
+  - Each hook there calls `borg git-hook`, which refuses or else runs the repository's own hook of that name.
+  - A push is refused in every repository. Branches are protected in the repositories that hold the drone's directory and its area's projects. The drone's own branch is the branch of its worktree; a drone without a worktree has none.
 - Connectors are off. An area's rules switch them on.
 - The SSH agent and the GitHub token stay. An area's rules can remove them.
 - A drone runs without permission prompts. A drone that reports itself blocked becomes an inbox item.
@@ -188,7 +195,7 @@ The same command serves a fresh body, a hand over and a drone after a compact.
 
 ### Delivery
 
-Mail is a report, a question, an answer, or the Queen's words to a sub-drone, passed on to its asker.
+Mail is a report, a question, an answer, the Queen's words to a sub-drone passed on to its asker, her answer to an inbox item, or what became of a request to act.
 It is addressed to a directive and reaches the drone that holds the directive, so it follows a hand over.
 It waits in the vinculum and reaches the drone in one of three ways.
 
@@ -213,6 +220,8 @@ The vinculum knows its own wake line, so anything else submitted in a drone's te
 - **To an area:** a fresh body of the area starts for the one question.
 - **To a drone, by its designation or as `asker`:** a drone that is working is not interrupted. A clone of it answers, where the harness can clone and the budget has room. Otherwise the question arrives as mail, and the drone answers with `borg reply`.
 
+- **To the Queen, as `queen`, or as `asker` from a directive she started:** the question becomes an inbox item and the command returns at once. Only a drone at the top asks her; a drone below asks its asker.
+
 A question that was handed to a drone and is still open is in the brief of the body that takes its directive over.
 
 A body started for a question changes no files, answers with `borg reply`, and its tab closes.
@@ -226,7 +235,8 @@ Names are provisional.
 |---|---|
 | `borg brief` | Who it is, its assignment, the areas, the directive's record |
 | `borg area [NAME]` | The areas, or one area's assembled summary. Also for the Queen |
-| `borg ask TARGET` | A quick question to an area, a drone or the asker. Waits for the answer up to a limit; past it, the answer arrives as mail |
+| `borg ask TARGET` | A quick question to an area, a drone or the asker. Waits for the answer up to a limit; past it, the answer arrives as mail. `queen` puts it in her inbox |
+| `borg settle N` | Close its own question N in the inbox, once the Queen answered it in the terminal |
 | `borg reply [--to N]` | The answer to a question: question N, or the only one open |
 | `borg request AREA --workspace W` | Real work: a child directive, with level, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory; `--dir` names another |
 | `borg mail` | Fetch what is waiting |
@@ -234,17 +244,24 @@ Names are provisional.
 | `borg note` | Add a decision or the state of the work to the directive's record |
 | `borg learn AREA` | Add an entry to an area, with its source and what it was checked against |
 | `borg handover` | Ask for a fresh body, after writing what matters into the record. The drone's terminal closes after its last reply |
-| `borg act ACTION` | Ask the vinculum for a lasting action |
+| `borg act commit -m MESSAGE FILE…` | Commit files of its own in a tree it shares |
+| `borg act land [DIRECTIVE]` | Merge the branch of its own top directive, or of a directive it requested, into the tree that was taken from |
+| `borg act push`, `borg act pr --title TITLE` | Push the branch it works on; open a pull request for it |
+| `borg act run -- COMMAND LINE` | Have one command line run by the vinculum, as the Queen |
+| `borg close DIRECTIVE` | Close a directive it requested: its drone ends and its worktree is removed |
 | `borg hook EVENT` | Called by the harness hooks |
 
 | For the Queen | |
 |---|---|
-| `borg new` | Start a directive with a drone, for an area with `--area` |
-| `borg ls` | Directives as a tree, with their drones and waiting mail, and the areas |
+| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant` |
+| `borg ls` | Directives as a tree, with their drones, waiting mail, inbox items and grants, and the areas. `--all` includes closed directives |
 | `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs |
 | `borg budget DIRECTIVE` | Show a directive's budget, or raise it with `--depth` and `--bodies` |
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
-| `borg inbox`, `borg answer` | What needs her, and her answer |
+| `borg inbox [N]` | What needs her, or item N in full, with its diff or draft. `--all` includes closed items |
+| `borg answer N` | Her answer: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing |
+| `borg close DIRECTIVE` | Close a directive and everything requested under it |
+| `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg watch` | The stream of changes |
 | `borg vinculum`, `borg cube` | The daemon and the cubes |
 
@@ -252,13 +269,15 @@ Commands for the Queen are refused when they come from a drone's terminal.
 
 ## Workspaces
 
+- A directive the Queen starts works in her directory as it is, or with `--worktree` in a new worktree taken from it.
 - Each request names its workspace: a new worktree taken from the asker's branch, the asker's tree shared, or none for work that changes no code.
 - The asker chooses, after reading what the area says suits the project.
 - A request that names no workspace is refused.
 - A worktree lies in `.borg/worktrees/<directive>` in the repository's first working tree, on the branch `borg/<directive>`, and the repository's `info/exclude` keeps `.borg/` out of its status. An area's `worktrees` names another place.
 - A report from a worktree is refused while work there is not committed.
-- In its own worktree a drone commits freely with plain git. When a child is delivered, its asker merges it inside its own worktree. The lasting step is the top branch landing on the branch the Queen works on.
-- In a shared tree the commit is the lasting step. A drone commits its own files through `borg act`. With auto-commit the vinculum commits at once. With "the Queen checks first" the changes stay uncommitted, the diff goes to the inbox, and the vinculum commits when she accepts.
+- In its own worktree a drone commits freely with plain git. When a child is delivered, its asker merges it inside its own worktree. The lasting step is a branch landing in a tree the Queen works in: `borg act land`.
+- In a shared tree, and in the Queen's own, the commit is the lasting step. A drone commits its own files through `borg act commit`. With the grant `commit` the vinculum commits at once. Without it the changes stay uncommitted, the diff goes to the inbox, and the vinculum commits when she accepts.
+- `borg close` ends a directive's drones and removes its worktrees and their branches, with everything requested under it. It is refused while a request under it is open, an approval waits, or a worktree holds work that has not landed where it was taken from: files that are not committed, untracked ones included, or commits that are not merged there.
 - The brief for a shared tree says: own files and own hunks only, and one named owner for each shared thing, such as a schema push or the dev server.
 
 ## Authority
@@ -267,11 +286,14 @@ Every drone runs as the Queen's own user account.
 The limits below guard against mistakes and overreach: a drone that follows its instructions cannot do the action by the normal route and has to ask.
 They do not hold against a drone that works to get around them; that takes isolation, which is listed under Later.
 
-- **The vinculum acts; the drone asks.** Without a grant, `borg act` becomes an inbox item showing the exact diff or draft, which the vinculum computes itself. With a grant, the vinculum performs the action at once. Every action is logged.
+- **The vinculum acts; the drone asks.** Without a grant, `borg act` becomes an inbox item showing the exact diff or draft, which the vinculum computes itself. With a grant, the vinculum performs the action at once. Every action is logged in the directive's record.
 - **Five actions:** commit in a shared tree, land a branch, push, open a pull request, and run one exact command line.
-- **A grant** sits on a directive or stands in an area's rules, and says what the vinculum may do on a drone's request without asking the Queen.
-- **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify`, and `gh` commands that write.
-- **A marked session holds no standing grants.** Its requests always reach the Queen.
+- **What she accepts is what happens.** The vinculum computes the draft again before it acts. When that differs from what she was shown, nothing is done, the item shows the new draft, and she answers again. It commits the files as the draft read them, and merges or pushes the commit the draft named.
+- **Her own work in progress is left alone.** Nothing is committed or landed in a tree where a merge, a rebase, a cherry-pick or a revert is under way.
+- **A grant** sits on a directive she started, where it holds for everything requested under it, or stands in an area's rules, where it holds for that area's drones. It says what the vinculum may do on a drone's request without asking the Queen: `commit`, `land`, `push`, `pr`, or `run:` with one exact command line. A `run:` grant holds in the drone's workspace and its area's projects; elsewhere the command waits for her.
+- **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write.
+- **A marked session holds no grants.** Its requests always reach the Queen, and the item says what the session had read.
+- **The result** of a directive she started waits in the inbox. Accepting it closes the directive; her words send it back to the drone.
 - **Budgets hold by construction,** because the vinculum starts every body. The default is depth 3, six bodies at once per top directive, and no level above the top drone's. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget and the Queen raises it per directive with `borg budget`.
 - **A question** a drone asked is closed by that drone once the Queen answers it in conversation. **An approval** is closed only by her, through the inbox.
 
@@ -295,7 +317,8 @@ On the phone that is a shell tab in the Rex app.
 
 ## Tests
 
-- **Go unit tests** for the store, the home and the policy.
+- **Go unit tests** for the store, the home, the policy and the git hooks.
+- **Tests of the vinculum** against a fake Rex and real git repositories, and of the binary with real git under a drone's environment.
 - **A fake harness:** a small program that behaves like a harness in a Rex tab. It takes a prompt, runs `borg` commands, reports status and calls the hooks. Delivery, wake and clones are tested against it in real Rex tabs, without spending tokens: `make delivery ROUNDS=100`.
 - **ERT tests** for `borg.el`, run by `make test` in a batch Emacs.
 - **A short manual check** for each real adapter.
@@ -303,8 +326,8 @@ On the phone that is a shell tab in the Rex app.
 ## Stages
 
 Each stage ends in something usable.
-Stages 0 to 2 are built with the existing skills.
-From stage 3 on, borg runs its own builders.
+Stages 0 to 3 are built with the existing skills.
+From stage 4 on, borg runs its own builders.
 
 ### 0. Spike
 
@@ -363,10 +386,12 @@ This stage replaces the orchestrate skill.
 
 ### 3. Authority and inbox
 
-Inbox items, `borg inbox`, `borg answer`.
+**State:** done.
+
+Inbox items, `borg inbox`, `borg answer`, `borg settle`.
 The git hooks, the pre-tool hook, the refuse list, marking.
-`borg act` with the five actions, grants, the commit setting.
-Finishing a directive: delivered, closed, teardown.
+`borg act` with the five actions, `borg grant`, the commit setting.
+Finishing a directive: delivered, `borg close`, teardown.
 
 **Done when** a drone's `git push` is refused in its own shell; under "the Queen checks first" a commit or landing shows its exact diff in the inbox and happens only after her answer; under a grant it happens at once and is logged; `borg answer` from a drone's terminal is refused; a closed directive leaves no drones and no worktrees; and a directive with work that has not landed is not torn down.
 
@@ -412,6 +437,14 @@ Several cubes side by side, shown together in the inbox.
 - Codex started with `-c` overrides runs without its shared background server. Whether `codex queue` reaches such a session is untested.
 - How usage is read from each harness.
 - Marking a session that fetches outside content through a shell command depends on recognising the command, and is incomplete.
+- A report or an answer from a marked session does not mark the session that reads it.
+- The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
+- The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
+- An action that still runs when the vinculum stops is not recorded, and its approval stays open.
+- A directive the Queen started closes only on her word. Review and assimilation before closing come with stages 5 and 6.
+- Work that is to be thrown away is removed by hand, with git, before `borg close` goes through.
+- A pull request is opened in the repository the branch's remote names, not in the one it was forked from.
+- `borg ls` reads every directive, closed ones too.
 - A drone's identity rests on `REX_BLOCK`, which a drone could falsify.
 - The names and number of levels.
 - What entries in areas without code are checked against.

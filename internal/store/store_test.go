@@ -277,3 +277,78 @@ func TestMigrationKeepsDrones(t *testing.T) {
 		t.Errorf("Holder = %+v, %v", h, err)
 	}
 }
+
+func TestInbox(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := open(t, path)
+	q, err := s.AddItem(Item{Kind: ItemQuestion, Directive: "d1", Drone: "drone-1", Title: "Which one?", Body: "A or B?", CreatedAt: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.AddItem(Item{Kind: ItemApproval, Directive: "d2", Drone: "alpha-2", Title: "land x", Draft: "diff", Action: `{"kind":"land"}`, Outside: "curl example.com", CreatedAt: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.ID != 1 || a.ID != 2 {
+		t.Fatalf("ids %d, %d", q.ID, a.ID)
+	}
+	if err := s.Redraft(a.ID, "land y", "diff 2", `{"kind":"land","seal":"2"}`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s = open(t, path)
+	got, err := s.Item(a.ID)
+	if err != nil || got.Title != "land y" || got.Draft != "diff 2" || got.Outside != "curl example.com" || !got.CreatedAt.Equal(at) || !got.ClosedAt.IsZero() {
+		t.Fatalf("Item = %+v, %v", got, err)
+	}
+	if open, err := s.OpenItems("d1"); err != nil || len(open) != 1 || open[0].ID != q.ID {
+		t.Fatalf("OpenItems = %+v, %v", open, err)
+	}
+	if ok, err := s.CloseItem(q.ID, VerdictAnswered, "A", at.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("CloseItem = %v, %v", ok, err)
+	}
+	if ok, err := s.CloseItem(q.ID, VerdictMoot, "", at.Add(time.Hour)); err != nil || ok {
+		t.Fatalf("an item was closed twice: %v, %v", ok, err)
+	}
+	if err := s.Redraft(q.ID, "x", "x", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Item(q.ID); got.Verdict != VerdictAnswered || got.Answer != "A" || got.Title != "Which one?" || !got.ClosedAt.Equal(at.Add(time.Minute)) {
+		t.Errorf("the closed item is %+v", got)
+	}
+	if open, _ := s.Items(true); len(open) != 1 || open[0].ID != a.ID {
+		t.Errorf("open items: %+v", open)
+	}
+	if all, _ := s.Items(false); len(all) != 2 {
+		t.Errorf("all items: %+v", all)
+	}
+	if _, err := s.Item(9); !errors.Is(err, ErrNoItem) {
+		t.Errorf("Item(9) = %v", err)
+	}
+}
+
+func TestMark(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "state.db"))
+	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Dir: "/w", StartedAt: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Mark(d.Designation, "WebFetch https://example.com"); err != nil || !ok {
+		t.Fatalf("Mark = %v, %v", ok, err)
+	}
+	if ok, err := s.Mark(d.Designation, "curl x"); err != nil || ok {
+		t.Fatalf("a drone was marked twice: %v, %v", ok, err)
+	}
+	if got, _ := s.Drone(d.Designation); got.Outside != "WebFetch https://example.com" {
+		t.Errorf("the drone is marked with %q", got.Outside)
+	}
+	// A clone starts with the mark of the session it was taken from.
+	clone, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Dir: "/w", CloneOf: d.Designation, Outside: "WebFetch https://example.com", StartedAt: at})
+	if err != nil || clone.Outside == "" {
+		t.Fatalf("NewDrone = %+v, %v", clone, err)
+	}
+	if got, _ := s.Drone(clone.Designation); got.Outside == "" {
+		t.Error("the clone lost its mark")
+	}
+}

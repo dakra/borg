@@ -15,7 +15,15 @@ import (
 
 // git runs git in a project directory.
 func git(dir string, args ...string) (string, error) {
+	return gitEnv(dir, nil, args...)
+}
+
+// gitEnv runs git in a project directory, with env added to its environment.
+func gitEnv(dir string, env []string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -117,7 +125,7 @@ func (w worktree) add(id string) (dir, branch string, err error) {
 			return "", "", err
 		}
 	}
-	if _, err := git(w.base, "worktree", "add", "-q", "-b", branch, path, "HEAD"); err != nil {
+	if _, err := git(w.base, "worktree", "add", "-q", "--no-track", "-b", branch, path, "HEAD"); err != nil {
 		return "", "", err
 	}
 	dir = filepath.Join(path, w.prefix)
@@ -154,7 +162,8 @@ func excludeBorg(path string) error {
 	return os.WriteFile(path, append(content, "/.borg/\n"...), 0o644)
 }
 
-// uncommitted lists what is not committed in a worktree, as git prints it.
+// uncommitted lists what is not committed in a worktree, as git prints it,
+// untracked files included whatever the Queen's settings hide.
 func uncommitted(dir string) (string, error) {
-	return git(dir, "status", "--porcelain")
+	return git(dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 }

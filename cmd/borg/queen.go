@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,8 @@ func cmdNew(e *env, args []string) error {
 	model := o.str("model", "m")
 	harness := o.str("harness")
 	area := o.str("area", "a")
+	worktree := o.flag("worktree", "w")
+	grants := o.list("grant", "g")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
 	if err != nil {
@@ -57,7 +60,10 @@ func cmdNew(e *env, args []string) error {
 		return err
 	}
 	var started api.Started
-	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model, Area: *area}
+	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model, Area: *area, Grants: *grants}
+	if *worktree {
+		req.Workspace = home.WorkspaceWorktree
+	}
 	if err := c.call(context.Background(), "POST", "/v1/new", req, &started); err != nil {
 		return err
 	}
@@ -71,6 +77,7 @@ func cmdNew(e *env, args []string) error {
 func cmdLs(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
+	all := o.flag("all")
 	asJSON := o.flag("json")
 	if _, err := o.parse(args); err != nil {
 		return err
@@ -87,6 +94,9 @@ func cmdLs(e *env, args []string) error {
 		return printJSON(e, l)
 	}
 	fmt.Fprintf(e.stdout, "cube %s\n", l.Cube)
+	if !*all {
+		l.Directives = slices.DeleteFunc(l.Directives, func(d api.Directive) bool { return d.State == home.StateClosed })
+	}
 	if len(l.Directives) == 0 {
 		fmt.Fprintln(e.stdout, "  no directives")
 	}
@@ -101,6 +111,12 @@ func cmdLs(e *env, args []string) error {
 		}
 		if d.Waiting > 0 {
 			line += fmt.Sprintf("  mail waiting: %d", d.Waiting)
+		}
+		if d.Items > 0 {
+			line += fmt.Sprintf("  in your inbox: %d", d.Items)
+		}
+		if len(d.Grants) > 0 {
+			line += "  granted: " + strings.Join(d.Grants, ", ")
 		}
 		fmt.Fprintln(e.stdout, line)
 		if len(d.Drones) == 0 {
@@ -124,6 +140,9 @@ func cmdLs(e *env, args []string) error {
 				what += fmt.Sprintf(", clone of %s for question %d", dr.CloneOf, dr.Question)
 			case dr.Question != 0:
 				what += fmt.Sprintf(", for question %d", dr.Question)
+			}
+			if dr.Outside != "" {
+				what += ", has read outside content"
 			}
 			fmt.Fprintf(e.stdout, "%s  %-14s %s/%s  %s (rex: %s)\n", indent, dr.Designation, dr.Harness, model, what, status)
 		}
@@ -164,6 +183,171 @@ func cmdBudget(e *env, args []string) error {
 	}
 	var t api.Text
 	if err := c.call(context.Background(), "POST", "/v1/budget", req, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
+// cmdGrant shows or changes what the vinculum does for a directive without
+// asking the Queen.
+func cmdGrant(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	revoke := o.list("revoke")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: borg grant DIRECTIVE [GRANT…] [--revoke GRANT]…, where GRANT is commit, land, push, pr or \"run:COMMAND LINE\"")
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	req := api.GrantRequest{Directive: rest[0], Add: rest[1:], Revoke: *revoke}
+	if err := c.call(context.Background(), "POST", "/v1/grant", req, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
+// itemNumber reads the number of an inbox item.
+func itemNumber(arg string) (int64, error) {
+	id, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil || id < 1 {
+		return 0, fmt.Errorf("%q is not the number of an inbox item", arg)
+	}
+	return id, nil
+}
+
+// cmdInbox lists what needs the Queen, or shows one item in full.
+func cmdInbox(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	all := o.flag("all")
+	asJSON := o.flag("json")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	req := api.InboxRequest{All: *all}
+	if len(rest) > 1 {
+		return errors.New("usage: borg inbox [N] [--all]")
+	}
+	if len(rest) == 1 {
+		if req.ID, err = itemNumber(rest[0]); err != nil {
+			return err
+		}
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var in api.Inbox
+	if err := c.call(context.Background(), "POST", "/v1/inbox", req, &in); err != nil {
+		return err
+	}
+	switch {
+	case *asJSON:
+		return printJSON(e, in)
+	case req.ID != 0:
+		printItem(e, in.Items[0])
+	case len(in.Items) == 0:
+		fmt.Fprintf(e.stdout, "cube %s: nothing needs you\n", in.Cube)
+	default:
+		fmt.Fprintf(e.stdout, "cube %s\n", in.Cube)
+		for _, i := range in.Items {
+			line := fmt.Sprintf("%4d  %-8s  %s  %s", i.ID, i.Kind, i.Directive, i.Title)
+			if i.Drone != "" {
+				line += "  (" + i.Drone + ")"
+			}
+			if i.Outside != "" {
+				line += "  [read outside content]"
+			}
+			if !i.Closed.IsZero() {
+				line += "  " + i.Verdict
+			}
+			fmt.Fprintln(e.stdout, line)
+		}
+		fmt.Fprintln(e.stdout, "\n`borg inbox N` shows one in full; `borg answer N …` answers it.")
+	}
+	return nil
+}
+
+func printItem(e *env, i api.Item) {
+	state := "open"
+	if !i.Closed.IsZero() {
+		state = i.Verdict + ", " + i.Closed.Local().Format("2006-01-02 15:04")
+	}
+	fmt.Fprintf(e.stdout, "item %d: %s, %s\n", i.ID, i.Kind, state)
+	from := i.Directive
+	if i.Area != "" {
+		from += ", area " + i.Area
+	}
+	if i.Drone != "" {
+		from += ", from " + i.Drone
+	}
+	fmt.Fprintf(e.stdout, "%s, %s\n", from, i.Created.Local().Format("2006-01-02 15:04"))
+	if i.Outside != "" {
+		fmt.Fprintf(e.stdout, "Its session had read content from outside this machine: %s\n", i.Outside)
+	}
+	fmt.Fprintf(e.stdout, "\n%s\n", i.Title)
+	for _, part := range []string{i.Body, i.Draft} {
+		if part != "" {
+			fmt.Fprintf(e.stdout, "\n%s\n", strings.TrimRight(part, "\n"))
+		}
+	}
+	switch {
+	case !i.Closed.IsZero():
+		if i.Answer != "" {
+			fmt.Fprintf(e.stdout, "\nAnswer:\n\n%s\n", i.Answer)
+		}
+	case i.Kind == "question":
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %d TEXT`, or in the drone's terminal.\n", i.ID)
+	case i.Kind == "approval":
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %d accept`, or `borg answer %d refuse WHY`.\n", i.ID, i.ID)
+	case i.Kind == "result":
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %d accept`, which closes the directive, or `borg answer %d WHAT IS MISSING`.\n", i.ID, i.ID)
+	default:
+		fmt.Fprintln(e.stdout, "\nIt closes by itself when this is over.")
+	}
+}
+
+// cmdAnswer is the Queen's answer to an inbox item: `accept` or `refuse` for
+// an approval or a result, words for a question.
+func cmdAnswer(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: borg answer N [accept|refuse] [TEXT]")
+	}
+	req := api.AnswerRequest{}
+	if req.ID, err = itemNumber(rest[0]); err != nil {
+		return err
+	}
+	rest = rest[1:]
+	if len(rest) > 0 && (rest[0] == "accept" || rest[0] == "refuse") {
+		req.Verdict, rest = rest[0], rest[1:]
+	}
+	if len(rest) > 0 {
+		if req.Text, err = textFrom(rest, e.stdin); err != nil {
+			return err
+		}
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", "/v1/answer", req, &t); err != nil {
 		return err
 	}
 	fmt.Fprintln(e.stdout, t.Text)

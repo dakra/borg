@@ -23,12 +23,21 @@ var agyHooks = map[string]string{
 	"SessionStart":  EventStart,
 	"PreInvocation": EventPrompt,
 	"Stop":          EventStop,
+	"PreToolUse":    EventTool,
 }
 
+// agyAllow is what a tool hook prints to let a call go ahead.
+const agyAllow = `{"decision":"allow"}`
+
 // agyCommand is the shell line of one hook. agy wants a JSON object from
-// every hook, so the line prints an empty one when borg has nothing to say.
+// every hook, so the line prints one that changes nothing when borg has
+// nothing to say.
 func agyCommand(event string) string {
-	return `o=$(borg hook agy ` + event + `); [ -n "$o" ] || o='{}'; printf '%s\n' "$o"`
+	nothing := "{}"
+	if event == EventTool {
+		nothing = agyAllow
+	}
+	return `o=$(borg hook agy ` + event + `); [ -n "$o" ] || o='` + nothing + `'; printf '%s\n' "$o"`
 }
 
 // Prepare writes the hooks file.
@@ -37,9 +46,19 @@ func (a Agy) Prepare() error {
 		Type    string `json:"type"`
 		Command string `json:"command"`
 	}
-	hooks := map[string][]command{}
+	type matched struct {
+		Matcher string    `json:"matcher"`
+		Hooks   []command `json:"hooks"`
+	}
+	hooks := map[string]any{}
 	for name, event := range agyHooks {
-		hooks[name] = []command{{Type: "command", Command: agyCommand(event)}}
+		run := []command{{Type: "command", Command: agyCommand(event)}}
+		if event == EventTool {
+			// The hooks for tools are grouped by the tools they match.
+			hooks[name] = []matched{{Matcher: "*", Hooks: run}}
+			continue
+		}
+		hooks[name] = run
 	}
 	want, err := json.MarshalIndent(map[string]any{"borg": hooks}, "", "  ")
 	if err != nil {
@@ -80,9 +99,24 @@ func (Agy) ParseHook(event string, stdin []byte) Hook {
 		Transcript     string `json:"transcriptPath"`
 		LastUserInput  string `json:"lastUserInput"`
 		InvocationNum  int    `json:"invocationNum"`
+		ToolCall       struct {
+			Name string         `json:"name"`
+			Args map[string]any `json:"args"`
+		} `json:"toolCall"`
 	}
 	_ = json.Unmarshal(stdin, &in) // a hook without usable input is still an event
-	h := Hook{Event: event, SessionID: in.ConversationID, Transcript: in.Transcript}
+	h := Hook{Event: event, SessionID: in.ConversationID, Transcript: in.Transcript, Tool: in.ToolCall.Name}
+	if event == EventTool {
+		if line, ok := in.ToolCall.Args["CommandLine"].(string); ok {
+			h.Command = line
+		}
+		for _, name := range []string{"Url", "URL", "url", "Query", "query"} {
+			if target, ok := in.ToolCall.Args[name].(string); ok {
+				h.Target = target
+				break
+			}
+		}
+	}
 	if event == EventPrompt {
 		// PreInvocation runs before every model call; only the first of a
 		// turn follows a submitted prompt.
@@ -103,6 +137,10 @@ func (Agy) Reply(event string, a Answer) string {
 		}}
 	case event == EventStop && a.Continue != "":
 		out = map[string]string{"decision": "continue", "reason": a.Continue}
+	case event == EventTool && a.Deny != "":
+		out = map[string]string{"decision": "deny", "reason": a.Deny}
+	case event == EventTool:
+		return agyAllow
 	default:
 		return ""
 	}

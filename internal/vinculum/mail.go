@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dakra/borg/internal/api"
+	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/rex"
 	"github.com/dakra/borg/internal/store"
 )
@@ -91,6 +92,7 @@ func (s *Server) take(drone store.Drone, by string) string {
 	s.mailMu.Lock()
 	delete(s.wakes, drone.Directive)
 	s.mailMu.Unlock()
+	s.drop(drone.Directive, "", "the mail was handed over", store.ItemStuck)
 	s.publish("mail.delivered", drone.Directive, drone.Designation, by)
 	return formatMail(got)
 }
@@ -108,6 +110,14 @@ func formatMail(msgs []store.Message) string {
 			fmt.Fprintf(&b, "\n--- answer from %s to your question %d\n\n%s\n", m.Sender, m.ReplyTo, m.Body)
 		case store.KindWords:
 			fmt.Fprintf(&b, "\n--- the Queen said to %s, on the directive %s\n\n%s\n", m.Sender, m.FromDirective, m.Body)
+		case store.KindQueen:
+			fmt.Fprintf(&b, "\n--- the Queen answers item %d\n\n%s\n", m.ReplyTo, m.Body)
+		case store.KindOutcome:
+			if m.ReplyTo != 0 {
+				fmt.Fprintf(&b, "\n--- what became of your request, item %d\n\n%s\n", m.ReplyTo, m.Body)
+			} else {
+				fmt.Fprintf(&b, "\n--- what became of your request\n\n%s\n", m.Body)
+			}
 		default:
 			fmt.Fprintf(&b, "\n--- from %s\n\n%s\n", m.Sender, m.Body)
 		}
@@ -178,6 +188,14 @@ func (s *Server) deliver(ctx context.Context, directive string) {
 		reported = true
 		s.publish("mail.stuck", directive, holder.Designation, "")
 		s.logf("mail for %s is stuck: %d wakes delivered nothing", holder.Designation, tries)
+		s.notice(store.ItemStuck, directive, holder.Designation,
+			"mail for "+holder.Designation+" is stuck",
+			fmt.Sprintf("The wake line was typed into the terminal of %s %d times, and its mail was not taken. "+
+				"Look at its terminal: a prompt there hands the mail over.", holder.Designation, tries),
+			func() bool {
+				waiting, err := s.Store.Waiting(directive)
+				return err == nil && len(waiting) > 0
+			})
 		return
 	}
 	if err := s.Rex.Paste(ctx, holder.RexSession, holder.RexBlock, WakeLine); err != nil {
@@ -233,7 +251,7 @@ func (s *Server) mail(ctx context.Context, c caller, _ struct{}) (api.Text, erro
 
 // ask puts a question to another drone, to the caller's asker, or to an
 // area, and waits a while for the answer. An answer that comes later
-// reaches the caller as mail.
+// reaches the caller as mail. A question to the Queen goes to her inbox.
 func (s *Server) ask(ctx context.Context, c caller, req api.AskRequest) (api.Asked, error) {
 	began := time.Now()
 	asker := *c.drone
@@ -243,6 +261,11 @@ func (s *Server) ask(ctx context.Context, c caller, req api.AskRequest) (api.Ask
 	text := strings.TrimSpace(req.Text)
 	if text == "" {
 		return api.Asked{}, errorf(http.StatusBadRequest, "the question is empty")
+	}
+	if d, err := s.Home.Directive(asker.Directive); err != nil {
+		return api.Asked{}, err
+	} else if req.Target == "queen" || req.Target == "asker" && d.Parent == "" {
+		return s.askQueen(asker, d, text)
 	}
 	to, err := s.addressee(ctx, asker, req.Target)
 	if err != nil {
@@ -319,15 +342,11 @@ func (s *Server) addressee(ctx context.Context, asker store.Drone, target string
 	var directive string
 	switch target {
 	case "":
-		return addressee{}, errorf(http.StatusBadRequest, "name who to ask: a drone, an area, or `asker`")
+		return addressee{}, errorf(http.StatusBadRequest, "name who to ask: a drone, an area, `asker`, or `queen`")
 	case "asker":
 		d, err := s.Home.Directive(asker.Directive)
 		if err != nil {
 			return addressee{}, err
-		}
-		if d.Parent == "" {
-			return addressee{}, errorf(http.StatusBadRequest,
-				"your asker is the Queen, and she reads this terminal: put the question in your reply and end your turn")
 		}
 		directive = d.Parent
 	default:
@@ -408,6 +427,9 @@ func (s *Server) startQuestionBody(ctx context.Context, asker store.Drone, b bod
 	d, err := s.Home.Directive(asker.Directive)
 	if err != nil {
 		return store.Drone{}, err
+	}
+	if d.State == home.StateClosed {
+		return store.Drone{}, errorf(http.StatusConflict, "%s is closed", d.ID)
 	}
 	top, _, err := s.top(d)
 	if err != nil {

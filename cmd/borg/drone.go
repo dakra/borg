@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dakra/borg/internal/api"
+	"github.com/dakra/borg/internal/githook"
 )
 
 const (
@@ -153,9 +155,13 @@ func cmdAsk(e *env, args []string) error {
 	if err := c.call(context.Background(), "POST", "/v1/ask", req, &a); err != nil {
 		return err
 	}
-	if a.Answered {
+	switch {
+	case a.Item != 0:
+		fmt.Fprintf(e.stdout, "Your question is item %d in the Queen's inbox. Say it in your reply as well, and end your turn. "+
+			"Her answer from the inbox arrives as mail; when she answers in this terminal instead, close the item with `borg settle %d`.\n", a.Item, a.Item)
+	case a.Answered:
 		fmt.Fprintf(e.stdout, "%s answers:\n\n%s\n", a.By, a.Answer)
-	} else {
+	default:
 		fmt.Fprintf(e.stdout, "No answer yet to question %d. It arrives as mail: go on with other work, or end your turn and you are woken.\n", a.Question)
 	}
 	return nil
@@ -289,8 +295,177 @@ func cmdHook(e *env, args []string) error {
 	return nil
 }
 
+// cmdAct asks the vinculum for a lasting action.
+func cmdAct(e *env, args []string) error {
+	const usage = `usage:
+  borg act commit -m MESSAGE FILE…
+  borg act land [DIRECTIVE] [-m MESSAGE]
+  borg act push [--remote NAME]
+  borg act pr --title TITLE [--body TEXT] [--base BRANCH] [--draft] [--remote NAME]
+  borg act run [--dir DIR] -- COMMAND LINE
+each with --why TEXT for what the Queen needs to know to decide`
+	o := newOpts()
+	message := o.str("m", "message")
+	why := o.str("why")
+	title := o.str("title")
+	body := o.str("body")
+	base := o.str("base")
+	draft := o.flag("draft")
+	remote := o.str("remote")
+	dir := o.str("dir", "d")
+	rest, err := o.parse(args)
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, usage)
+	}
+	if len(rest) == 0 {
+		return errors.New(usage)
+	}
+	req := api.ActRequest{
+		Action: rest[0], Why: *why, Message: *message,
+		Remote: *remote, Title: *title, Body: *body, Base: *base, Draft: *draft,
+	}
+	rest = rest[1:]
+	switch req.Action {
+	case "commit":
+		for _, file := range rest {
+			abs, err := filepath.Abs(file)
+			if err != nil {
+				return err
+			}
+			req.Files = append(req.Files, abs)
+		}
+	case "land":
+		if len(rest) > 1 {
+			return errors.New(usage)
+		}
+		if len(rest) == 1 {
+			req.Directive = rest[0]
+		}
+	case "push", "pr":
+		if len(rest) > 0 {
+			return errors.New(usage)
+		}
+		if req.Body == "-" {
+			if req.Body, err = textFrom(nil, e.stdin); err != nil {
+				return err
+			}
+		}
+	case "run":
+		req.Command = commandLine(rest)
+		if *dir == "" {
+			*dir = "."
+		}
+		if req.Dir, err = filepath.Abs(*dir); err != nil {
+			return err
+		}
+	default:
+		return errors.New(usage)
+	}
+	c, err := connect("", droneWait)
+	if err != nil {
+		return err
+	}
+	var acted api.Acted
+	if err := c.call(context.Background(), "POST", "/v1/act", req, &acted); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, acted.Text)
+	return nil
+}
+
+// commandLine joins the words of a command line as a shell reads them. One
+// word alone is the whole line already.
+func commandLine(words []string) string {
+	if len(words) == 1 {
+		return words[0]
+	}
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		if word != "" && !strings.ContainsAny(word, " \t\n'\"\\$`|&;<>()*?[]{}~#!") {
+			quoted[i] = word
+			continue
+		}
+		quoted[i] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
+}
+
+// cmdSettle closes a question to the Queen that she answered in the drone's
+// terminal.
+func cmdSettle(e *env, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: borg settle N [WHAT SHE ANSWERED]")
+	}
+	id, err := itemNumber(args[0])
+	if err != nil {
+		return err
+	}
+	return droneText(e, "/v1/settle", api.SettleRequest{ID: id, Text: strings.Join(args[1:], " ")})
+}
+
+// cmdClose closes a directive: for the Queen any one, for a drone one it
+// requested.
+func cmdClose(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errors.New("usage: borg close DIRECTIVE")
+	}
+	wait := queenWait
+	if inDrone() {
+		wait = droneWait
+	}
+	c, err := connect(*cube, wait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", "/v1/close", api.CloseRequest{Directive: rest[0]}, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
+// cmdGitHook is what git runs for a drone in place of a repository's hooks:
+// `borg git-hook NAME ARGS…`. It refuses what is not the drone's to do, and
+// then runs the repository's own hook of that name.
+func cmdGitHook(e *env, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: borg git-hook NAME [ARGS…]")
+	}
+	name, rest := args[0], args[1:]
+	var input []byte
+	if githook.ReadsInput(name) {
+		input, _ = io.ReadAll(e.stdin)
+	}
+	if why := githook.Refusal(name, rest, input); why != "" {
+		return errors.New(why)
+	}
+	own := githook.Own(name)
+	if own == "" {
+		return nil
+	}
+	cmd := exec.Command(own, rest...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = e.stdin, e.stdout, e.stderr
+	if githook.ReadsInput(name) {
+		cmd.Stdin = bytes.NewReader(input)
+	}
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		os.Exit(exit.ExitCode())
+	}
+	return err
+}
+
 // cmdDroneExec runs a harness with this borg first on PATH, so the drone and
-// its hooks call the same binary as the vinculum that started them.
+// its hooks call the same binary as the vinculum that started them, and with
+// git set to run borg's hooks.
 func cmdDroneExec(e *env, args []string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -303,6 +478,9 @@ func cmdDroneExec(e *env, args []string) error {
 		return err
 	}
 	os.Setenv("PATH", filepath.Dir(self)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for name, value := range githook.Env(os.Environ()) {
+		os.Setenv(name, value)
+	}
 	bin, err := exec.LookPath(args[0])
 	if err != nil {
 		return err

@@ -12,6 +12,10 @@ const (
 	KindAnswer = "answer" // the answer to one
 	KindReport = "report" // a directive's result, to its asker
 	KindWords  = "words"  // what the Queen said to a drone, passed to its asker
+	// KindQueen is the Queen's answer to an inbox item, and KindOutcome
+	// what became of a request to act; ReplyTo names the item.
+	KindQueen   = "queen"
+	KindOutcome = "outcome"
 )
 
 // Message is one piece of mail. Mail is addressed to a directive and

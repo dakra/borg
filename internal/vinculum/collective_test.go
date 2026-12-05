@@ -578,6 +578,9 @@ func TestAWakeIsRetriedAndThenReportedAsStuck(t *testing.T) {
 	if n := stuck(); n != 1 {
 		t.Errorf("mail.stuck was published %d times", n)
 	}
+	if items := c.items(); len(items) != 1 || items[0].Kind != store.ItemStuck || items[0].Drone != "drone-1" {
+		t.Errorf("stuck mail gives the inbox %+v", items)
+	}
 
 	// New mail is typed for again, and reported again when that fails too.
 	c.must(beta.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "beta is done"}, nil)
@@ -595,9 +598,15 @@ func TestAWakeIsRetriedAndThenReportedAsStuck(t *testing.T) {
 	if n := stuck(); n != 1 {
 		t.Errorf("mail.stuck was published %d more times, want 1", n)
 	}
+	if items := c.items(); len(items) != 1 {
+		t.Errorf("mail that is stuck twice gives the inbox %+v", items)
+	}
 	// What the drone is handed in the end is all of it.
 	if mail := c.prompt(top.RexBlock, WakeLine); !strings.Contains(mail, "alpha is done") || !strings.Contains(mail, "beta is done") {
 		t.Errorf("the prompt hook attached %q", mail)
+	}
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("after the mail was handed over the inbox holds %+v", items)
 	}
 }
 
@@ -652,7 +661,7 @@ func TestTheTopDronesReportIsRecorded(t *testing.T) {
 	top := c.newDirective("work")
 	var text api.Text
 	c.must(top.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Shipped."}, &text)
-	if !strings.Contains(text.Text, "The Queen reads this terminal") {
+	if !strings.Contains(text.Text, "She reads this terminal too") {
 		t.Errorf("report answered %q", text.Text)
 	}
 	if d := c.directive(top.Directive); d.State != home.StateDelivered {
@@ -793,11 +802,10 @@ func TestWhoCanBeAsked(t *testing.T) {
 		target string
 		code   int
 	}{
-		"the Queen as asker": {top.RexBlock, "asker", http.StatusBadRequest},
-		"nobody":             {top.RexBlock, "", http.StatusBadRequest},
-		"an unknown name":    {top.RexBlock, "gamma", http.StatusNotFound},
-		"oneself":            {top.RexBlock, "drone-1", http.StatusBadRequest},
-		"from the Queen":     {"", "alpha-2", http.StatusForbidden},
+		"nobody":          {top.RexBlock, "", http.StatusBadRequest},
+		"an unknown name": {top.RexBlock, "gamma", http.StatusNotFound},
+		"oneself":         {top.RexBlock, "drone-1", http.StatusBadRequest},
+		"from the Queen":  {"", "alpha-2", http.StatusForbidden},
 	} {
 		if code := c.call(tc.block, "POST", "/v1/ask", api.AskRequest{Target: tc.target, Text: "x"}, nil); code != tc.code {
 			t.Errorf("%s: answered %d, want %d", name, code, tc.code)
@@ -1155,11 +1163,16 @@ func TestAWorkingAskerIsAskedThroughAClone(t *testing.T) {
 	top := c.newDirective("work")
 	c.hook(top.RexBlock, "start", `{"session_id":"top-session"}`)
 	c.prompt(top.RexBlock, FirstPrompt)
+	c.tool(top.RexBlock, "curl https://example.com/notes")
 	child := c.request(top.RexBlock, "alpha", "none", "do it")
 	c.rex.setState(top.RexBlock, rex.StatusWorking)
 
 	answer := c.ask(child.RexBlock, "asker", "Which database?")
 	eventually(t, "a clone of the asker is started", func() bool { return c.rex.blockOf("drone-3") != "" })
+	// A clone has read what the session it starts from has read.
+	if drone, _ := c.srv.Store.Drone("drone-3"); !strings.Contains(drone.Outside, "example.com") {
+		t.Errorf("the clone of a marked session is marked with %q", drone.Outside)
+	}
 	clone := c.rex.started[2]
 	if argv := strings.Join(clone.Argv, " "); !strings.Contains(argv, "--resume top-session --fork-session") || clone.Session != "session:borg-test-"+top.Directive {
 		t.Errorf("the clone started with %s in %s", argv, clone.Session)
@@ -1204,6 +1217,17 @@ func TestTheTerminalOfADroneThatEndedIsNotTheQueens(t *testing.T) {
 	}
 	if code := c.callAs(top.RexBlock, "drone-1", "GET", "/v1/brief", nil, nil); code != http.StatusForbidden {
 		t.Errorf("a brief for an ended drone answered %d", code)
+	}
+	for path, req := range map[string]any{
+		"/v1/close":    api.CloseRequest{Directive: top.Directive},
+		"/v1/handover": api.HandoverRequest{Directive: top.Directive},
+	} {
+		if code := c.callAs(top.RexBlock, "drone-1", "POST", path, req, nil); code != http.StatusForbidden {
+			t.Errorf("%s from the terminal of an ended drone answered %d", path, code)
+		}
+	}
+	if d := c.directive(top.Directive); d.State == home.StateClosed || len(c.rex.started) != 1 {
+		t.Errorf("the directive is %s, with %d drones started", d.State, len(c.rex.started))
 	}
 	if out := c.hook(top.RexBlock, "stop", `{}`); out != "" {
 		t.Errorf("the hook of an ended drone printed %q", out)

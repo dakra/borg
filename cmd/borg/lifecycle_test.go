@@ -11,12 +11,14 @@ import (
 	"time"
 )
 
-// fakeRex answers the rex calls a vinculum makes, for a Rex without tabs.
+// fakeRex answers the rex calls a vinculum makes, for a Rex whose one tab,
+// block:fake, runs nothing.
 const fakeRex = `#!/bin/sh
 case "$1 $2" in
   "session list") echo '{"sessions":[]}' ;;
   "block inspect") echo '{"session_id":"session:fake"}' ;;
   "block call") echo '{"records":[]}' ;;
+  "block ls") echo block:fake ;;
   "new "*) echo '{"session_id":"session:fake"}' ;;
   "run "*) echo '{"block_ids":["block:fake"]}' ;;
 esac

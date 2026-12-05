@@ -123,6 +123,9 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 	if err != nil {
 		return api.Started{}, err
 	}
+	if parent.State == home.StateClosed {
+		return api.Started{}, errorf(http.StatusConflict, "%s is closed", parent.ID)
+	}
 	top, depth, err := s.top(parent)
 	if err != nil {
 		return api.Started{}, err
@@ -170,8 +173,8 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		if err != nil {
 			return fail(err)
 		}
-		child.Dir, child.Branch = dir, branch
-		if _, err := s.Home.UpdateDirective(child.ID, "its worktree", func(d *home.Directive) { d.Dir, d.Branch = dir, branch }); err != nil {
+		child.Dir, child.Branch, child.From = dir, branch, base
+		if _, err := s.Home.UpdateDirective(child.ID, "its worktree", func(d *home.Directive) { d.Dir, d.Branch, d.From = dir, branch, base }); err != nil {
 			return fail(err)
 		}
 	}
@@ -234,9 +237,14 @@ func (s *Server) report(ctx context.Context, c caller, req api.ReportRequest) (a
 			return api.Text{}, errorf(http.StatusConflict,
 				"commit your work on the branch %s first; your asker merges that branch. Not committed:\n%s", d.Branch, left)
 		}
-		about = fmt.Sprintf("\n\nIts work is committed on the branch %s, in the worktree %s. Merge that branch into yours when you accept it.", d.Branch, d.Dir)
+		about = fmt.Sprintf("\n\nIts work is committed on the branch %s, in the worktree %s.", d.Branch, d.Dir)
+		if d.Parent != "" {
+			about += fmt.Sprintf(" When you accept it, merge that branch into yours, then run `borg close %s`: its drone ends and its worktree is removed.", d.ID)
+		}
 	case home.WorkspaceShared:
-		about = fmt.Sprintf("\n\nIts changes are in the working tree %s, not committed.", d.Dir)
+		about = fmt.Sprintf("\n\nIts changes are in the working tree %s. When you need nothing more from its drone, run `borg close %s`.", d.Dir, d.ID)
+	case home.WorkspaceNone:
+		about = fmt.Sprintf("\n\nWhen you need nothing more from its drone, run `borg close %s`.", d.ID)
 	}
 	if err := s.Home.AppendRecord(d.ID, drone.Designation, "report", text, s.now()); err != nil {
 		return api.Text{}, err
@@ -246,7 +254,16 @@ func (s *Server) report(ctx context.Context, c caller, req api.ReportRequest) (a
 	}
 	s.publish("directive.delivered", d.ID, drone.Designation, "")
 	if d.Parent == "" {
-		return api.Text{Text: "Recorded. The Queen reads this terminal: give her the result in your reply as well."}, nil
+		// One result at a time waits for her: a later one replaces it.
+		s.drop(d.ID, "", "a later result replaces it", store.ItemResult)
+		item, err := s.addItem(store.Item{
+			Kind: store.ItemResult, Directive: d.ID, Drone: drone.Designation,
+			Title: "result of " + d.ID, Body: text + about, Outside: drone.Outside,
+		})
+		if err != nil {
+			return api.Text{}, err
+		}
+		return api.Text{Text: fmt.Sprintf("Recorded, and in the Queen's inbox as item %d. She reads this terminal too: give her the result in your reply as well.", item.ID)}, nil
 	}
 	if _, err := s.send(store.Message{
 		Kind: store.KindReport, Sender: drone.Designation, FromDirective: d.ID, ToDirective: d.Parent, Body: text + about,

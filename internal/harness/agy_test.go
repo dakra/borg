@@ -132,3 +132,55 @@ func TestCloneAndFakeArgv(t *testing.T) {
 		t.Errorf("the fake's argv = %q", got)
 	}
 }
+
+func TestAgyToolHook(t *testing.T) {
+	a := Agy{Root: t.TempDir()}
+	if err := a.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(a.Root, ".agents", "hooks.json"))
+	var file struct {
+		Borg struct {
+			PreToolUse []struct {
+				Matcher string
+				Hooks   []struct{ Type, Command string }
+			}
+		}
+	}
+	if err := json.Unmarshal(b, &file); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	if groups := file.Borg.PreToolUse; len(groups) != 1 || groups[0].Matcher != "*" || len(groups[0].Hooks) != 1 ||
+		groups[0].Hooks[0].Type != "command" || !strings.Contains(groups[0].Hooks[0].Command, "borg hook agy tool") {
+		t.Errorf("the tool hook = %+v", groups)
+	}
+
+	for input, want := range map[string]Hook{
+		`{"conversationId":"c1","toolCall":{"name":"run_command","args":{"CommandLine":"git push","Cwd":"/w"}}}`: {Event: EventTool, Tool: "run_command", Command: "git push", SessionID: "c1"},
+		`{"toolCall":{"name":"read_url_content","args":{"Url":"https://example.com/a"}}}`:                        {Event: EventTool, Tool: "read_url_content", Target: "https://example.com/a"},
+		`{"toolCall":{"name":"search_web","args":{"query":"borg cube"}}}`:                                        {Event: EventTool, Tool: "search_web", Target: "borg cube"},
+		`{"toolCall":{"name":"view_file","args":{"AbsolutePath":"/w/a.go"}}}`:                                    {Event: EventTool, Tool: "view_file"},
+	} {
+		if h := a.ParseHook(EventTool, []byte(input)); h != want {
+			t.Errorf("ParseHook(%s) = %+v", input, h)
+		}
+	}
+
+	var deny struct{ Decision, Reason string }
+	if err := json.Unmarshal([]byte(a.Reply(EventTool, Answer{Deny: "no"})), &deny); err != nil || deny.Decision != "deny" || deny.Reason != "no" {
+		t.Errorf("the refusal = %+v, %v", deny, err)
+	}
+	if out := a.Reply(EventTool, Answer{}); out != `{"decision":"allow"}` {
+		t.Errorf("a tool call that goes ahead printed %q", out)
+	}
+
+	// With nothing from borg, the hook line lets the call go ahead.
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "borg"), []byte("#!/bin/sh\ncat >/dev/null\n"), 0o755)
+	cmd := exec.Command("sh", "-c", agyCommand(EventTool))
+	cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	cmd.Stdin = strings.NewReader(`{}`)
+	if out, err := cmd.Output(); err != nil || string(out) != "{\"decision\":\"allow\"}\n" {
+		t.Errorf("the hook line printed %q, %v", out, err)
+	}
+}

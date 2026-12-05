@@ -11,9 +11,21 @@ import (
 const usage = `borg lets one person work through many coding-agent sessions at once.
 
 For the Queen:
-  borg new [--name NAME] [--area AREA] [--dir DIR] [--harness HARNESS] [--model MODEL] [WORDS]
-                               start a directive with a drone
-  borg ls                      directives, their drones, and the areas
+  borg new [--name NAME] [--area AREA] [--dir DIR] [--harness HARNESS] [--model MODEL]
+           [--worktree] [--grant GRANT]… [WORDS]
+                               start a directive with a drone, in DIR as it is or
+                               in a worktree of its own taken from DIR
+  borg ls [--all]              directives that are not closed, their drones, and
+                               the areas
+  borg inbox [N] [--all]       what needs you, or one item in full
+  borg answer N [accept|refuse] [TEXT]
+                               answer an item: words for a question, accept or
+                               refuse for an approval or a result
+  borg close DIRECTIVE         close a directive: its drones end and its
+                               worktrees are removed
+  borg grant DIRECTIVE [GRANT…] [--revoke GRANT]…
+                               show or change what is done without asking you:
+                               commit, land, push, pr, "run:COMMAND LINE"
   borg handover DIRECTIVE      give a directive a fresh body; --replace closes
                                the terminal of a drone that still runs
   borg budget DIRECTIVE [--depth N] [--bodies N]
@@ -30,11 +42,17 @@ For a drone:
   borg note [-k KIND] TEXT     add to the directive's record
   borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
                                hand work to an area
-  borg ask TARGET TEXT         a quick question to an area, a drone or "asker"
+  borg ask TARGET TEXT         a quick question to an area, a drone or "asker";
+                               "queen" puts it in the Queen's inbox
+  borg settle N                close a question the Queen answered in the terminal
   borg reply [--to N] TEXT     answer a question
   borg report TEXT             the directive's result, for its asker
   borg mail                    fetch waiting mail
   borg handover [TEXT]         hand the directive to a fresh body
+  borg act commit|land|push|pr|run …
+                               ask for a lasting step: done at once under a
+                               grant, else put in the Queen's inbox
+  borg close DIRECTIVE         close a directive the drone requested
 
 For both:
   borg area [NAME]             the areas, or one area's rules
@@ -56,6 +74,13 @@ var commands = map[string]func(e *env, args []string) error{
 	"cube":       cmdCube,
 	"vinculum":   cmdVinculum,
 	"budget":     cmdBudget,
+	"grant":      cmdGrant,
+	"inbox":      cmdInbox,
+	"answer":     cmdAnswer,
+	"close":      cmdClose,
+	"act":        cmdAct,
+	"settle":     cmdSettle,
+	"git-hook":   cmdGitHook,
 	"presence":   cmdPresence,
 	"area":       cmdArea,
 	"brief":      cmdBrief,

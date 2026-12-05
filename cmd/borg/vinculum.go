@@ -13,6 +13,7 @@ import (
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/cubes"
+	"github.com/dakra/borg/internal/githook"
 	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/rex"
@@ -141,6 +142,11 @@ func runVinculum(e *env, cube string) error {
 		return err
 	}
 
+	hooks := h.Path("githooks")
+	if err := githook.Write(hooks, self); err != nil {
+		return err
+	}
+
 	// A drone finds its cube in the same list of cubes as the Queen, and
 	// a vinculum it starts runs the same stand-in harness.
 	droneEnv := map[string]string{}
@@ -159,6 +165,7 @@ func runVinculum(e *env, cube string) error {
 		Adapters:       harness.Adapters(h.Path("harness", "agy"), os.Getenv(fakeHarnessEnv)),
 		BorgBin:        self,
 		Socket:         socket,
+		GitHooks:       hooks,
 		DroneEnv:       droneEnv,
 		Log:            logger,
 		RetireAfter:    3 * time.Second,
