@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -48,19 +47,25 @@ type action struct {
 	Draft   bool   `json:"draft,omitempty"`
 	Command string `json:"command,omitempty"` // run
 
-	// For area: the proposed area's name, its one line and the directories
-	// it covers. Body holds its rules.
+	// For area: the name of the area that is proposed or changed, its one
+	// line, the directories it covers and its standing grants. Body holds
+	// its rules. Of an area that exists, what is empty stays as it is.
 	Area        string   `json:"area,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Projects    []string `json:"projects,omitempty"`
+	Grants      []string `json:"grants,omitempty"`
 	Proposer    string   `json:"proposer,omitempty"` // the drone that proposed it
+	// The area.md that the draft showed, and whether the area was there.
+	content string
+	exists  bool
 
 	// Seal stands for what the draft showed. The action is performed only
 	// while a fresh draft carries the same seal.
 	Seal string `json:"seal,omitempty"`
 }
 
-// actArea is the action that creates a proposed area. No grant covers it.
+// actArea is the action that writes a proposed area, or a proposed change
+// to one. No grant covers it.
 const actArea = "area"
 
 // notAreas are names an area cannot take: drones without an area carry
@@ -69,7 +74,7 @@ var notAreas = []string{"drone", "queen", "asker", vinculumName}
 
 // area returns the area an action proposes.
 func (a action) area() home.Area {
-	area := home.Area{Name: a.Area, Description: a.Description, Projects: a.Projects, Body: a.Body}
+	area := home.Area{Name: a.Area, Description: a.Description, Projects: a.Projects, Grants: a.Grants, Body: a.Body}
 	if len(a.Projects) > 0 {
 		area.Host = a.Host
 	}
@@ -340,14 +345,16 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 			return a, errorf(http.StatusBadRequest, "name the area in lower-case words joined by hyphens")
 		case slices.Contains(notAreas, a.Area):
 			return a, errorf(http.StatusBadRequest, "%q names something else in a cube: choose another name", a.Area)
-		case a.Description == "":
-			return a, errorf(http.StatusBadRequest, "say in one line what the area holds: --description TEXT")
 		}
 		for _, project := range req.Projects {
 			if !filepath.IsAbs(project) || !m.isDir(project) {
 				return a, errorf(http.StatusBadRequest, "the project %q is not a directory", project)
 			}
 			a.Projects = append(a.Projects, filepath.Clean(project))
+		}
+		var err error
+		if a.Grants, err = grants(req.Grants); err != nil {
+			return a, err
 		}
 
 	default:
@@ -437,18 +444,77 @@ func (s *Server) prepare(a *action) (title, draft string, err error) {
 		a.Seal = ""
 		return "run: " + firstLine(a.Command, 70), fmt.Sprintf("Run this command line as you, in %s:\n\n    %s\n", on(a.Host, a.Dir), a.Command), nil
 	case actArea:
-		if _, err := s.Home.Area(a.Area); !errors.Is(err, home.ErrNotFound) {
-			return "", "", errorf(http.StatusConflict, "the area %s exists already", a.Area)
+		was, now, err := s.Home.AreaDraft(a.area())
+		switch {
+		case err != nil:
+			return "", "", errorf(http.StatusConflict, "%v", err)
+		case was == "" && a.Description == "":
+			return "", "", errorf(http.StatusBadRequest, "say in one line what the area holds: --description TEXT")
+		case was == now:
+			return "", "", errorf(http.StatusConflict, "the area %s is as you propose it already", a.Area)
 		}
-		content, err := home.AreaFile(a.area())
-		if err != nil {
-			return "", "", err
+		a.Seal, a.content, a.exists = seal(a.Area, was, now), now, was != ""
+		// Grants are authority, so they are named apart from the file.
+		gives, marked := "", ""
+		if len(a.Grants) > 0 {
+			gives = fmt.Sprintf("\nWith this the area's drones hold these grants: %s. What a grant covers is done for them without asking you.\n",
+				strings.Join(a.Grants, ", "))
+			marked = " [grants: " + strings.Join(a.Grants, ", ") + "]"
 		}
-		a.Seal = seal(a.Area, content)
-		return "area " + a.Area + ": " + firstLine(a.Description, 60),
-			fmt.Sprintf("Create the area %s, with this area.md:\n\n%s", a.Area, indent(content)), nil
+		if !a.exists {
+			return "area " + a.Area + ": " + firstLine(a.Description, 60) + marked,
+				fmt.Sprintf("Create the area %s, with this area.md:\n\n%s\n%s", a.Area, indent(strings.TrimSuffix(now, "\n")), gives), nil
+		}
+		var parts []string
+		for part, named := range map[string]bool{
+			"description": a.Description != "", "projects": len(a.Projects) > 0, "grants": len(a.Grants) > 0, "rules": a.Body != "",
+		} {
+			if named {
+				parts = append(parts, part)
+			}
+		}
+		slices.Sort(parts)
+		return "area " + a.Area + ": new " + strings.Join(parts, ", ") + marked,
+			fmt.Sprintf("Change the area %s. Its area.md changes like this:\n%s\n%s", a.Area, gives, fileDiff("areas/"+a.Area+"/area.md", was, now)), nil
 	}
 	return "", "", fmt.Errorf("unknown action %q", a.Kind)
+}
+
+// fileDiff shows how a small file changes, as a unified diff that holds the
+// whole file.
+func fileDiff(path, was, now string) string {
+	a := strings.Split(strings.TrimSuffix(was, "\n"), "\n")
+	b := strings.Split(strings.TrimSuffix(now, "\n"), "\n")
+	// same[i][j] is how many lines a[i:] and b[j:] have in common, in order.
+	same := make([][]int, len(a)+1)
+	for i := range same {
+		same[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				same[i][j] = same[i+1][j+1] + 1
+			} else {
+				same[i][j] = max(same[i+1][j], same[i][j+1])
+			}
+		}
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "--- a/%s\n+++ b/%s\n@@ -1,%d +1,%d @@\n", path, path, len(a), len(b))
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			out.WriteString(" " + a[i] + "\n")
+			i, j = i+1, j+1
+		case j == len(b) || i < len(a) && same[i+1][j] >= same[i][j+1]:
+			out.WriteString("-" + a[i] + "\n")
+			i++
+		default:
+			out.WriteString("+" + b[j] + "\n")
+			j++
+		}
+	}
+	return out.String()
 }
 
 // firstLine returns the first line of text, cut to at most max characters.
@@ -687,7 +753,14 @@ func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 		return pushed + " Pull request: " + out, nil
 
 	case actArea:
-		if err := s.Home.CreateArea(a.area(), a.Proposer); err != nil {
+		if a.exists {
+			if err := s.Home.PutArea(a.Area, a.content, "Area "+a.Area+": changed, proposed by "+a.Proposer); err != nil {
+				return "", err
+			}
+			s.publish("area.changed", "", "", a.Area)
+			return fmt.Sprintf("The area %s is changed. `borg area %s` shows it as it is now.", a.Area, a.Area), nil
+		}
+		if err := s.Home.PutArea(a.Area, a.content, "Area "+a.Area+": created, proposed by "+a.Proposer); err != nil {
 			return "", err
 		}
 		s.publish("area.created", "", "", a.Area)

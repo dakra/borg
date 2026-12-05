@@ -25,7 +25,22 @@ import (
 const FirstPrompt = "Run `borg brief` and follow it."
 
 func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest) (api.Started, error) {
-	if !filepath.IsAbs(req.Dir) {
+	var area home.Area
+	if req.Area != "" {
+		var err error
+		if area, err = s.Home.Area(req.Area); err != nil {
+			return api.Started{}, errorf(http.StatusNotFound, "there is no area %q", req.Area)
+		}
+	}
+	switch {
+	case req.CubeDir && (req.Dir != "" || req.Host != ""):
+		return api.Started{}, errorf(http.StatusBadRequest, "name a directory, or ask for the cube's own, and not both")
+	case req.Dir == "":
+		var err error
+		if req.Dir, req.Host, err = s.startDir(req, area); err != nil {
+			return api.Started{}, err
+		}
+	case !filepath.IsAbs(req.Dir):
 		return api.Started{}, errorf(http.StatusBadRequest, "the directory %q is not an absolute path", req.Dir)
 	}
 	m := s.site(req.Host)
@@ -37,17 +52,18 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	} else if !isDir {
 		return api.Started{}, errorf(http.StatusBadRequest, "%s is not a directory", on(req.Host, req.Dir))
 	}
-	var area home.Area
-	if req.Area != "" {
-		var err error
-		if area, err = s.Home.Area(req.Area); err != nil {
-			return api.Started{}, errorf(http.StatusNotFound, "there is no area %q", req.Area)
+	// A directive that starts in a project of an area is that area's.
+	if req.Area == "" {
+		held, _, err := s.covering(req.Host, req.Dir)
+		if err != nil {
+			return api.Started{}, err
 		}
-		if req.Harness == "" && req.Level == "" {
-			req.Harness = area.Harness
-			if req.Model == "" {
-				req.Model = area.Model
-			}
+		area, req.Area = held, held.Name
+	}
+	if req.Area != "" && req.Harness == "" && req.Level == "" {
+		req.Harness = area.Harness
+		if req.Model == "" {
+			req.Model = area.Model
 		}
 	}
 	// A harness or a model that is named is what the drone runs on. Else
@@ -141,7 +157,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
-	return api.Started{Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock, Host: drone.Host}, nil
+	return api.Started{Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock, Host: drone.Host, Dir: d.Dir}, nil
 }
 
 // sessionFor picks the Rex session a directive's drone opens in. The drone
@@ -708,6 +724,7 @@ func (s *Server) reconcile(ctx context.Context) error {
 
 func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, error) {
 	out := api.Listing{Cube: s.Cube, Directives: []api.Directive{}, Areas: []api.Area{}}
+	out.Dir, _ = s.cubeDir()
 	if err := s.reconcile(ctx); err != nil {
 		s.logf("reconcile: %v", err)
 	}
@@ -716,7 +733,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 		return out, err
 	}
 	for _, a := range areas {
-		out.Areas = append(out.Areas, api.Area{Name: a.Name, Description: a.Description})
+		out.Areas = append(out.Areas, api.Area{Name: a.Name, Description: a.Description, Projects: a.Projects, Host: a.Host})
 	}
 	directives, err := s.Home.Directives()
 	if err != nil {

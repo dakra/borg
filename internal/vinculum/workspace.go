@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/machine"
 	"github.com/dakra/borg/internal/store"
@@ -21,6 +22,115 @@ func within(dir string, dirs []string) bool {
 		}
 	}
 	return false
+}
+
+// startDir is where a directive of the Queen's starts when she names no
+// directory, and the machine that is on: the cube's directory when she asks
+// for it; else the first project of the area she names; else the project
+// of an area that holds the directory she calls from; else the cube's
+// directory; else where she calls from.
+func (s *Server) startDir(req api.NewRequest, area home.Area) (dir, host string, err error) {
+	cube, err := s.cubeDir()
+	if err != nil {
+		return "", "", err
+	}
+	switch {
+	case req.Host != "":
+		return "", "", errorf(http.StatusBadRequest, "name the directory on %s as an absolute path: --dir DIR", req.Host)
+	case req.CubeDir && cube == "":
+		return "", "", errorf(http.StatusConflict, "the cube %s has no directory: give it one with `borg cube set-dir %s DIR`", s.Cube, s.Cube)
+	case req.CubeDir:
+		return cube, "", nil
+	case len(area.Projects) > 0:
+		return area.Projects[0], area.Host, nil
+	case area.Host != "":
+		return "", "", errorf(http.StatusBadRequest,
+			"the area %s is on %s and names no project there: name the directory with --host and --dir", area.Name, area.Host)
+	}
+	if req.Area == "" && req.Cwd != "" {
+		if _, project, err := s.covering("", req.Cwd); err != nil || project != "" {
+			return project, "", err
+		}
+	}
+	switch {
+	case cube != "":
+		return cube, "", nil
+	case filepath.IsAbs(req.Cwd):
+		return req.Cwd, "", nil
+	}
+	return "", "", errorf(http.StatusBadRequest, "name the directory the directive starts in: --dir DIR")
+}
+
+// cubeDir returns the cube's directory, "" when it has none.
+func (s *Server) cubeDir() (string, error) {
+	cube, err := s.Home.Cube()
+	if err != nil {
+		return "", err
+	}
+	return cube.StartDir()
+}
+
+// covering returns the area that has a project which holds dir on the
+// machine host, and that project as the area names it. Of several projects
+// that hold dir, the one that lies deepest counts. It returns no area when
+// none holds dir, and when two areas name that project.
+func (s *Server) covering(host, dir string) (home.Area, string, error) {
+	areas, err := s.Home.Areas()
+	if err != nil {
+		return home.Area{}, "", err
+	}
+	m := s.site(host)
+	if dir, err = m.resolved(dir); err != nil {
+		return home.Area{}, "", err
+	}
+	var held home.Area
+	var named, deepest string
+	shared := false
+	for _, a := range areas {
+		if a.Host != host {
+			continue
+		}
+		for _, project := range a.Projects {
+			real, err := m.resolved(project)
+			if err != nil {
+				return home.Area{}, "", err
+			}
+			switch {
+			case !within(dir, []string{real}) || len(real) < len(deepest):
+			case len(real) > len(deepest):
+				held, named, deepest, shared = a, project, real, false
+			case a.Name != held.Name:
+				shared = true
+			}
+		}
+	}
+	if shared {
+		return home.Area{}, "", nil
+	}
+	return held, named, nil
+}
+
+// cubeSettings shows the cube's settings, and changes its directory.
+func (s *Server) cubeSettings(ctx context.Context, c caller, req api.CubeRequest) (api.Cube, error) {
+	if req.Dir != nil {
+		dir := *req.Dir
+		if dir != "" {
+			if !filepath.IsAbs(dir) {
+				return api.Cube{}, errorf(http.StatusBadRequest, "the directory %q is not an absolute path", dir)
+			}
+			if _, isDir, err := s.site("").stat(dir); err != nil {
+				return api.Cube{}, err
+			} else if !isDir {
+				return api.Cube{}, errorf(http.StatusBadRequest, "%s is not a directory", dir)
+			}
+		}
+		if err := s.Home.SetDir(dir); err != nil {
+			return api.Cube{}, err
+		}
+		s.publish("cube.changed", "", "", "")
+	}
+	dir, err := s.cubeDir()
+	return api.Cube{Name: s.Cube, Dir: dir}, err
 }
 
 // hostFor is the machine a drone of an area works on when asker asks for

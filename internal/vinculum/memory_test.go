@@ -659,7 +659,6 @@ func TestAProposedAreaWaitsForTheQueen(t *testing.T) {
 		Body: "Amounts are integers of cents.\n", Why: "The invoice work keeps coming back.",
 	}
 	for what, change := range map[string]func(*api.ActRequest){
-		"a name that is taken":       func(r *api.ActRequest) { r.Area = "alpha" },
 		"a name with a space":        func(r *api.ActRequest) { r.Area = "The Billing" },
 		"the name of drones":         func(r *api.ActRequest) { r.Area = "drone" },
 		"the name of the Queen":      func(r *api.ActRequest) { r.Area = "queen" },
@@ -669,11 +668,7 @@ func TestAProposedAreaWaitsForTheQueen(t *testing.T) {
 	} {
 		req := propose
 		change(&req)
-		want := http.StatusBadRequest
-		if req.Area == "alpha" {
-			want = http.StatusConflict
-		}
-		if code := c.call(top.RexBlock, "POST", "/v1/act", req, nil); code != want {
+		if code := c.call(top.RexBlock, "POST", "/v1/act", req, nil); code != http.StatusBadRequest {
 			t.Errorf("proposing an area with %s answered %d", what, code)
 		}
 	}
@@ -728,11 +723,15 @@ func TestAProposedAreaWaitsForTheQueen(t *testing.T) {
 	second.Area = "search"
 	later := c.act(top.RexBlock, second)
 	c.area("search", `description = "Hers"`, "")
-	if out, code := c.answer(later.Item, "accept", ""); code == http.StatusOK && strings.Contains(out, "exists now") {
+	if out, code := c.answer(later.Item, "accept", ""); code != http.StatusConflict {
 		t.Errorf("accepting an area that exists by now answered %d %q", code, out)
 	}
 	if area, _ := c.srv.Home.Area("search"); area.Description != "Hers" {
 		t.Errorf("the area was written over: %+v", area)
+	}
+	// She is shown what the proposal would change in hers.
+	if draft := c.item(later.Item).Draft; !strings.Contains(draft, "Change the area search.") || !strings.Contains(draft, "\n-description = \"Hers\"\n") {
+		t.Errorf("the item of an area that exists by now shows:\n%s", draft)
 	}
 }
 

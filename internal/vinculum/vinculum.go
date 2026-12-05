@@ -266,6 +266,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/stop", handle(s, queenOnly, s.stopRequest))
 	mux.HandleFunc("POST /v1/new", handle(s, queenOnly, s.newDirective))
 	mux.HandleFunc("GET /v1/ls", handle(s, queenOnly, s.list))
+	mux.HandleFunc("POST /v1/cube", handle(s, queenOnly, s.cubeSettings))
 	mux.HandleFunc("GET /v1/watch", s.watch)
 	mux.HandleFunc("GET /v1/brief", handle(s, droneOnly, s.brief))
 	mux.HandleFunc("POST /v1/note", handle(s, droneOnly, s.note))

@@ -141,6 +141,8 @@ INPUT is a string for its standard input."
 (cl-defstruct (borg--cube (:constructor borg--cube-create) (:copier nil))
   "What is known of one cube."
   name
+  default                       ; non-nil for the cube borg takes when none is named
+  dir                           ; where its directives start that name no place
   directives                    ; as `borg ls' lists them, closed ones too
   areas
   items                         ; what waits in its inbox
@@ -175,11 +177,15 @@ INPUT is a string for its standard input."
            (unless (member (borg--cube-name cube) names)
              (borg--forget cube)))
          (setq borg--cubes
-               (mapcar (lambda (name)
-                         (or (seq-find (lambda (cube) (equal (borg--cube-name cube) name))
-                                       borg--cubes)
-                             (borg--cube-create :name name)))
-                       names)
+               (mapcar (lambda (listed)
+                         (let* ((name (alist-get 'name listed))
+                                (cube (or (seq-find (lambda (cube)
+                                                      (equal (borg--cube-name cube) name))
+                                                    borg--cubes)
+                                          (borg--cube-create :name name))))
+                           (setf (borg--cube-default cube) (alist-get 'default listed))
+                           cube))
+                       (alist-get 'cubes answer))
                borg--cubes-read t)
          (when borg-mode
            (dolist (cube borg--cubes)
@@ -198,7 +204,8 @@ While a reading is under way, one more follows it."
                    (when (zerop (cl-decf (borg--cube-reading cube)))
                      (when listing
                        (setf (borg--cube-directives cube) (alist-get 'directives (car listing))
-                             (borg--cube-areas cube) (alist-get 'areas (car listing))))
+                             (borg--cube-areas cube) (alist-get 'areas (car listing))
+                             (borg--cube-dir cube) (alist-get 'dir (car listing))))
                      (when items
                        (borg--take-items cube (alist-get 'items (car items))))
                      (setf (borg--cube-error cube) (car errors))
@@ -1009,6 +1016,45 @@ and read as text."
       (read-string prompt initial-input history)
     (transient-read-existing-directory prompt initial-input history)))
 
+(defun borg--area-of (dir cube)
+  "Return the area of CUBE that has a project which holds DIR.
+The value is a cons of the area's name and that project, or nil.  Of
+several projects that hold DIR the deepest one counts, and none when two
+areas name it.  Projects on other machines do not count."
+  (let (name at shared)
+    (dolist (area (borg--cube-areas cube))
+      (let-alist area
+        (unless .host
+          (dolist (project .projects)
+            (when (file-in-directory-p dir project)
+              (cond ((or (null at) (> (length project) (length at)))
+                     (setq name .name at project shared nil))
+                    ((and (= (length project) (length at))
+                          (not (equal .name name)))
+                     (setq shared t))))))))
+    (and at (not shared) (cons name at))))
+
+(defun borg--new-value ()
+  "Return what the menu of `borg-new' starts with.
+With a prefix argument that is the cube's directory.  In a project of an
+area of the default cube it is that project and area.  Where that cube
+has a directory, it is nothing, and the directive starts there.  Else it
+is the directory of the current project, or the current directory."
+  (let* ((dir (expand-file-name default-directory))
+         (cube (seq-find #'borg--cube-default borg--cubes))
+         ;; borg runs on this machine.
+         (area (and cube (not (file-remote-p dir)) (borg--area-of dir cube))))
+    (cond (current-prefix-arg '("--cube-dir"))
+          ((file-remote-p dir) nil)
+          (area (list (concat "--dir=" (abbreviate-file-name (cdr area)))
+                      (concat "--area=" (car area))))
+          ((and cube (borg--cube-dir cube)) nil)
+          (t (list (concat "--dir="
+                           (abbreviate-file-name
+                            (if-let* ((project (project-current)))
+                                (project-root project)
+                              dir))))))))
+
 (defun borg--read-grants (prompt _initial-input history)
   "Read grants one by one with PROMPT and HISTORY, up to an empty one.
 A space is typed as such: a command that is granted has them."
@@ -1027,16 +1073,16 @@ A space is typed as such: a command that is granted has them."
 
 ;;;###autoload (autoload 'borg-new "borg" nil t)
 (transient-define-prefix borg-new ()
-  "Start a directive with a drone."
-  :value (lambda ()
-           (let ((dir (if-let* ((project (project-current)))
-                          (project-root project)
-                        default-directory)))
-             ;; borg runs on this machine.
-             (unless (file-remote-p dir)
-               (list (concat "--dir=" (abbreviate-file-name dir))))))
+  "Start a directive with a drone.
+In a project of an area, the menu starts with that project and area.
+Elsewhere the directive starts in the cube's directory, when the cube has
+one, and else in the current project or directory.  With a prefix
+argument the menu asks for the cube's directory, wherever you are."
+  :value #'borg--new-value
+  :incompatible '(("--cube-dir" "--dir=") ("--cube-dir" "--area="))
   ["A directive"
    ("-d" "Directory" "--dir=" :reader borg--read-dir)
+   ("-D" "In the cube's directory" "--cube-dir")
    ("-o" "On another machine, as Rex names it" "--host=")
    ("-w" "In a worktree of its own, taken from the directory" "--worktree")
    ("-a" "Area" "--area=" :reader borg--read-area)
@@ -1106,7 +1152,8 @@ A space is typed as such: a command that is granted has them."
        (if (not ok)
            (message "borg: %s" answer)
          (let-alist answer
-           (message "borg: %s started for %s" .drone .directive)
+           (message "borg: %s started for %s in %s" .drone .directive
+                    (if .host (concat .dir " on " .host) (abbreviate-file-name .dir)))
            (funcall borg-show-block-function .rex_session .rex_block .host))))
      words)))
 

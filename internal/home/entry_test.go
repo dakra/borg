@@ -16,10 +16,19 @@ func areaHome(t *testing.T) *Home {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.CreateArea(Area{Name: "infra", Description: "Machines and releases"}, "drone-1"); err != nil {
+	createArea(t, h, Area{Name: "infra", Description: "Machines and releases"})
+	return h
+}
+
+func createArea(t *testing.T, h *Home, a Area) {
+	t.Helper()
+	was, now, err := h.AreaDraft(a)
+	if err != nil || was != "" {
+		t.Fatalf("the draft of the new area %s: %q, %v", a.Name, was, err)
+	}
+	if err := h.PutArea(a.Name, now, "Area "+a.Name+": created"); err != nil {
 		t.Fatal(err)
 	}
-	return h
 }
 
 func TestEntries(t *testing.T) {
@@ -235,12 +244,10 @@ func TestReplacingAndRemovingEntries(t *testing.T) {
 func TestCreateArea(t *testing.T) {
 	h := areaHome(t)
 	no := false
-	if err := h.CreateArea(Area{
+	createArea(t, h, Area{
 		Name: "frontend", Description: "The web client", Projects: []string{"/src/web"},
 		Reach: Reach{SSH: &no, Connectors: true}, Cap: 500, Body: "Use a worktree.",
-	}, "drone-2"); err != nil {
-		t.Fatal(err)
-	}
+	})
 	a, err := h.Area("frontend")
 	if err != nil {
 		t.Fatal(err)
@@ -249,15 +256,48 @@ func TestCreateArea(t *testing.T) {
 		a.Reach.SSH == nil || *a.Reach.SSH || a.Reach.GitHub != nil || !a.Reach.Connectors {
 		t.Errorf("area = %+v", a)
 	}
-	if err := h.CreateArea(Area{Name: "frontend", Description: "Again"}, "drone-2"); err == nil {
-		t.Error("an area was created twice")
+	if _, _, err := h.AreaDraft(Area{Name: "Not A Slug", Description: "x"}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a bad name: %v", err)
 	}
-	if err := h.CreateArea(Area{Name: "Not A Slug", Description: "x"}, "drone-2"); !errors.Is(err, ErrBadName) {
+	if err := h.PutArea("Not A Slug", "x", "x"); !errors.Is(err, ErrBadName) {
 		t.Errorf("a bad name: %v", err)
 	}
 	// An area without reach or cap says nothing of them.
 	content, _ := os.ReadFile(h.Path("areas/infra/area.md"))
 	if strings.Contains(string(content), "reach") || strings.Contains(string(content), "cap") {
 		t.Errorf("area.md:\n%s", content)
+	}
+
+	// A proposal for an area that exists replaces what it names. The rest
+	// of the file stays as it is written.
+	hand := "+++\ndescription = \"The web client\"\nprojects = [\"~/src/web\"]\nhost = \"far\"\nharness = \"agy\"\ngrants = [\"commit\"]\ncap = 500\n\n[reach]\n  ssh = false\n+++\nUse a worktree.\n"
+	if err := h.PutArea("frontend", hand, "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	was, now, err := h.AreaDraft(Area{Name: "frontend", Body: "Use a worktree.\n\nRun one build at a time."})
+	if err != nil || was != hand {
+		t.Fatalf("the draft of a change: %q, %v", was, err)
+	}
+	if want := strings.Replace(hand, "Use a worktree.\n", "Use a worktree.\n\nRun one build at a time.\n", 1); now != want {
+		t.Errorf("new rules leave:\n%s\nwant:\n%s", now, want)
+	}
+	_, now, err = h.AreaDraft(Area{Name: "frontend", Description: "The web and mobile clients", Projects: []string{"/src/web", "/src/app"}, Grants: []string{"commit", "land"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`description = "The web and mobile clients"`, `projects = ["/src/web", "/src/app"]`, `grants = ["commit", "land"]`,
+		`harness = "agy"`, "cap = 500", "ssh = false", "+++\nUse a worktree.\n",
+	} {
+		if !strings.Contains(now, want) {
+			t.Errorf("the changed area.md lacks %q:\n%s", want, now)
+		}
+	}
+	// Projects that are named lie on the machine of who names them.
+	if strings.Contains(now, "host") {
+		t.Errorf("the changed area.md keeps the machine of the projects it replaced:\n%s", now)
+	}
+	if _, now, _ := h.AreaDraft(Area{Name: "frontend"}); now != hand {
+		t.Errorf("a proposal that names nothing leaves:\n%s", now)
 	}
 }

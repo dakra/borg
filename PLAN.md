@@ -53,13 +53,14 @@ Nothing is shared between cubes.
 - A cube's vinculum starts with the first `borg` command for that cube. On start it compares its list of drones with the Rex tabs that are alive.
 - The vinculum runs on the machine the Queen sits at. A `borg` call waits and retries while the vinculum cannot be reached.
 - The Queen's commands name a cube or use the default one. A small file in her config directory lists the cubes and their homes.
+- A cube can have a directory of its own, `dir` in `cube.toml`, set with `borg cube set-dir`. A directive that names no other place starts there, so she can talk to the cube from anywhere.
 - Only the vinculum touches a cube's home. Every session, local or remote, reads and writes through `borg`.
 
 ### A cube's home
 
 ```
 <cube home>/
-  cube.toml              name, default budget
+  cube.toml              name, the cube's directory, default budget
   subscriptions.toml     the levels, and each subscription's harness, config directory and models
   areas/
     infrastructure/
@@ -113,7 +114,11 @@ Three more header fields exist: `pinned`, set only by the Queen, `outside`, set 
 - An entry whose file cannot be read is shown with the error, and goes out with `borg expire` like any other.
 - An entry past its last day is no longer shown, and its file goes when a drone next adds an entry.
 - Each area has a size cap, 2,000 tokens unless its header sets `cap`. When a drone's entry leaves the area over the cap, the vinculum starts a body to consolidate it: it takes out what no longer holds and replaces entries by one that names them as its source. Only that body replaces entries, and one body at a time consolidates an area. The next one starts when the area is over its cap and has grown by a quarter of the cap since that body was done, or since it was at its smallest after that.
-- A drone proposes a new area with `borg act area`. It waits in the Queen's inbox with the `area.md` it would write, whatever is granted.
+- A drone proposes an area with `borg act area`, or a change to one. It waits in the Queen's inbox, whatever is granted, and the vinculum writes the file when she accepts.
+  - A new area is shown as the `area.md` it would get. A change is shown as a diff of the file.
+  - A proposal names the description, the projects, the standing grants and the rules. Of an area that exists it replaces what it names, and the rest of the file stays.
+  - Grants that a proposal gives are named in the item's title and apart from the file.
+  - The brief of a drone she talks to says when to offer one: when she asks for an area, or when work belongs to a directory that no area covers and will come up again.
 
 ### Subscriptions
 
@@ -315,13 +320,13 @@ Names are provisional.
 | `borg act land [DIRECTIVE]` | Merge the branch of its own top directive, or of a directive it requested, into the tree that was taken from |
 | `borg act push`, `borg act pr --title TITLE` | Push the branch it works on; open a pull request for it |
 | `borg act run -- COMMAND LINE` | Have one command line run by the vinculum, as the Queen |
-| `borg act area NAME --description TEXT` | Propose a new area, with its projects and rules |
+| `borg act area NAME` | Propose an area, or a change to one: `--description`, `--project`, `--grant`, and its rules as text |
 | `borg close DIRECTIVE` | Close a directive it requested: its drone ends and its worktree is removed |
 | `borg hook EVENT` | Called by the harness hooks |
 
 | For the Queen | |
 |---|---|
-| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`, on another machine with `--host` and `--dir`. The drone runs at `--level`, or on the `--harness` and `--model` that are named |
+| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`, on another machine with `--host` and `--dir`. `--dir` names where it starts, and `--cube-dir` asks for the cube's directory; "Workspaces" says where it starts otherwise. The drone runs at `--level`, or on the `--harness` and `--model` that are named |
 | `borg ls` | Directives as a tree, with their drones, waiting mail, inbox items and grants, and the areas. `--all` includes closed directives |
 | `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs, and `--level` picks the body at another level |
 | `borg budget DIRECTIVE` | Show a directive's budget, or raise it with `--depth`, `--bodies` and `--level` |
@@ -334,14 +339,22 @@ Names are provisional.
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
 | `borg watch` | The stream of changes |
-| `borg vinculum`, `borg cube` | The daemon and the cubes |
+| `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away |
 | `borg link` | The far end of a link. The vinculum starts it on another machine |
 
 Commands for the Queen are refused when they come from a drone's terminal.
 
 ## Workspaces
 
-- A directive the Queen starts works in her directory as it is, or with `--worktree` in a new worktree taken from it.
+- A directive the Queen starts begins in the first of these that applies:
+  1. the directory she names with `--dir`;
+  2. the cube's directory, when she asks for it with `--cube-dir`;
+  3. the first project of the area she names with `--area`;
+  4. the project of an area that holds the directory she calls from, the deepest one when several do;
+  5. the cube's directory;
+  6. the directory she calls from.
+- A directive that starts in a project of an area is that area's, unless she names another: its drone carries the area's name and works under its rules, grants, reach and model. A project that two areas name makes it neither's.
+- It works in that directory as it is, or with `--worktree` in a new worktree taken from it.
 - Each request names its workspace: a new worktree taken from the asker's branch, the asker's tree shared, or none for work that changes no code.
 - The asker chooses, after reading what the area says suits the project.
 - A request that names no workspace is refused.
@@ -383,6 +396,9 @@ Two limits can be made real without isolation, each optional: a read-only accoun
 - **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question or a step to approve that arrives after the inbox was first read.
 - **The jump to a drone** goes by the Rex session and block that `borg ls --json` and `borg new --json` print. `borg-show-block-function` shows the terminal; by default rexel does, and attaches to the session first when Emacs is not attached to it. For a drone on another machine rexel connects to the Rex server it knows by the machine's name.
 - **Starting a directive:** `borg-new` is a transient with the options of `borg new`; with a machine named, the directory is read as text. Her words are written in a buffer of their own. The drone's terminal is shown once it has started.
+  - Called from a project of an area of the default cube, the menu starts with that project and area.
+  - Elsewhere it starts empty when that cube has a directory, and the directive starts there. For a cube without one it starts with the current project or directory.
+  - With a prefix argument it asks for the cube's directory, wherever she is.
 - **Presence:** `borg-presence-mode` tells the vinculum which drone's terminal is selected: on each change of window, buffer or focus, and every 30 seconds while it stays the same. After five minutes without input she counts as away.
 - A draft is approved or refused with a comment, never edited in place.
 
@@ -543,7 +559,10 @@ Several cubes side by side, shown together in the inbox.
 - The staleness check compares with the main checkout of the file's repository. An entry checked in a worktree shows as unverified until its branch lands there.
 - An area's `ssh = false` and `github = false` cover the agent and the token. An SSH key that needs no agent, and git's own credential helper, still work.
 - Named identities for an area's drones, such as a deploy key of their own.
-- A drone cannot propose a change to an existing area's rules. The Queen edits `area.md` by hand.
+- An area's reach, machine, harness, model, worktree directory and cap are the Queen's to write in `area.md`. A drone proposes the rest.
+- An accepted change to an area writes its header anew, so comments in the header are lost.
+- A drone at work learns of a new or changed area with its next brief.
+- In Emacs the area of a new directive is looked up among the default cube's areas, also when another cube is chosen in the menu.
 - The size a consolidation left an area at is not stored. After the vinculum restarts, an area that stayed over its cap is consolidated again with a drone's next entry.
 - `borg search` reads the transcripts on every call, for up to 20 seconds. It reads the file a drone's harness named as its transcript, wherever that is.
 - Entries of one day are shown in the order of their names, not of their time.

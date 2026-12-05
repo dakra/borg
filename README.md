@@ -26,12 +26,22 @@ make install    # go install ./cmd/borg
 A cube is one independent set of directives, areas and drones, kept in a directory of its own, its home. The first cube you add is the default one.
 
 ```sh
-borg cube add play ~/borg/play
+borg cube add play ~/borg/play --dir ~/src
 cd ~/src/project
-borg new "Find out why the login test is flaky."
+borg new --dir . "Find out why the login test is flaky."
 ```
 
-`borg new` starts a drone in the current directory. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-play` when you are in none. You talk to the drone there. With `--worktree` it works in a git worktree of its own.
+`borg new` starts a drone. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-play` when you are in none. You talk to the drone there. With `--worktree` it works in a git worktree of its own.
+
+Where it starts:
+
+1. in the directory you name with `--dir`;
+2. else in the first project of the area you name with `--area`;
+3. else, when you are inside a project of an area, in that project;
+4. else in the cube's directory, `~/src` above, which `borg cube set-dir play DIR` changes;
+5. else where you are.
+
+`--cube-dir` asks for the cube's directory wherever you are. A directive that starts in a project of an area is that area's.
 
 ```sh
 borg ls                 # the directives, their drones, and the areas
@@ -49,7 +59,9 @@ Claude Code asks whether it trusts a repository it has not seen. Such a drone sh
 
 ## Areas
 
-An area is a part of your work that drones address by name, such as a project or a service. You write it as `areas/NAME/area.md` in the cube's home:
+An area is a part of your work that drones address by name, such as a project or a service. Ask your drone for one: "add an area for this project", or "add an area for every project in ~/src". It looks at the directory and proposes the area. The proposal waits in your inbox with the exact file, and is written when you accept. An area is changed the same way, and you are shown the diff.
+
+The file is `areas/NAME/area.md` in the cube's home:
 
 ```markdown
 +++
@@ -62,6 +74,8 @@ Run one migration at a time.
 ```
 
 The text below the header is for the drones that work there. A drone hands work to an area with `borg request` and asks it a question with `borg ask`. What drones learn about an area they add with `borg learn`, and `borg area NAME` shows it.
+
+With areas for your projects, a drone started in the cube's directory is one to talk to about all of them: "check the latest run of the batch and say what is wrong" goes to the area that holds the batch.
 
 ## Models
 
@@ -98,7 +112,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 
 - `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal.
 - `borg-overview` shows the directives with their drones, and the areas.
-- `borg-new` starts a directive; `c` in either buffer calls it.
+- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
 
 The mode line shows how many items wait.

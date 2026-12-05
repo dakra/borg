@@ -106,6 +106,15 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"An entry marked UNVERIFIED cites a file that has changed: check it before you rely on it, " +
 			"and take a wrong one out with `borg expire AREA ENTRY --why TEXT`.\n")
 	}
+	if fromQueen {
+		b.WriteString("- An area is a part of the Queen's work that drones address by name: a project, a service, a subject. " +
+			"When she asks for one, or when work belongs to a directory that no area covers and will come up again, offer to propose it, and propose it with `borg act area`. " +
+			"Look at the directory first. Give the area a short name, one line that says what it holds, its directory, " +
+			"and the rules the next drone there needs and cannot see at once, such as how to build and test, and which workspace suits it. " +
+			"Of several projects, each gets an area of its own. An area that exists is changed the same way: what you name replaces what is there. " +
+			"Suggest a standing grant with `--grant` only where she asked for one or the work plainly needs it, and say why with `--why`. " +
+			"She sees the exact file in her inbox, and the vinculum writes it when she accepts. Never write an area's file yourself.\n")
+	}
 	b.WriteString(s.levelsBrief(drone, d, len(areas) > 0))
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
 	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
@@ -138,6 +147,11 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		b.WriteString("    borg ask queen TEXT          a question for the Queen's inbox\n" +
 			"    borg settle N                close your question N, when she answered it here\n")
 	}
+	if fromQueen || len(areas) > 0 {
+		b.WriteString(`    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]… [RULES]
+                                 propose an area to the Queen, or a change to one
+`)
+	}
 	if len(areas) > 0 {
 		b.WriteString(`    borg area [NAME]             the areas, or one area's rules and what it knows
     borg learn AREA --checked FILE|TEXT [--expires DAY|30d] TEXT
@@ -146,8 +160,6 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
                                  take an entry out that no longer holds
     borg search [--area AREA] WORD…
                                  look in earlier mail, records and transcripts
-    borg act area NAME --description TEXT [--project DIR]… [RULES]
-                                 propose a new area to the Queen
     borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
                                  hand work to an area: in a worktree of its own taken
                                  from your branch, in the tree as it is, or changing no

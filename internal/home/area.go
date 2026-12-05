@@ -12,7 +12,8 @@ import (
 )
 
 // Area is one area's area.md: a header the vinculum reads and a body of
-// rules for the drones that work in the area. The Queen writes it by hand.
+// rules for the drones that work in the area. The Queen writes it, or
+// accepts what a drone proposes.
 type Area struct {
 	Name string `toml:"-"`
 
@@ -58,27 +59,60 @@ type Reach struct {
 	Connectors bool `toml:"connectors,omitempty"`
 }
 
-// CreateArea writes the area.md of a new area and commits it. a.Name and
-// a.Description must be set. who is named in the commit.
-func (h *Home) CreateArea(a Area, who string) error {
+// AreaDraft returns the area.md a proposal would leave, and the one that is
+// there now: "" for an area that does not exist yet. Of an area that exists
+// the proposal replaces what it names, which is its description, its
+// projects with their machine, its grants and its rules. Everything else in
+// the file stays.
+func (h *Home) AreaDraft(p Area) (was, now string, err error) {
+	if p.Name == "" || Slug(p.Name) != p.Name {
+		return "", "", fmt.Errorf("area name %q: %w", p.Name, ErrBadName)
+	}
+	was, err = h.read(areaFile(p.Name))
+	if errors.Is(err, fs.ErrNotExist) {
+		now, err = AreaFile(p)
+		return "", now, err
+	}
+	if err != nil {
+		return "", "", err
+	}
+	header, body, err := splitHeader(was)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", areaFile(p.Name), err)
+	}
+	var a Area
+	if _, err := toml.Decode(header, &a); err != nil {
+		return "", "", fmt.Errorf("%s: %w", areaFile(p.Name), err)
+	}
+	a.Body = body
+	if p.Description != "" {
+		a.Description = p.Description
+	}
+	if len(p.Projects) > 0 {
+		a.Projects, a.Host = p.Projects, p.Host
+	}
+	if len(p.Grants) > 0 {
+		a.Grants = p.Grants
+	}
+	if p.Body != "" {
+		a.Body = p.Body
+	}
+	now, err = AreaFile(a)
+	return was, now, err
+}
+
+// PutArea writes content as an area's area.md and commits it with the
+// message.
+func (h *Home) PutArea(name, content, message string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if a.Name == "" || Slug(a.Name) != a.Name {
-		return fmt.Errorf("area name %q: %w", a.Name, ErrBadName)
+	if name == "" || Slug(name) != name {
+		return fmt.Errorf("area name %q: %w", name, ErrBadName)
 	}
-	if _, err := os.Stat(h.Path(areaFile(a.Name))); err == nil {
-		return fmt.Errorf("the area %s exists already", a.Name)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if err := h.write(areaFile(name), content); err != nil {
 		return err
 	}
-	content, err := AreaFile(a)
-	if err != nil {
-		return err
-	}
-	if err := h.write(areaFile(a.Name), content); err != nil {
-		return err
-	}
-	return h.commit("Area " + a.Name + ": created, proposed by " + who)
+	return h.commit(message)
 }
 
 // AreaFile returns the content of an area.md for a.

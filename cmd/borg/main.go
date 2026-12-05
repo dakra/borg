@@ -11,14 +11,20 @@ import (
 const usage = `borg lets one person work through many coding-agent sessions at once.
 
 For the Queen:
-  borg new [--name NAME] [--area AREA] [--dir DIR] [--host HOST] [--level LEVEL |
-           --harness HARNESS --model MODEL] [--worktree] [--grant GRANT]… [WORDS]
+  borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
+           [--level LEVEL | --harness HARNESS --model MODEL] [--worktree]
+           [--grant GRANT]… [WORDS]
                                start a directive with a drone, in DIR as it is or
-                               in a worktree of its own taken from DIR. The drone
-                               runs on a model of the level, picked from
-                               subscriptions.toml, or on what is named. With
-                               --host it runs on another machine, named as Rex
-                               names it, and DIR is a directory there
+                               in a worktree of its own taken from DIR. Without
+                               DIR it starts in the area's first project; else in
+                               the project of an area that holds the current
+                               directory; else in the cube's directory, which
+                               --cube-dir asks for outright; else where you are.
+                               A directive that starts in a project of an area is
+                               that area's. The drone runs on a model of the
+                               level, picked from subscriptions.toml, or on what
+                               is named. With --host it runs on another machine,
+                               named as Rex names it, and DIR is a directory there
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in
@@ -48,7 +54,11 @@ For the Queen:
                                not expire; --remove takes the pin away
   borg presence BLOCK|--none   say which drone's terminal you are in
   borg watch                   the stream of changes
-  borg cube add NAME HOME      create a cube, or register an existing home
+  borg cube add NAME HOME [--dir DIR]
+                               create a cube, or register an existing home
+  borg cube set-dir NAME DIR | --none
+                               set the cube's directory, where a directive
+                               starts that names no other place
   borg cube ls                 the cubes
   borg cube default NAME       choose the default cube
   borg vinculum [stop|status]  run, stop or look at a cube's vinculum
@@ -71,8 +81,8 @@ For a drone:
                                level when the work is above the drone's
   borg act commit|land|push|pr|run|area …
                                ask for a lasting step: done at once under a
-                               grant, else put in the Queen's inbox. A new
-                               area is always hers to approve
+                               grant, else put in the Queen's inbox. An area,
+                               or a change to one, is always hers to approve
   borg close DIRECTIVE         close a directive the drone requested
 
 For both:

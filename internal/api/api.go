@@ -32,7 +32,15 @@ type Status struct {
 type NewRequest struct {
 	Name  string `json:"name,omitempty"`  // derived from Words when empty
 	Words string `json:"words,omitempty"` // the Queen's first words
-	Dir   string `json:"dir"`             // where the drone works
+	// Dir is where the drone works, when the Queen names it. Without it
+	// the directive starts in the first project of the area she names;
+	// else in the project of an area that holds Cwd; else in the cube's
+	// directory; else in Cwd.
+	Dir string `json:"dir,omitempty"`
+	// Cwd is the directory she calls from.
+	Cwd string `json:"cwd,omitempty"`
+	// CubeDir asks for the cube's directory, wherever she calls from.
+	CubeDir bool `json:"cube_dir,omitempty"`
 	// Host is the machine the drone works on and Dir lies on, as Rex
 	// names it: a host's label or a server's address. Empty for the
 	// Queen's machine.
@@ -43,7 +51,9 @@ type NewRequest struct {
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Level   string `json:"level,omitempty"`
-	Area    string `json:"area,omitempty"` // the area the drone belongs to
+	// Area is the area the drone belongs to. Without it, a directive that
+	// starts in a project of an area is that area's.
+	Area string `json:"area,omitempty"`
 	// Workspace is "worktree" for a drone that works in a worktree of its
 	// own, taken from Dir; empty for one that works in Dir itself.
 	Workspace string `json:"workspace,omitempty"`
@@ -61,6 +71,8 @@ type Started struct {
 	// Host is the machine whose Rex server has the session, as Rex names
 	// it; empty for the Queen's machine.
 	Host string `json:"host,omitempty"`
+	// Dir is where the drone of a new directive works.
+	Dir string `json:"dir,omitempty"`
 	// Text, when set, is for the caller to read: what a drone does next
 	// after handing over.
 	Text string `json:"text,omitempty"`
@@ -141,9 +153,28 @@ type ActRequest struct {
 	Command   string   `json:"command,omitempty"`   // run: the command line
 	Dir       string   `json:"dir,omitempty"`       // run: where; the drone's directory when empty
 
-	Area        string   `json:"area,omitempty"`        // area: the name of the proposed area
-	Description string   `json:"description,omitempty"` // area: its one line
-	Projects    []string `json:"projects,omitempty"`    // area: the directories it covers, absolute
+	// For area: the name of the area that is proposed or changed, its one
+	// line, the directories it covers as absolute paths, and its standing
+	// grants. Body holds its rules. Of an area that exists, what is left
+	// empty stays as it is.
+	Area        string   `json:"area,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Projects    []string `json:"projects,omitempty"`
+	Grants      []string `json:"grants,omitempty"`
+}
+
+// CubeRequest asks for a cube's settings, and changes its directory when
+// Dir is set: to the directory it names, or to none for "".
+type CubeRequest struct {
+	Dir *string `json:"dir,omitempty"`
+}
+
+// Cube is a cube's settings.
+type Cube struct {
+	Name string `json:"name"`
+	// Dir is the cube's directory, where a directive starts that names
+	// no other place; empty when the cube has none.
+	Dir string `json:"dir,omitempty"`
 }
 
 // Acted says what became of a request to act.
@@ -357,7 +388,10 @@ type HookResponse struct {
 
 // Listing is the overview `borg ls` shows.
 type Listing struct {
-	Cube       string      `json:"cube"`
+	Cube string `json:"cube"`
+	// Dir is the cube's directory, where a directive starts that names
+	// no other place; empty when the cube has none.
+	Dir        string      `json:"dir,omitempty"`
 	Directives []Directive `json:"directives"` // a requested directive follows the one it was requested from
 	Areas      []Area      `json:"areas"`
 }
@@ -366,6 +400,10 @@ type Listing struct {
 type Area struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// Projects are the directories the area covers, on the machine Host;
+	// on the Queen's when that is empty.
+	Projects []string `json:"projects,omitempty"`
+	Host     string   `json:"host,omitempty"`
 }
 
 // Directive is one directive in a listing, with its drones.

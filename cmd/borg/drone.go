@@ -394,7 +394,7 @@ func cmdAct(e *env, args []string) error {
   borg act push [--remote NAME]
   borg act pr --title TITLE [--body TEXT] [--base BRANCH] [--draft] [--remote NAME]
   borg act run [--dir DIR] -- COMMAND LINE
-  borg act area NAME --description TEXT [--project DIR]… [RULES]
+  borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]… [RULES]
 each with --why TEXT for what the Queen needs to know to decide`
 	o := newOpts()
 	message := o.str("m", "message")
@@ -407,6 +407,7 @@ each with --why TEXT for what the Queen needs to know to decide`
 	dir := o.str("dir", "d")
 	description := o.str("description")
 	projects := o.list("project")
+	grants := o.list("grant", "g")
 	rest, err := o.parse(args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
@@ -448,7 +449,7 @@ each with --why TEXT for what the Queen needs to know to decide`
 		if len(rest) == 0 {
 			return errors.New(usage)
 		}
-		req.Area, req.Description = rest[0], *description
+		req.Area, req.Description, req.Grants = rest[0], *description, *grants
 		if len(rest) > 1 || req.Body == "-" {
 			if req.Body, err = textFrom(rest[1:], e.stdin); err != nil {
 				return err

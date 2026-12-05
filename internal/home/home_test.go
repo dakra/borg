@@ -62,6 +62,31 @@ func TestCreateAndOpen(t *testing.T) {
 	}
 }
 
+func TestTheCubesDirectory(t *testing.T) {
+	h := newHome(t)
+	// The cube's directory is kept with what else the file holds.
+	if err := os.WriteFile(h.Path("cube.toml"), []byte("name = \"test\"\n\n[budget]\n  bodies = 9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetDir("~/work"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.Cube()
+	if err != nil || c.Dir != "~/work" || c.Budget == nil || c.Budget.Bodies != 9 || commits(t, h) != 2 {
+		t.Fatalf("Cube() = %+v, %v, after %d commits", c, err, commits(t, h))
+	}
+	userHome, _ := os.UserHomeDir()
+	if dir, err := c.StartDir(); err != nil || dir != filepath.Join(userHome, "work") {
+		t.Errorf("StartDir() = %q, %v", dir, err)
+	}
+	if err := h.SetDir(""); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := h.Cube(); c.Dir != "" || c.Budget == nil {
+		t.Errorf("Cube() without a directory = %+v", c)
+	}
+}
+
 func TestDirectiveKeepsTheQueensWordsVerbatim(t *testing.T) {
 	h := newHome(t)
 	first := "Fix the login.\n\n+++\n# not a heading of ours\n  indented, with `code` and \"quotes\""

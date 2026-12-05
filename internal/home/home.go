@@ -32,6 +32,11 @@ type Home struct {
 // Cube is the content of cube.toml.
 type Cube struct {
 	Name string `toml:"name"`
+	// Dir is the directory a directive of the Queen's starts in when she
+	// names none and no area, and does not start it from a project of an
+	// area; a leading ~/ stands for the home directory. Empty for the
+	// directory she is in.
+	Dir string `toml:"dir,omitempty"`
 	// Budget is the ceiling of every top directive that sets none itself.
 	Budget *Budget `toml:"budget,omitempty"`
 }
@@ -113,6 +118,34 @@ func (h *Home) Cube() (Cube, error) {
 	var c Cube
 	_, err := toml.DecodeFile(filepath.Join(h.Dir, cubeFile), &c)
 	return c, err
+}
+
+// StartDir returns the cube's directory as an absolute path, "" when it
+// has none.
+func (c Cube) StartDir() (string, error) {
+	if c.Dir == "" {
+		return "", nil
+	}
+	return absolute(c.Dir)
+}
+
+// SetDir records the cube's directory, "" for none, and commits that.
+func (h *Home) SetDir(dir string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, err := h.Cube()
+	if err != nil {
+		return err
+	}
+	c.Dir = dir
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(c); err != nil {
+		return err
+	}
+	if err := h.write(cubeFile, buf.String()); err != nil {
+		return err
+	}
+	return h.commit("Cube: its directory")
 }
 
 // Path returns the absolute path of a file in the home.

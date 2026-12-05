@@ -33,6 +33,7 @@ func cmdNew(e *env, args []string) error {
 	cube := o.str("cube")
 	name := o.str("name", "n")
 	dir := o.str("dir", "d")
+	cubeDir := o.flag("cube-dir")
 	host := o.str("host")
 	model := o.str("model", "m")
 	harness := o.str("harness")
@@ -51,17 +52,20 @@ func cmdNew(e *env, args []string) error {
 			return err
 		}
 	}
-	// A directory on another machine is named as it is there.
-	abs := *dir
-	if *host != "" {
+	// A directory on another machine is named as it is there. Without a
+	// directory, the vinculum picks one, and is told where this is.
+	abs, cwd := *dir, ""
+	switch {
+	case *host != "":
 		if !path.IsAbs(abs) {
 			return errors.New("with --host, name the directory on that machine as an absolute path: --dir DIR")
 		}
-	} else {
-		if abs == "" {
-			abs = "."
-		}
+	case abs != "":
 		if abs, err = filepath.Abs(abs); err != nil {
+			return err
+		}
+	default:
+		if cwd, err = filepath.Abs("."); err != nil {
 			return err
 		}
 	}
@@ -70,7 +74,10 @@ func cmdNew(e *env, args []string) error {
 		return err
 	}
 	var started api.Started
-	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Host: *host, Harness: *harness, Model: *model, Level: *level, Area: *area, Grants: *grants}
+	req := api.NewRequest{
+		Name: *name, Words: words, Dir: abs, Cwd: cwd, CubeDir: *cubeDir, Host: *host,
+		Harness: *harness, Model: *model, Level: *level, Area: *area, Grants: *grants,
+	}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
 	}
@@ -80,7 +87,11 @@ func cmdNew(e *env, args []string) error {
 	if *asJSON {
 		return printJSON(e, started)
 	}
-	fmt.Fprintf(e.stdout, "%s started for %s\n", started.Drone, started.Directive)
+	where := started.Dir
+	if started.Host != "" {
+		where += " on " + started.Host
+	}
+	fmt.Fprintf(e.stdout, "%s started for %s in %s\n", started.Drone, started.Directive, where)
 	return nil
 }
 
@@ -665,11 +676,12 @@ func cmdCube(e *env, args []string) error {
 			type cube struct {
 				Name    string `json:"name"`
 				Home    string `json:"home"`
+				Dir     string `json:"dir,omitempty"`
 				Default bool   `json:"default"`
 			}
 			list := []cube{}
 			for _, name := range reg.Names() {
-				list = append(list, cube{Name: name, Home: reg.Cubes[name].Home, Default: name == reg.Default})
+				list = append(list, cube{Name: name, Home: reg.Cubes[name].Home, Dir: startDirOf(reg.Cubes[name].Home), Default: name == reg.Default})
 			}
 			return printJSON(e, map[string]any{"cubes": list})
 		}
@@ -678,17 +690,32 @@ func cmdCube(e *env, args []string) error {
 			if name == reg.Default {
 				mark = "*"
 			}
-			fmt.Fprintf(e.stdout, "%s %-12s %s\n", mark, name, reg.Cubes[name].Home)
+			line := fmt.Sprintf("%s %-12s %s", mark, name, reg.Cubes[name].Home)
+			if dir := startDirOf(reg.Cubes[name].Home); dir != "" {
+				line += "  (directives start in " + dir + ")"
+			}
+			fmt.Fprintln(e.stdout, line)
 		}
 		return nil
 	case "add":
-		if len(args) != 3 {
-			return errors.New("usage: borg cube add NAME HOME")
+		o := newOpts()
+		start := o.str("dir", "d")
+		rest, err := o.parse(args[1:])
+		if err != nil || len(rest) != 2 {
+			return errors.New("usage: borg cube add NAME HOME [--dir DIR]")
 		}
-		name := args[1]
-		dir, err := filepath.Abs(args[2])
+		name := rest[0]
+		dir, err := filepath.Abs(rest[1])
 		if err != nil {
 			return err
+		}
+		if *start != "" {
+			if *start, err = filepath.Abs(*start); err != nil {
+				return err
+			}
+			if info, err := os.Stat(*start); err != nil || !info.IsDir() {
+				return fmt.Errorf("%s is not a directory", *start)
+			}
 		}
 		if len(cubes.SocketPath(dir)) > maxSocketPath {
 			return fmt.Errorf("%s is too long a path for the vinculum's socket; choose a shorter home", dir)
@@ -706,13 +733,55 @@ func cmdCube(e *env, args []string) error {
 			} else if c.Name != name {
 				return fmt.Errorf("%s is the home of the cube %s, not %s", dir, c.Name, name)
 			}
-		} else if _, err := home.Create(dir, name); err != nil {
-			return err
-		}
-		if err := reg.Save(); err != nil {
-			return err
+			if err := reg.Save(); err != nil {
+				return err
+			}
+			// The home of a cube that exists is its vinculum's to change.
+			if *start != "" {
+				if _, err := cubeSettings(name, api.CubeRequest{Dir: start}); err != nil {
+					return err
+				}
+			}
+		} else {
+			h, err := home.Create(dir, name)
+			if err != nil {
+				return err
+			}
+			if *start != "" {
+				if err := h.SetDir(*start); err != nil {
+					return err
+				}
+			}
+			if err := reg.Save(); err != nil {
+				return err
+			}
 		}
 		fmt.Fprintf(e.stdout, "cube %s at %s\n", name, dir)
+		return nil
+	case "set-dir":
+		o := newOpts()
+		none := o.flag("none")
+		rest, err := o.parse(args[1:])
+		if err != nil || len(rest) == 0 || len(rest) > 2 || *none != (len(rest) == 1) {
+			return errors.New("usage: borg cube set-dir NAME DIR | --none")
+		}
+		req := api.CubeRequest{Dir: new(string)}
+		if !*none {
+			abs, err := filepath.Abs(rest[1])
+			if err != nil {
+				return err
+			}
+			req.Dir = &abs
+		}
+		cube, err := cubeSettings(rest[0], req)
+		if err != nil {
+			return err
+		}
+		if cube.Dir == "" {
+			fmt.Fprintf(e.stdout, "cube %s has no directory: a directive starts where you are\n", cube.Name)
+		} else {
+			fmt.Fprintf(e.stdout, "cube %s: directives start in %s\n", cube.Name, cube.Dir)
+		}
 		return nil
 	case "default":
 		if len(args) != 2 {
@@ -726,4 +795,30 @@ func cmdCube(e *env, args []string) error {
 		return reg.Save()
 	}
 	return fmt.Errorf("unknown cube command %q", args[0])
+}
+
+// cubeSettings changes a cube's settings through its vinculum, and returns
+// them as they are then.
+func cubeSettings(name string, req api.CubeRequest) (api.Cube, error) {
+	var cube api.Cube
+	c, err := connect(name, queenWait)
+	if err != nil {
+		return cube, err
+	}
+	return cube, c.call(context.Background(), "POST", "/v1/cube", req, &cube)
+}
+
+// startDirOf reads the directory of the cube whose home is given; "" when
+// it has none or cannot be read.
+func startDirOf(cubeHome string) string {
+	h, err := home.Open(cubeHome)
+	if err != nil {
+		return ""
+	}
+	cube, err := h.Cube()
+	if err != nil {
+		return ""
+	}
+	dir, _ := cube.StartDir()
+	return dir
 }

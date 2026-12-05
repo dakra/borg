@@ -599,7 +599,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
 
 (ert-deftest borg-test-a-directive-starts-with-words ()
   (borg-test--with-borg
-    (borg-test--write "new.out" '((directive . "d9") (drone . "drone-9")
+    (borg-test--write "new.out" '((directive . "d9") (drone . "drone-9") (dir . "/src/app")
                                   (rex_session . "session:9") (rex_block . "block:9")))
     (borg-test--write "fail-new" "borg: /nowhere is not a directory\n")
     (save-window-excursion
@@ -622,13 +622,16 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (should-not shown)
 
       (delete-file (expand-file-name "fail-new" borg-test--dir))
-      (borg-words-send)
-      (borg-test--until shown)
+      (ert-with-message-capture said
+        (borg-words-send)
+        (borg-test--until shown)
+        (should (string-match-p "borg: drone-9 started for d9 in /src/app" said)))
       (should (equal shown '(("session:9" "block:9" nil))))
       (should-not (get-buffer "*borg-directive*"))
 
       ;; A directory on another machine is passed on as it was named.
       (borg-test--write "new.out" '((directive . "d10") (drone . "drone-10") (host . "far")
+                                    (dir . "/srv/~app")
                                     (rex_session . "session:10") (rex_block . "block:10")))
       (borg-new-words '("--dir=/srv/~app" "--host=far"))
       (insert "Look around.")
@@ -637,6 +640,65 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (should (equal (car (last (borg-test--calls "new")))
                      "new --dir=/srv/~app --host=far --json -"))
       (should (equal (car shown) '("session:10" "block:10" "far"))))))
+
+(ert-deftest borg-test-the-menu-starts-where-the-directive-belongs ()
+  (borg-test--with-borg
+    (let* ((root (file-name-as-directory (file-truename (make-temp-file "borg-test-app" t))))
+           (app (directory-file-name (expand-file-name "app" root)))
+           (web (expand-file-name "web" app))
+           (deep (file-name-as-directory (expand-file-name "pages" web)))
+           (twin (expand-file-name "twin" root))
+           (elsewhere (file-name-as-directory (expand-file-name "notes" root)))
+           (dir-of (lambda (dir) (concat "--dir=" (abbreviate-file-name dir))))
+           (listing (lambda (&rest more)
+                      (borg-test--write
+                       "ls-work.json"
+                       `((cube . "work") (directives . []) ,@more
+                         (areas . [((name . "backend") (description . "The API")
+                                    (projects . [,app]))
+                                   ((name . "web") (description . "The client")
+                                    (projects . [,web]))
+                                   ((name . "far-off") (description . "Elsewhere")
+                                    (host . "far") (projects . [,elsewhere]))
+                                   ((name . "one") (description . "A") (projects . [,twin]))
+                                   ((name . "two") (description . "B") (projects . [,twin]))])))
+                      (borg-test--event))))
+      (unwind-protect
+          (progn
+            (dolist (dir (list deep twin elsewhere))
+              (make-directory dir t))
+            (borg-test--write "cubes.json" '((cubes . [((name . "work") (home . "/cubes/work")
+                                                        (default . t))])))
+            ;; Before the cube is read, it is the current directory.
+            (let ((default-directory elsewhere))
+              (should (equal (borg--new-value) (list (funcall dir-of elsewhere)))))
+            (borg-mode 1)
+            (funcall listing)
+            (borg-test--until (and borg--cubes (borg--cube-areas (car borg--cubes))
+                                   (= (length (borg--cube-areas (car borg--cubes))) 5)))
+            ;; In a project of an area: that project and area, the deepest
+            ;; one first.
+            (let ((default-directory (file-name-as-directory (expand-file-name "src" app))))
+              (should (equal (borg--new-value) (list (funcall dir-of app) "--area=backend"))))
+            (let ((default-directory deep))
+              (should (equal (borg--new-value) (list (funcall dir-of web) "--area=web"))))
+            ;; A project of two areas, and one on another machine, are no
+            ;; area's.
+            (let ((default-directory (file-name-as-directory twin)))
+              (should (equal (borg--new-value)
+                             (list (funcall dir-of (file-name-as-directory twin))))))
+            (let ((default-directory elsewhere))
+              (should (equal (borg--new-value) (list (funcall dir-of elsewhere))))
+              ;; With a prefix argument it is the cube's directory.
+              (let ((current-prefix-arg '(4)))
+                (should (equal (borg--new-value) '("--cube-dir"))))
+              ;; Where the cube has a directory, the directive starts there.
+              (funcall listing '(dir . "/cubes/desk"))
+              (borg-test--until (borg--cube-dir (car borg--cubes)))
+              (should-not (borg--new-value)))
+            (let ((default-directory deep))
+              (should (equal (borg--new-value) (list (funcall dir-of web) "--area=web")))))
+        (delete-directory root t)))))
 
 (ert-deftest borg-test-grants-are-read-one-by-one ()
   (let ((answers '("commit" "run:make test, twice" ""))
