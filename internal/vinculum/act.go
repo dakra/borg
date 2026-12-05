@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,9 +48,28 @@ type action struct {
 	Draft   bool   `json:"draft,omitempty"`
 	Command string `json:"command,omitempty"` // run
 
+	// For area: the proposed area's name, its one line and the directories
+	// it covers. Body holds its rules.
+	Area        string   `json:"area,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Projects    []string `json:"projects,omitempty"`
+	Proposer    string   `json:"proposer,omitempty"` // the drone that proposed it
+
 	// Seal stands for what the draft showed. The action is performed only
 	// while a fresh draft carries the same seal.
 	Seal string `json:"seal,omitempty"`
+}
+
+// actArea is the action that creates a proposed area. No grant covers it.
+const actArea = "area"
+
+// notAreas are names an area cannot take: drones without an area carry
+// the first, and `borg ask` reads the others as who is asked.
+var notAreas = []string{"drone", "queen", "asker", vinculumName}
+
+// area returns the area an action proposes.
+func (a action) area() home.Area {
+	return home.Area{Name: a.Area, Description: a.Description, Projects: a.Projects, Body: a.Body}
 }
 
 // staleError says that what an action would do is no longer what its draft
@@ -355,8 +375,26 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 			a.Dir = req.Dir
 		}
 
+	case actArea:
+		a.Area, a.Description, a.Body = strings.TrimSpace(req.Area), firstLine(req.Description, 200), strings.TrimSpace(req.Body)
+		a.Proposer = drone.Designation
+		switch {
+		case a.Area == "" || home.Slug(a.Area) != a.Area:
+			return a, errorf(http.StatusBadRequest, "name the area in lower-case words joined by hyphens")
+		case slices.Contains(notAreas, a.Area):
+			return a, errorf(http.StatusBadRequest, "%q names something else in a cube: choose another name", a.Area)
+		case a.Description == "":
+			return a, errorf(http.StatusBadRequest, "say in one line what the area holds: --description TEXT")
+		}
+		for _, project := range req.Projects {
+			if info, err := os.Stat(project); !filepath.IsAbs(project) || err != nil || !info.IsDir() {
+				return a, errorf(http.StatusBadRequest, "the project %q is not a directory", project)
+			}
+			a.Projects = append(a.Projects, filepath.Clean(project))
+		}
+
 	default:
-		return a, errorf(http.StatusBadRequest, "unknown action %q: use %s", req.Action, strings.Join(policy.Actions, ", "))
+		return a, errorf(http.StatusBadRequest, "unknown action %q: use %s or %s", req.Action, strings.Join(policy.Actions, ", "), actArea)
 	}
 	return a, nil
 }
@@ -422,6 +460,17 @@ func (s *Server) prepare(a *action) (title, draft string, err error) {
 	case policy.Run:
 		a.Seal = ""
 		return "run: " + firstLine(a.Command, 70), fmt.Sprintf("Run this command line as you, in %s:\n\n    %s\n", a.Dir, a.Command), nil
+	case actArea:
+		if _, err := s.Home.Area(a.Area); !errors.Is(err, home.ErrNotFound) {
+			return "", "", errorf(http.StatusConflict, "the area %s exists already", a.Area)
+		}
+		content, err := home.AreaFile(a.area())
+		if err != nil {
+			return "", "", err
+		}
+		a.Seal = seal(a.Area, content)
+		return "area " + a.Area + ": " + firstLine(a.Description, 60),
+			fmt.Sprintf("Create the area %s, with this area.md:\n\n%s", a.Area, indent(content)), nil
 	}
 	return "", "", fmt.Errorf("unknown action %q", a.Kind)
 }
@@ -654,6 +703,13 @@ func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 			return "", &partError{done: pushed, err: fmt.Errorf("no pull request was opened: %w", err)}
 		}
 		return pushed + " Pull request: " + out, nil
+
+	case actArea:
+		if err := s.Home.CreateArea(a.area(), a.Proposer); err != nil {
+			return "", err
+		}
+		s.publish("area.created", "", "", a.Area)
+		return fmt.Sprintf("The area %s exists now. Its entries come with `borg learn %s`.", a.Area, a.Area), nil
 	}
 	return "", fmt.Errorf("unknown action %q", a.Kind)
 }

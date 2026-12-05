@@ -355,6 +355,29 @@ func cmdAnswer(e *env, args []string) error {
 	return nil
 }
 
+func cmdPin(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	remove := o.flag("remove")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 2 {
+		return errors.New("usage: borg pin AREA ENTRY [--remove]")
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", "/v1/pin", api.PinRequest{Area: rest[0], Entry: rest[1], Remove: *remove}, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
 // cmdPresence tells every cube whose vinculum runs which terminal the Queen
 // is in. It starts no vinculum and fails for none that is down: an editor
 // calls it on every change of window.

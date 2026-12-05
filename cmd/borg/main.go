@@ -32,6 +32,8 @@ For the Queen:
                                the terminal of a drone that still runs
   borg budget DIRECTIVE [--depth N] [--bodies N]
                                show or raise what a directive may start
+  borg pin AREA ENTRY          pin an entry of an area: it comes first and does
+                               not expire; --remove takes the pin away
   borg presence BLOCK|--none   say which drone's terminal you are in
   borg watch                   the stream of changes
   borg cube add NAME HOME      create a cube, or register an existing home
@@ -51,13 +53,21 @@ For a drone:
   borg report TEXT             the directive's result, for its asker
   borg mail                    fetch waiting mail
   borg handover [TEXT]         hand the directive to a fresh body
-  borg act commit|land|push|pr|run …
+  borg act commit|land|push|pr|run|area …
                                ask for a lasting step: done at once under a
-                               grant, else put in the Queen's inbox
+                               grant, else put in the Queen's inbox. A new
+                               area is always hers to approve
   borg close DIRECTIVE         close a directive the drone requested
 
 For both:
-  borg area [NAME]             the areas, or one area's rules
+  borg area [NAME]             the areas, or one area's rules and what it knows
+  borg learn AREA --checked FILE|TEXT [--expires DAY|30d] TEXT
+                               add an entry to an area, with what it was
+                               checked against
+  borg expire AREA ENTRY --why TEXT
+                               take an entry out of an area
+  borg search [--area AREA] [--limit N] WORD…
+                               look for words in mail, records and transcripts
 
 The Queen's commands take --cube NAME and, where it makes sense, --json.
 `
@@ -85,6 +95,10 @@ var commands = map[string]func(e *env, args []string) error{
 	"git-hook":   cmdGitHook,
 	"presence":   cmdPresence,
 	"area":       cmdArea,
+	"learn":      cmdLearn,
+	"expire":     cmdExpire,
+	"pin":        cmdPin,
+	"search":     cmdSearch,
 	"brief":      cmdBrief,
 	"note":       cmdNote,
 	"request":    cmdRequest,

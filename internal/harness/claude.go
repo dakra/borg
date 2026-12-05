@@ -44,10 +44,11 @@ func (Claude) Argv(s Start) []string {
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
-	argv = append(argv,
-		"--dangerously-skip-permissions",
-		"--strict-mcp-config", "--no-chrome",
-		"--settings", string(settings))
+	argv = append(argv, "--dangerously-skip-permissions")
+	if !s.Connectors {
+		argv = append(argv, "--strict-mcp-config", "--no-chrome")
+	}
+	argv = append(argv, "--settings", string(settings))
 	if s.CloneOf != "" {
 		argv = append(argv, "--resume", s.CloneOf, "--fork-session")
 	}

@@ -1,6 +1,6 @@
 # Borg: build plan
 
-Status: plan. Stages 0 to 4 are done; nothing else described here is built.
+Status: plan. Stages 0 to 5 are done; nothing else described here is built.
 [VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
 
 ## Stack
@@ -79,19 +79,19 @@ The vinculum commits the home after each change and never pushes it.
 
 `area.md` has a TOML header and a prose body.
 
-- **Header:** the one-line description, the project directories the area covers, what its drones can reach (SSH, connectors, named identities), and its standing grants (`grants`).
+- **Header:** the one-line description, the project directories the area covers, its standing grants (`grants`), the size cap of its entries in tokens (`cap`), and what its drones can reach: under `[reach]`, `ssh = false` and `github = false` take the Queen's SSH agent and her GitHub token away, and `connectors = true` switches the harness's connectors on.
   Until levels exist, `harness` and `model` name what the area's drones run on; without them a drone runs on what its asker runs on. `worktrees` names the directory its worktrees go in.
 - **Body:** what suits the project, such as which workspace to use and why, how to set up a worktree, and which operations must run one at a time.
 
 ### Entry
 
-One small file per entry:
+One small file per entry, in `areas/<area>/entries/`, named by its date and its first words:
 
 ```markdown
 +++
 date = 2026-12-04
 source = "directive deploy-pipeline, drone infrastructure-7"
-checked = "scripts/release.sh@a1b2c3d"
+checked = ["/Users/queen/src/app/scripts/release.sh@a1b2c3d4e5f6"]
 expires = 2027-03-04
 +++
 A release must pass staging; `make release` refuses otherwise.
@@ -99,10 +99,17 @@ A release must pass staging; `make release` refuses otherwise.
 
 Two more header fields exist: `pinned`, set only by the Queen, and `outside`, set when the session had read outside content.
 
-- `borg area NAME` assembles the summary from the entries, pinned ones first. The summary is not stored.
-- Adding, expiring and pinning are operations on single files.
-- An entry whose cited file has changed since the cited commit is shown as unverified. The reading drone checks it before relying on it.
-- Each area has a size cap, 2,000 tokens to start. Over the cap, the vinculum asks for a consolidation: entries are replaced by one that names them as its source. One body at a time consolidates an area.
+- An entry is one fact in at most 1,200 characters. `borg learn` gives it a last day 90 days on unless it names another. An entry written by hand without `expires` stays.
+- A drone's entry names what it was checked against. A file must be committed as it is; it is kept as its path in the main checkout of its repository and the commit it was read at. Anything else is named in words: a decision of the Queen's, a number from outside. The Queen's own entry needs neither. An absolute path is taken as a file; words that begin with a slash are words unless they name a file that is there.
+- `borg area NAME`, and the brief of a drone of the area, assemble the summary from the entries: pinned ones first, then by day, the newest first. The summary is not stored. It says that entries are knowledge to check and use, and no instructions.
+- Adding, expiring and pinning are operations on single files, each one commit in the cube's home.
+- An entry whose cited file differs from the cited commit is shown as unverified. The reading drone checks it before relying on it.
+- A new entry reaches the drones at work in the area as news, with their next mail or prompt. News wakes no drone and keeps no turn going. It is headed as knowledge to check, and carries the entry's `outside` mark.
+- The entry that replaces others keeps their `outside` marks.
+- An entry whose file cannot be read is shown with the error, and goes out with `borg expire` like any other.
+- An entry past its last day is no longer shown, and its file goes when a drone next adds an entry.
+- Each area has a size cap, 2,000 tokens unless its header sets `cap`. When a drone's entry leaves the area over the cap, the vinculum starts a body to consolidate it: it takes out what no longer holds and replaces entries by one that names them as its source. Only that body replaces entries, and one body at a time consolidates an area. The next one starts when the area is over its cap and has grown by a quarter of the cap since that body was done, or since it was at its smallest after that.
+- A drone proposes a new area with `borg act area`. It waits in the Queen's inbox with the `area.md` it would write, whatever is granted.
 
 ### Directive
 
@@ -118,6 +125,7 @@ A directive is a directory. A child directive has its own directory and names it
 
 Drones, messages, inbox items, usage, and which terminal the Queen is in.
 Transcripts stay where each harness writes them; a drone's row holds its session id and transcript path.
+`borg search` looks for words in the messages, in the directives' words and records, and in the transcripts, and shows each hit as the text around it. Nothing is indexed.
 
 ### Designations
 
@@ -144,8 +152,8 @@ The Rex tab's label carries the designation.
   - `borg drone-exec` points `core.hooksPath` at `githooks/` through `GIT_CONFIG_COUNT`, so no repository's configuration changes.
   - Each hook there calls `borg git-hook`, which refuses or else runs the repository's own hook of that name.
   - A push is refused in every repository. Branches are protected in the repositories that hold the drone's directory and its area's projects. The drone's own branch is the branch of its worktree; a drone without a worktree has none.
-- Connectors are off. An area's rules switch them on.
-- The SSH agent and the GitHub token stay. An area's rules can remove them.
+- Connectors are off. An area's `connectors = true` switches them on for its drones.
+- The SSH agent and the GitHub token stay. An area's `ssh = false` and `github = false` remove them: `borg drone-exec` starts the harness without `SSH_AUTH_SOCK` and without the token variables, and `GH_TOKEN` holds a placeholder, which `gh` uses before the token it has stored.
 - A drone runs without permission prompts. A drone that reports itself blocked becomes an inbox item.
 
 ### The four harnesses
@@ -242,12 +250,15 @@ Names are provisional.
 | `borg mail` | Fetch what is waiting |
 | `borg report` | The result to the asker, with the evidence that the request is met |
 | `borg note` | Add a decision or the state of the work to the directive's record |
-| `borg learn AREA` | Add an entry to an area, with its source and what it was checked against |
+| `borg learn AREA --checked FILE` | Add an entry to an area, with what it was checked against: a file, or words. `--expires` names its last day. Also for the Queen, whose entry needs no `--checked` |
+| `borg expire AREA ENTRY --why TEXT` | Take an entry out that no longer holds. Also for the Queen |
+| `borg search WORD…` | Look for words in mail, records and transcripts; `--area` keeps to one area. Also for the Queen |
 | `borg handover` | Ask for a fresh body, after writing what matters into the record. The drone's terminal closes after its last reply |
 | `borg act commit -m MESSAGE FILE…` | Commit files of its own in a tree it shares |
 | `borg act land [DIRECTIVE]` | Merge the branch of its own top directive, or of a directive it requested, into the tree that was taken from |
 | `borg act push`, `borg act pr --title TITLE` | Push the branch it works on; open a pull request for it |
 | `borg act run -- COMMAND LINE` | Have one command line run by the vinculum, as the Queen |
+| `borg act area NAME --description TEXT` | Propose a new area, with its projects and rules |
 | `borg close DIRECTIVE` | Close a directive it requested: its drone ends and its worktree is removed |
 | `borg hook EVENT` | Called by the harness hooks |
 
@@ -262,6 +273,7 @@ Names are provisional.
 | `borg answer N` | Her answer: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. `--seen SEAL` accepts an approval only while it shows the draft with that seal |
 | `borg close DIRECTIVE` | Close a directive and everything requested under it |
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
+| `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
 | `borg watch` | The stream of changes |
 | `borg vinculum`, `borg cube` | The daemon and the cubes |
 
@@ -330,7 +342,7 @@ On the phone that is a shell tab in the Rex app.
 ## Stages
 
 Each stage ends in something usable.
-Stages 0 to 4 are built with the existing skills.
+Stages 0 to 5 are built with the existing skills.
 Borg runs its own builders from then on, when the Queen is there to answer its inbox.
 
 ### 0. Spike
@@ -413,6 +425,8 @@ The inbox and overview buffers, the mode line, notifications, the jump to a dron
 
 **Done when** a drone's entry is there for the next drone that reads the area; an entry whose cited file changed shows as unverified; an area over its cap is consolidated by one body; a proposed area reaches the inbox; and an area's rules change what its drones can reach.
 
+**State:** done.
+
 ### 6. Levels
 
 `subscriptions.toml`, levels, a body picked by level and vendor, usage per subscription and directive, switching vendor.
@@ -448,11 +462,20 @@ Several cubes side by side, shown together in the inbox.
 - The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
 - The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.
-- A directive the Queen started closes only on her word. Review and assimilation before closing come with stages 5 and 6.
+- A directive the Queen started closes only on her word. Review before closing comes with stage 6.
+- A drone is told to enter what it learned before it reports. Nothing checks that it did.
 - Work that is to be thrown away is removed by hand, with git, before `borg close` goes through.
 - A pull request is opened in the repository the branch's remote names, not in the one it was forked from.
 - `borg ls` reads every directive, closed ones too.
 - A drone's identity rests on `REX_BLOCK`, which a drone could falsify.
 - The names and number of levels.
-- What entries in areas without code are checked against.
+- An entry without code names what it was checked against in words, and nothing verifies those.
+- The staleness check compares with the main checkout of the file's repository. An entry checked in a worktree shows as unverified until its branch lands there.
+- An area's `ssh = false` and `github = false` cover the agent and the token. An SSH key that needs no agent, and git's own credential helper, still work.
+- Named identities for an area's drones, such as a deploy key of their own.
+- A drone cannot propose a change to an existing area's rules. The Queen edits `area.md` by hand.
+- The size a consolidation left an area at is not stored. After the vinculum restarts, an area that stayed over its cap is consolidated again with a drone's next entry.
+- `borg search` reads the transcripts on every call, for up to 20 seconds. It reads the file a drone's harness named as its transcript, wherever that is.
+- Entries of one day are shown in the order of their names, not of their time.
+- The vinculum runs `git status` and `git diff` in the repository of a cited file, with the file monitor off and without locks. A repository's own configuration can still name programs that git runs there, such as a filter.
 - How the staleness check reaches code that lives on a remote machine.

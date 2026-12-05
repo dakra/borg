@@ -106,6 +106,13 @@ type Server struct {
 	inboxMu   sync.Mutex
 	answering map[int64]bool
 
+	// consolidating serialises the start of the bodies that consolidate
+	// areas. memoryMu guards settled: by area, the size a consolidation
+	// left it at.
+	consolidating sync.Mutex
+	memoryMu      sync.Mutex
+	settled       map[string]int
+
 	mailMu  sync.Mutex
 	wakes   map[string]*wake        // by directive: the wakes typed for its waiting mail
 	waiters map[int64]chan struct{} // by question: closed when its answer arrives
@@ -249,6 +256,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/handover", handle(s, anyone, s.handover))
 	mux.HandleFunc("POST /v1/hook", handle(s, anyone, s.hook))
 	mux.HandleFunc("POST /v1/area", handle(s, anyone, s.area))
+	mux.HandleFunc("POST /v1/learn", handle(s, anyone, s.learn))
+	mux.HandleFunc("POST /v1/expire", handle(s, anyone, s.expire))
+	mux.HandleFunc("POST /v1/pin", handle(s, queenOnly, s.pin))
+	mux.HandleFunc("POST /v1/search", handle(s, anyone, s.search))
 	mux.HandleFunc("POST /v1/request", handle(s, droneOnly, s.request))
 	mux.HandleFunc("POST /v1/report", handle(s, droneOnly, s.report))
 	mux.HandleFunc("POST /v1/ask", handle(s, droneOnly, s.ask))

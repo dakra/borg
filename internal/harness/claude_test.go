@@ -51,6 +51,15 @@ func TestClaudeArgv(t *testing.T) {
 	if slices.Contains(c.Argv(Start{SessionID: sid, Name: "d", Prompt: "go"}), "--model") {
 		t.Error("--model is passed without a model")
 	}
+
+	// Connectors are on only where they are asked for.
+	if !slices.Contains(argv, "--no-chrome") {
+		t.Errorf("argv lacks --no-chrome: %q", argv)
+	}
+	with := c.Argv(Start{SessionID: sid, Name: "d", Prompt: "go", Connectors: true})
+	if slices.Contains(with, "--strict-mcp-config") || slices.Contains(with, "--no-chrome") || !slices.Contains(with, "--dangerously-skip-permissions") {
+		t.Errorf("with connectors, argv = %q", with)
+	}
 }
 
 func TestClaudeHooks(t *testing.T) {

@@ -99,6 +99,13 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		b.WriteString("- A question only the Queen can settle goes to her inbox: `borg ask queen TEXT`. Write it to stand on its own: " +
 			"the options, what you recommend, and what waits on the answer. Say it in your reply as well; she answers in either place.\n")
 	}
+	if len(areas) > 0 {
+		b.WriteString("- An area holds what is known of its domain. Read one with `borg area NAME` before you work on what it covers. " +
+			"Before you report, enter what you found out that the next drone there will need and could not see from the code at once: " +
+			"`borg learn AREA --checked FILE TEXT`, one fact to an entry, checked against the committed file it is about. " +
+			"An entry marked UNVERIFIED cites a file that has changed: check it before you rely on it, " +
+			"and take a wrong one out with `borg expire AREA ENTRY --why TEXT`.\n")
+	}
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
 	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
 	if fromQueen {
@@ -131,7 +138,15 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"    borg settle N                close your question N, when she answered it here\n")
 	}
 	if len(areas) > 0 {
-		b.WriteString(`    borg area [NAME]             the areas, or one area's rules
+		b.WriteString(`    borg area [NAME]             the areas, or one area's rules and what it knows
+    borg learn AREA --checked FILE|TEXT [--expires DAY|30d] TEXT
+                                 add an entry to an area
+    borg expire AREA ENTRY --why TEXT
+                                 take an entry out that no longer holds
+    borg search [--area AREA] WORD…
+                                 look in earlier mail, records and transcripts
+    borg act area NAME --description TEXT [--project DIR]… [RULES]
+                                 propose a new area to the Queen
     borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
                                  hand work to an area: in a worktree of its own taken
                                  from your branch, in the tree as it is, or changing no
@@ -150,8 +165,15 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		b.WriteString("\n## Areas\n\n" + areaLines(areas))
 	}
 	if d.Area != "" {
-		if area, err := s.Home.Area(d.Area); err == nil && area.Body != "" {
-			fmt.Fprintf(&b, "\n## The area %s\n\n%s\n", area.Name, area.Body)
+		if area, err := s.Home.Area(d.Area); err == nil {
+			fmt.Fprintf(&b, "\n## The area %s\n\n", area.Name)
+			if area.Body != "" {
+				b.WriteString(area.Body + "\n\n")
+			}
+			if line := reachLine(area.Reach); line != "" {
+				b.WriteString(line + "\n")
+			}
+			b.WriteString("What it knows: " + s.known(area))
 		}
 	}
 
@@ -283,6 +305,9 @@ func (s *Server) questionBrief(drone store.Drone) (string, error) {
 	q, err := s.Store.Message(drone.Question)
 	if err != nil {
 		return "", err
+	}
+	if q.Kind == store.KindConsolidate {
+		return s.consolidationBrief(drone, q.Body)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Brief for %s\n\n", drone.Designation)

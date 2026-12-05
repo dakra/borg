@@ -18,7 +18,14 @@ type Start struct {
 	// CloneOf is the session whose conversation the new one starts from;
 	// empty for a fresh session.
 	CloneOf string
+	// Connectors leaves the harness's connectors on.
+	Connectors bool
 }
+
+// WithoutEnv names the environment variable that lists what a drone starts
+// without: names of environment variables, separated by colons.
+// `borg drone-exec` removes them, and the list, before the harness starts.
+const WithoutEnv = "BORG_WITHOUT"
 
 // Hook events, named the same for every harness.
 const (
@@ -63,7 +70,8 @@ type Adapter interface {
 	// CanClone reports whether Argv honours Start.CloneOf.
 	CanClone() bool
 	// Argv returns the command that starts a session: without permission
-	// prompts, without connectors, and with hooks that call `borg hook`.
+	// prompts, without connectors unless Start.Connectors asks for them,
+	// and with hooks that call `borg hook`.
 	// The tool hook runs at least for the shell and for the tools that
 	// read the web.
 	Argv(Start) []string

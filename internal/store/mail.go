@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,12 @@ const (
 	// what became of a request to act; ReplyTo names the item.
 	KindQueen   = "queen"
 	KindOutcome = "outcome"
+	// KindNews is a new entry in the area a drone works in. It waits for
+	// the drone's next turn.
+	KindNews = "news"
+	// KindConsolidate is the vinculum's call for a body that consolidates
+	// an area; Body names the area. The body's last line answers it.
+	KindConsolidate = "consolidate"
 )
 
 // Message is one piece of mail. Mail is addressed to a directive and
@@ -74,6 +81,19 @@ func (s *Store) AddMessage(m Message) (Message, error) {
 // Message returns a message by its id.
 func (s *Store) Message(id int64) (Message, error) {
 	return scanMessage(s.db.QueryRow(`SELECT `+messageColumns+` FROM messages WHERE id = ?`, id))
+}
+
+// Search returns the messages whose text holds every one of the words, the
+// newest first and at most limit of them; all of them for a negative limit.
+// ASCII letters match in either case.
+func (s *Store) Search(words []string, limit int) ([]Message, error) {
+	escape := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	query, args := `WHERE kind != ?`, []any{KindConsolidate}
+	for _, w := range words {
+		query += ` AND body LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escape.Replace(w)+"%")
+	}
+	return s.messages(query+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
 }
 
 func (s *Store) messages(query string, args ...any) ([]Message, error) {

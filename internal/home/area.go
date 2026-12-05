@@ -32,8 +32,58 @@ type Area struct {
 	// Grants are the lasting actions the vinculum performs for the area's
 	// drones without asking the Queen, written as on a directive.
 	Grants []string `toml:"grants,omitempty"`
+	// Reach is what the area's drones can reach beyond their workspace.
+	Reach Reach `toml:"reach,omitempty"`
+	// Cap is how large the area's entries may grow together, in tokens,
+	// before they are consolidated; 0 for DefaultCap.
+	Cap int `toml:"cap,omitzero"`
 
 	Body string `toml:"-"`
+}
+
+// DefaultCap is the size cap of an area that sets none, in tokens.
+const DefaultCap = 2000
+
+// Reach is what an area's drones can reach beyond their workspace.
+type Reach struct {
+	// SSH and GitHub say whether the drones keep the Queen's SSH agent,
+	// and her GitHub token in the environment and in gh; nil for yes.
+	SSH    *bool `toml:"ssh,omitempty"`
+	GitHub *bool `toml:"github,omitempty"`
+	// Connectors says whether the harness's connectors are on.
+	Connectors bool `toml:"connectors,omitempty"`
+}
+
+// CreateArea writes the area.md of a new area and commits it. a.Name and
+// a.Description must be set. who is named in the commit.
+func (h *Home) CreateArea(a Area, who string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a.Name == "" || Slug(a.Name) != a.Name {
+		return fmt.Errorf("area name %q: %w", a.Name, ErrBadName)
+	}
+	if _, err := os.Stat(h.Path(areaFile(a.Name))); err == nil {
+		return fmt.Errorf("the area %s exists already", a.Name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	content, err := AreaFile(a)
+	if err != nil {
+		return err
+	}
+	if err := h.write(areaFile(a.Name), content); err != nil {
+		return err
+	}
+	return h.commit("Area " + a.Name + ": created, proposed by " + who)
+}
+
+// AreaFile returns the content of an area.md for a.
+func AreaFile(a Area) (string, error) {
+	body := strings.TrimSpace(a.Body)
+	if body != "" {
+		body += "\n"
+	}
+	return joinHeader(a, body)
 }
 
 func areaFile(name string) string { return "areas/" + name + "/area.md" }

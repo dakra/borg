@@ -312,7 +312,8 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 	return api.Text{Text: fmt.Sprintf("%s: requests %d deep, %d drones at once", d.ID, b.Depth, b.Bodies)}, nil
 }
 
-// area prints one area's rules, or the list of areas when none is named.
+// area prints one area's rules and what it knows, or the list of areas when
+// none is named.
 func (s *Server) area(ctx context.Context, c caller, req api.AreaRequest) (api.Text, error) {
 	if req.Name == "" {
 		areas, err := s.Home.Areas()
@@ -336,6 +337,7 @@ func (s *Server) area(ctx context.Context, c caller, req api.AreaRequest) (api.T
 	if a.Body != "" {
 		fmt.Fprintf(&b, "\n%s\n", a.Body)
 	}
+	b.WriteString("\n## What the area knows\n\n" + s.known(a))
 	return api.Text{Text: b.String()}, nil
 }
 

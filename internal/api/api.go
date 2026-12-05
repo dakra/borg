@@ -109,7 +109,7 @@ type Asked struct {
 
 // ActRequest asks the vinculum for a lasting action.
 type ActRequest struct {
-	Action string `json:"action"`        // commit, land, push, pr or run
+	Action string `json:"action"`        // commit, land, push, pr, run or area
 	Why    string `json:"why,omitempty"` // what the Queen needs to know to decide
 
 	Message   string   `json:"message,omitempty"`   // commit, land
@@ -117,11 +117,15 @@ type ActRequest struct {
 	Directive string   `json:"directive,omitempty"` // land: whose branch lands; the caller's when empty
 	Remote    string   `json:"remote,omitempty"`    // push, pr
 	Title     string   `json:"title,omitempty"`     // pr
-	Body      string   `json:"body,omitempty"`      // pr
+	Body      string   `json:"body,omitempty"`      // pr; area: its rules
 	Base      string   `json:"base,omitempty"`      // pr: the branch it asks to merge into
 	Draft     bool     `json:"draft,omitempty"`     // pr
 	Command   string   `json:"command,omitempty"`   // run: the command line
 	Dir       string   `json:"dir,omitempty"`       // run: where; the drone's directory when empty
+
+	Area        string   `json:"area,omitempty"`        // area: the name of the proposed area
+	Description string   `json:"description,omitempty"` // area: its one line
+	Projects    []string `json:"projects,omitempty"`    // area: the directories it covers, absolute
 }
 
 // Acted says what became of a request to act.
@@ -213,6 +217,42 @@ type ReportRequest struct {
 // AreaRequest names an area; an empty name asks for the list of areas.
 type AreaRequest struct {
 	Name string `json:"name,omitempty"`
+}
+
+// LearnRequest adds an entry to an area.
+type LearnRequest struct {
+	Area string `json:"area"`
+	Text string `json:"text"`
+	// Checked lists what the entry was checked against: a file as its
+	// absolute path, or anything else in words.
+	Checked []string `json:"checked,omitempty"`
+	// Expires is the entry's last day as 2027-03-04, or a number of days
+	// as 30d; empty for the usual time.
+	Expires string `json:"expires,omitempty"`
+	// Replaces lists the entries the new one takes the place of, for the
+	// body that consolidates the area.
+	Replaces []string `json:"replaces,omitempty"`
+}
+
+// ExpireRequest takes an entry out of an area.
+type ExpireRequest struct {
+	Area  string `json:"area"`
+	Entry string `json:"entry"`
+	Why   string `json:"why,omitempty"`
+}
+
+// PinRequest pins an entry of an area, or takes its pin away.
+type PinRequest struct {
+	Area   string `json:"area"`
+	Entry  string `json:"entry"`
+	Remove bool   `json:"remove,omitempty"`
+}
+
+// SearchRequest looks for words in mail, records and transcripts.
+type SearchRequest struct {
+	Words []string `json:"words"`
+	Area  string   `json:"area,omitempty"`  // only what belongs to this area
+	Limit int      `json:"limit,omitempty"` // hits shown from each source
 }
 
 // PresenceRequest says which terminal the Queen is in: its Rex block, or ""

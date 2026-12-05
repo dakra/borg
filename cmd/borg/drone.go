@@ -17,6 +17,7 @@ import (
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/githook"
+	"github.com/dakra/borg/internal/harness"
 )
 
 const (
@@ -92,6 +93,90 @@ func cmdArea(e *env, args []string) error {
 	}
 	fmt.Fprint(e.stdout, t.Text)
 	return nil
+}
+
+// bothText sends a request that is the Queen's and a drone's alike, and
+// prints the prose that answers it.
+func bothText(e *env, cube, path string, req any) error {
+	wait := queenWait
+	if inDrone() {
+		wait = droneWait
+	}
+	c, err := connect(cube, wait)
+	if err != nil {
+		return err
+	}
+	var t api.Text
+	if err := c.call(context.Background(), "POST", path, req, &t); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, strings.TrimRight(t.Text, "\n"))
+	return nil
+}
+
+func cmdLearn(e *env, args []string) error {
+	const usage = "usage: borg learn AREA --checked FILE|TEXT [--expires DAY|30d] TEXT"
+	o := newOpts()
+	cube := o.str("cube")
+	checked := o.list("checked")
+	expires := o.str("expires")
+	replaces := o.list("replaces")
+	rest, err := o.parse(args)
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, usage)
+	}
+	if len(rest) == 0 {
+		return errors.New(usage)
+	}
+	req := api.LearnRequest{Area: rest[0], Expires: *expires, Replaces: *replaces}
+	if req.Text, err = textFrom(rest[1:], e.stdin); err != nil {
+		return err
+	}
+	// What names a file is a file, and anything else is said in words.
+	for _, c := range *checked {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			if c, err = filepath.Abs(c); err != nil {
+				return err
+			}
+		}
+		req.Checked = append(req.Checked, c)
+	}
+	return bothText(e, *cube, "/v1/learn", req)
+}
+
+func cmdExpire(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	why := o.str("why")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 2 {
+		return errors.New("usage: borg expire AREA ENTRY --why TEXT")
+	}
+	return bothText(e, *cube, "/v1/expire", api.ExpireRequest{Area: rest[0], Entry: rest[1], Why: *why})
+}
+
+func cmdSearch(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	area := o.str("area")
+	limit := o.str("limit")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: borg search [--area AREA] [--limit N] WORD…")
+	}
+	req := api.SearchRequest{Words: rest, Area: *area}
+	if *limit != "" {
+		if req.Limit, err = strconv.Atoi(*limit); err != nil || req.Limit < 1 {
+			return fmt.Errorf("--limit takes a number, not %q", *limit)
+		}
+	}
+	return bothText(e, *cube, "/v1/search", req)
 }
 
 func cmdRequest(e *env, args []string) error {
@@ -303,6 +388,7 @@ func cmdAct(e *env, args []string) error {
   borg act push [--remote NAME]
   borg act pr --title TITLE [--body TEXT] [--base BRANCH] [--draft] [--remote NAME]
   borg act run [--dir DIR] -- COMMAND LINE
+  borg act area NAME --description TEXT [--project DIR]… [RULES]
 each with --why TEXT for what the Queen needs to know to decide`
 	o := newOpts()
 	message := o.str("m", "message")
@@ -313,6 +399,8 @@ each with --why TEXT for what the Queen needs to know to decide`
 	draft := o.flag("draft")
 	remote := o.str("remote")
 	dir := o.str("dir", "d")
+	description := o.str("description")
+	projects := o.list("project")
 	rest, err := o.parse(args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
@@ -349,6 +437,23 @@ each with --why TEXT for what the Queen needs to know to decide`
 			if req.Body, err = textFrom(nil, e.stdin); err != nil {
 				return err
 			}
+		}
+	case "area":
+		if len(rest) == 0 {
+			return errors.New(usage)
+		}
+		req.Area, req.Description = rest[0], *description
+		if len(rest) > 1 || req.Body == "-" {
+			if req.Body, err = textFrom(rest[1:], e.stdin); err != nil {
+				return err
+			}
+		}
+		for _, project := range *projects {
+			abs, err := filepath.Abs(project)
+			if err != nil {
+				return err
+			}
+			req.Projects = append(req.Projects, abs)
 		}
 	case "run":
 		req.Command = commandLine(rest)
@@ -464,8 +569,8 @@ func cmdGitHook(e *env, args []string) error {
 }
 
 // cmdDroneExec runs a harness with this borg first on PATH, so the drone and
-// its hooks call the same binary as the vinculum that started them, and with
-// git set to run borg's hooks.
+// its hooks call the same binary as the vinculum that started them, with git
+// set to run borg's hooks, and without what its area's rules take away.
 func cmdDroneExec(e *env, args []string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -481,6 +586,10 @@ func cmdDroneExec(e *env, args []string) error {
 	for name, value := range githook.Env(os.Environ()) {
 		os.Setenv(name, value)
 	}
+	for _, name := range strings.Split(os.Getenv(harness.WithoutEnv), ":") {
+		os.Unsetenv(name)
+	}
+	os.Unsetenv(harness.WithoutEnv)
 	bin, err := exec.LookPath(args[0])
 	if err != nil {
 		return err

@@ -264,6 +264,10 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		env[githook.DirsEnv] = strings.Join(append([]string{b.Dir}, b.Protect...), string(os.PathListSeparator))
 	}
 	maps.Copy(env, s.DroneEnv)
+	if area, err := s.Home.Area(b.Prefix); err == nil {
+		start.Connectors = area.Reach.Connectors
+		limit(env, area.Reach)
+	}
 	block, err := s.Rex.Start(ctx, rex.StartOptions{
 		Session: b.Session,
 		Dir:     b.Dir,
@@ -294,6 +298,43 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 	s.publish("drone.started", b.Directive, drone.Designation, "")
 	s.logf("%s started for %s in %s", drone.Designation, b.Directive, block)
 	return drone, nil
+}
+
+// withheld stands in a drone's environment for a GitHub token its area's
+// rules take away. gh uses a token from the environment before the one it
+// has stored, so it has none that works.
+const withheld = "withheld-by-borg"
+
+// limit changes a drone's environment to what its area's rules let it
+// reach: without the Queen's SSH agent, and without her GitHub token.
+func limit(env map[string]string, reach home.Reach) {
+	var without []string
+	if reach.SSH != nil && !*reach.SSH {
+		without = append(without, "SSH_AUTH_SOCK")
+	}
+	if reach.GitHub != nil && !*reach.GitHub {
+		without = append(without, "GITHUB_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+		env["GH_TOKEN"], env["GH_ENTERPRISE_TOKEN"] = withheld, withheld
+	}
+	if len(without) > 0 {
+		env[harness.WithoutEnv] = strings.Join(without, ":")
+	}
+}
+
+// reachLine tells a drone what its area's rules take away, or "".
+func reachLine(reach home.Reach) string {
+	var gone, fails []string
+	if reach.SSH != nil && !*reach.SSH {
+		gone, fails = append(gone, "the Queen's SSH agent"), append(fails, "SSH to other machines")
+	}
+	if reach.GitHub != nil && !*reach.GitHub {
+		gone, fails = append(gone, "her GitHub token"), append(fails, "`gh`")
+	}
+	if len(gone) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The area's drones work without %s: %s will not work for you. Where the work needs it, say so in your report.\n",
+		strings.Join(gone, " and without "), strings.Join(fails, " and "))
 }
 
 // end marks a drone as ended and tells the watchers why. The question of a
