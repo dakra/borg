@@ -9,9 +9,28 @@ import (
 	"path/filepath"
 )
 
+// Efforts are the reasoning efforts every harness takes, the lowest first.
+// Claude Code and pi run a model that lacks one at the highest it has below
+// it. Codex and agy refuse to start: Codex's models of the four sizes have
+// all five, and agy's adapter lowers the effort itself.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// EffortOn returns the effort an adapter's harness runs a model at when it
+// is asked for effort: a lower one where the harness refuses what the model
+// lacks, and the adapter knows the model.
+func EffortOn(a Adapter, model, effort string) string {
+	if lowers, ok := a.(interface {
+		Effort(model, effort string) string
+	}); ok {
+		return lowers.Effort(model, effort)
+	}
+	return effort
+}
+
 // Start describes the session an adapter builds a start line for.
 type Start struct {
 	Model     string // empty for the harness's default
+	Effort    string // one of Efforts; empty for the harness's default
 	SessionID string // from NewSessionID
 	Name      string // shown by the harness; the drone's designation
 	Dir       string // the directory the session works in
@@ -80,11 +99,11 @@ type Adapter interface {
 	// config directory, where an account's sign-in lives; "" for a harness
 	// that has no such variable.
 	ConfigEnv() string
-	// Argv returns the command that starts a session: without permission
-	// prompts, without connectors unless Start.Connectors asks for them,
-	// and with hooks that call `borg hook`.
-	// The tool hook runs at least for the shell and for the tools that
-	// read the web.
+	// Argv returns the command that starts a session: on the model and at
+	// the effort that Start names, without permission prompts, without
+	// connectors unless Start.Connectors asks for them, and with hooks that
+	// call `borg hook`. The tool hook runs at least for the shell and for
+	// the tools that read the web.
 	Argv(Start) []string
 	// ParseHook reads the JSON a harness passed to a hook on stdin. A Hook
 	// without an Event is one the vinculum has no use for.

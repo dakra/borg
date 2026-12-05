@@ -38,7 +38,8 @@ func cmdNew(e *env, args []string) error {
 	model := o.str("model", "m")
 	harness := o.str("harness")
 	area := o.str("area", "a")
-	level := o.str("level", "l")
+	size := o.str("size", "s")
+	effort := o.str("effort", "e")
 	worktree := o.flag("worktree", "w")
 	grants := o.list("grant", "g")
 	asJSON := o.flag("json")
@@ -76,7 +77,7 @@ func cmdNew(e *env, args []string) error {
 	var started api.Started
 	req := api.NewRequest{
 		Name: *name, Words: words, Dir: abs, Cwd: cwd, CubeDir: *cubeDir, Host: *host,
-		Harness: *harness, Model: *model, Level: *level, Area: *area, Grants: *grants,
+		Harness: *harness, Model: *model, Size: *size, Effort: *effort, Area: *area, Grants: *grants,
 	}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
@@ -163,11 +164,11 @@ func cmdLs(e *env, args []string) error {
 			if model == "" {
 				model = "default"
 			}
-			switch {
-			case dr.Level != "":
-				model += fmt.Sprintf(" (%s, %s)", dr.Level, dr.Subscription)
-			case dr.Subscription != "":
-				model += fmt.Sprintf(" (%s)", dr.Subscription)
+			if dr.Effort != "" {
+				model += " " + dr.Effort
+			}
+			if of := slices.DeleteFunc([]string{dr.Size, dr.Subscription}, func(s string) bool { return s == "" }); len(of) > 0 {
+				model += " (" + strings.Join(of, ", ") + ")"
 			}
 			what := dr.Activity
 			switch {
@@ -196,15 +197,16 @@ func cmdBudget(e *env, args []string) error {
 	cube := o.str("cube")
 	depth := o.str("depth")
 	bodies := o.str("bodies")
-	level := o.str("level")
+	size := o.str("size", "s")
+	effort := o.str("effort", "e")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) != 1 {
-		return errors.New("usage: borg budget DIRECTIVE [--depth N] [--bodies N] [--level LEVEL]")
+		return errors.New("usage: borg budget DIRECTIVE [--depth N] [--bodies N] [--size SIZE] [--effort EFFORT]")
 	}
-	req := api.BudgetRequest{Directive: rest[0], Level: *level}
+	req := api.BudgetRequest{Directive: rest[0], Size: *size, Effort: *effort}
 	for flag, into := range map[*string]*int{depth: &req.Depth, bodies: &req.Bodies} {
 		if *flag == "" {
 			continue
@@ -563,11 +565,8 @@ func cmdSubscription(e *env, args []string) error {
 		fmt.Fprint(e.stdout, subs.Text)
 		return nil
 	}
-	if len(subs.List) == 0 {
-		fmt.Fprintln(e.stdout, "This cube has no subscriptions.toml: a drone runs on the harness and model that are named when it starts.")
-		return nil
-	}
-	fmt.Fprintf(e.stdout, "levels, the weakest first: %s; default %s\n", strings.Join(subs.Levels, ", "), subs.Default)
+	fmt.Fprintf(e.stdout, "a directive of yours runs at the size %s and the effort %s; a drone that a drone asks for, at %s and %s\n",
+		subs.Directive.Size, subs.Directive.Effort, subs.Request.Size, subs.Request.Effort)
 	for _, sub := range subs.List {
 		state := "available"
 		switch {
@@ -579,9 +578,9 @@ func cmdSubscription(e *env, args []string) error {
 			state = "exhausted until " + sub.Until.Local().Format("2006-01-02 15:04")
 		}
 		fmt.Fprintf(e.stdout, "\n%s  %s, %s  %s  drones now: %d\n", sub.Name, sub.Harness, sub.Vendor, state, sub.Live)
-		for _, level := range subs.Levels {
-			if model := sub.Models[level]; model != "" {
-				fmt.Fprintf(e.stdout, "  %-10s %s\n", level, model)
+		for _, size := range subs.Sizes {
+			if model := sub.Models[size]; model != "" {
+				fmt.Fprintf(e.stdout, "  %-3s %s\n", size, model)
 			}
 		}
 	}

@@ -51,8 +51,11 @@ type Server struct {
 	// only.
 	Reach    func(host string) Reach
 	Adapters map[string]harness.Adapter
-	BorgBin  string // the borg binary that drones run
-	Socket   string // the socket drones call back on
+	// Shared is the subscriptions.toml of borg's config directory, which
+	// says what the cube's own file leaves open; empty for none.
+	Shared  string
+	BorgBin string // the borg binary that drones run
+	Socket  string // the socket drones call back on
 	// GitHooks is the directory of the hooks git runs for drones; without
 	// it drones run git as the Queen does.
 	GitHooks string

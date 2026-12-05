@@ -45,6 +45,9 @@ func (Claude) Argv(s Start) []string {
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
+	if s.Effort != "" {
+		argv = append(argv, "--effort", s.Effort)
+	}
 	argv = append(argv, "--dangerously-skip-permissions")
 	if !s.Connectors {
 		argv = append(argv, "--strict-mcp-config", "--no-chrome")

@@ -45,12 +45,15 @@ type NewRequest struct {
 	// names it: a host's label or a server's address. Empty for the
 	// Queen's machine.
 	Host string `json:"host,omitempty"`
-	// Harness and Model name what the drone runs on. Without them it runs
-	// on a model of the level Level, or of the cube's default level; in a
-	// cube without subscriptions, on "claude".
+	// Model names the model the drone runs on, outright. Without it the
+	// drone runs on a model of the size Size, or of the size the cube
+	// gives a directive of hers. Harness names the harness, in place of
+	// the first one that has such a model. Effort is the reasoning effort,
+	// in place of the cube's own for a directive of hers.
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
-	Level   string `json:"level,omitempty"`
+	Size    string `json:"size,omitempty"`
+	Effort  string `json:"effort,omitempty"`
 	// Area is the area the drone belongs to. Without it, a directive that
 	// starts in a project of an area is that area's.
 	Area string `json:"area,omitempty"`
@@ -97,9 +100,10 @@ type HandoverRequest struct {
 	// Replace lets the Queen hand over a directive whose drone still
 	// runs: that drone's terminal is closed.
 	Replace bool `json:"replace,omitempty"`
-	// Level is the level the fresh body is picked at, when the work is
-	// above the directive's own.
-	Level string `json:"level,omitempty"`
+	// Size is the size of model the fresh body is picked at, and Effort
+	// the effort it runs at, when the work is above the directive's own.
+	Size   string `json:"size,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // RequestRequest asks an area for work: a directive of its own under the
@@ -113,8 +117,10 @@ type RequestRequest struct {
 	// Dir overrides where the drone works, or what its worktree is taken
 	// from.
 	Dir string `json:"dir,omitempty"`
-	// Level is the level the drone is picked at.
-	Level string `json:"level,omitempty"`
+	// Size is the size of model the drone is picked at, and Effort the
+	// effort it runs at.
+	Size   string `json:"size,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// Review asks for a drone of another vendor than the caller's.
 	Review bool `json:"review,omitempty"`
 }
@@ -315,7 +321,10 @@ type BudgetRequest struct {
 	Directive string `json:"directive"`
 	Depth     int    `json:"depth,omitempty"`
 	Bodies    int    `json:"bodies,omitempty"`
-	Level     string `json:"level,omitempty"`
+	// Size and Effort are the highest a request under the directive may
+	// name.
+	Size   string `json:"size,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // SubscriptionRequest asks for the cube's subscriptions, or with a name and
@@ -330,11 +339,23 @@ type SubscriptionRequest struct {
 	For string `json:"for,omitempty"`
 }
 
-// Subscriptions is the cube's subscription list with the state of each.
+// At is a size of model and a reasoning effort.
+type At struct {
+	Size   string `json:"size"`
+	Effort string `json:"effort"`
+}
+
+// Subscriptions is what the cube's drones run on: the size and effort of a
+// drone for which none is named, and the subscription list with the state
+// of each.
 type Subscriptions struct {
-	Levels  []string       `json:"levels"` // the weakest first
-	Default string         `json:"default"`
-	List    []Subscription `json:"subscriptions"` // in the order they are used
+	Sizes   []string `json:"sizes"`   // the smallest first
+	Efforts []string `json:"efforts"` // the lowest first
+	// Directive is what a directive of the Queen's runs at, and Request
+	// what a drone does that a drone asks for.
+	Directive At             `json:"directive"`
+	Request   At             `json:"request"`
+	List      []Subscription `json:"subscriptions"` // in the order they are used
 	// Text, when set, is for the caller to read: what a change means.
 	Text string `json:"text,omitempty"`
 }
@@ -391,9 +412,22 @@ type Listing struct {
 	Cube string `json:"cube"`
 	// Dir is the cube's directory, where a directive starts that names
 	// no other place; empty when the cube has none.
-	Dir        string      `json:"dir,omitempty"`
+	Dir string `json:"dir,omitempty"`
+	// Start is what a directive of the Queen's runs on for which she
+	// names nothing.
+	Start      Runs        `json:"start"`
 	Directives []Directive `json:"directives"` // a requested directive follows the one it was requested from
 	Areas      []Area      `json:"areas"`
+}
+
+// Runs is what a drone runs on.
+type Runs struct {
+	Size   string `json:"size,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Harness and Model are empty when no subscription has a model of
+	// the size and quota left.
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
 }
 
 // Area is one area in a listing.
@@ -415,7 +449,8 @@ type Directive struct {
 	Parent    string    `json:"parent,omitempty"`
 	Depth     int       `json:"depth"` // 1 for a directive the Queen started
 	Area      string    `json:"area,omitempty"`
-	Level     string    `json:"level,omitempty"`
+	Size      string    `json:"size,omitempty"`
+	Effort    string    `json:"effort,omitempty"`
 	Workspace string    `json:"workspace,omitempty"`
 	Branch    string    `json:"branch,omitempty"`
 	Dir       string    `json:"dir"`
@@ -432,10 +467,13 @@ type Drone struct {
 	Designation string `json:"designation"`
 	Harness     string `json:"harness"`
 	Model       string `json:"model,omitempty"`
-	// Subscription and Level are set for a drone that was picked by its
-	// level from the cube's subscriptions.
+	// Subscription is the subscription whose account the drone runs on,
+	// and Size the size its model was picked at; Size is empty for a
+	// drone whose model was named outright. Effort is the effort it was
+	// started at.
 	Subscription string `json:"subscription,omitempty"`
-	Level        string `json:"level,omitempty"`
+	Size         string `json:"size,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	// Question is set for a body that answers one question for the
 	// directive's drone; CloneOf names the drone it is a clone of.
 	Question int64  `json:"question,omitempty"`

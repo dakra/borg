@@ -352,7 +352,7 @@ func TestBudgets(t *testing.T) {
 		t.Errorf("a drone's budget answered %d", code)
 	}
 	c.must("", "POST", "/v1/budget", api.BudgetRequest{Directive: top.Directive, Bodies: 3}, &text)
-	if text.Text != top.Directive+": requests 3 deep, 3 drones at once" {
+	if text.Text != top.Directive+": requests 3 deep, 3 drones at once, sizes up to l, efforts up to high" {
 		t.Errorf("budget answered %q", text.Text)
 	}
 	if code := c.call(top.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "beta", Workspace: "none", Text: "one too many"}, nil); code != http.StatusConflict {
@@ -369,7 +369,7 @@ func TestBudgets(t *testing.T) {
 	c.request(other.RexBlock, "alpha", "none", "x")
 
 	c.must("", "POST", "/v1/budget", api.BudgetRequest{Directive: top.Directive, Depth: 4}, &text)
-	if text.Text != top.Directive+": requests 4 deep, 3 drones at once" {
+	if text.Text != top.Directive+": requests 4 deep, 3 drones at once, sizes up to l, efforts up to high" {
 		t.Errorf("budget answered %q", text.Text)
 	}
 }

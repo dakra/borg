@@ -89,6 +89,9 @@ func (p Pi) Argv(s Start) []string {
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
+	if s.Effort != "" {
+		argv = append(argv, "--thinking", s.Effort)
+	}
 	if !s.Connectors {
 		argv = append(argv, "--no-mcp")
 	}

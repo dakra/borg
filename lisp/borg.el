@@ -144,6 +144,7 @@ INPUT is a string for its standard input."
   name
   default                       ; non-nil for the cube borg takes when none is named
   dir                           ; where its directives start that name no place
+  start                         ; what its directives run on that name nothing
   directives                    ; as `borg ls' lists them, closed ones too
   areas
   items                         ; what waits in its inbox
@@ -206,7 +207,8 @@ While a reading is under way, one more follows it."
                      (when listing
                        (setf (borg--cube-directives cube) (alist-get 'directives (car listing))
                              (borg--cube-areas cube) (alist-get 'areas (car listing))
-                             (borg--cube-dir cube) (alist-get 'dir (car listing))))
+                             (borg--cube-dir cube) (alist-get 'dir (car listing))
+                             (borg--cube-start cube) (alist-get 'start (car listing))))
                      (when items
                        (borg--take-items cube (alist-get 'items (car items))))
                      (setf (borg--cube-error cube) (car errors))
@@ -991,7 +993,8 @@ ALL are the directives to look for its requests in."
                   (and (equal state "blocked") .status_detail
                        (concat ": " .status_detail))
                   (borg--shadow "  " .harness (if .model (concat " " .model) "")
-                                (if .level (concat " (" .level ")") ""))
+                                (if .effort (concat " " .effort) "")
+                                (if .size (concat " (" .size ")") ""))
                   (cond (.clone_of (borg--shadow "  a clone of " .clone_of ", answers a question"))
                         (.question (borg--shadow "  answers a question")))
                   (and .outside
@@ -1146,6 +1149,23 @@ A space is typed as such: a command that is granted has them."
       (push grant grants))
     (nreverse grants)))
 
+(defun borg--new-runs-on ()
+  "Return the heading of what a drone runs on, in the menu of `borg-new'.
+It names what the cube picks where the menu names nothing."
+  (let* ((name (transient-arg-value "--cube=" (transient-get-value)))
+         (cube (seq-find (if name
+                             (lambda (cube) (equal (borg--cube-name cube) name))
+                           #'borg--cube-default)
+                         borg--cubes)))
+    (let-alist (and cube (borg--cube-start cube))
+      (if .size
+          (format "It runs on %s at the effort %s, or on what its area or you name"
+                  (if .harness
+                      (format "%s %s (size %s)" .harness .model .size)
+                    (format "a model of the size %s" .size))
+                  .effort)
+        "What it runs on"))))
+
 ;;;###autoload (autoload 'borg-new "borg" nil t)
 (transient-define-prefix borg-new ()
   "Start a directive with a drone.
@@ -1154,7 +1174,8 @@ Elsewhere the directive starts in the cube's directory, when the cube has
 one, and else in the current project or directory.  With a prefix
 argument the menu asks for the cube's directory, wherever you are."
   :value #'borg--new-value
-  :incompatible '(("--cube-dir" "--dir=") ("--cube-dir" "--area="))
+  :incompatible '(("--cube-dir" "--dir=") ("--cube-dir" "--area=")
+                  ("--size=" "--model="))
   ["A directive"
    ("-d" "Directory" "--dir=" :reader borg--read-dir)
    ("-D" "In the cube's directory" "--cube-dir")
@@ -1164,10 +1185,12 @@ argument the menu asks for the cube's directory, wherever you are."
    ("-n" "Name" "--name=")
    ("-g" "Done without asking you" "--grant="
     :multi-value repeat :reader borg--read-grants)
-   ("-l" "Level, in place of a harness and a model" "--level=")
-   ("-H" "Harness" "--harness=")
-   ("-m" "Model" "--model=")
    ("-c" "Cube, when not the default one" "--cube=" :reader borg--read-cube)]
+  [:description borg--new-runs-on
+   ("-s" "Size of model" "--size=" :choices ("s" "m" "l" "xl"))
+   ("-e" "Effort" "--effort=" :choices ("low" "medium" "high" "xhigh" "max"))
+   ("-H" "Harness" "--harness=" :choices ("claude" "codex" "pi" "agy"))
+   ("-m" "Model, in place of a size" "--model=")]
   [("RET" "Write its words" borg-new-words)]
   (interactive)
   ;; The cubes and their areas are read for the menu to offer.

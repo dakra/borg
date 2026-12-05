@@ -1,6 +1,7 @@
 package vinculum
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -11,34 +12,33 @@ import (
 	"time"
 
 	"github.com/dakra/borg/internal/api"
+	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/store"
 )
-
-// DefaultHarness runs the drones of a cube without subscriptions whose
-// harness is not named.
-const DefaultHarness = "claude"
 
 // run is what a body runs on.
 type run struct {
 	Harness string
 	Model   string
+	Effort  string
 	// Subscription is the subscription whose account the body runs on;
-	// empty where the cube's list has none for its harness. Level is set
-	// for a body that was picked by its level.
+	// empty where the cube's list has none for its harness. Size is set
+	// for a body whose model was picked by its size, and empty for one
+	// whose model was named outright.
 	Subscription string
-	Level        string
+	Size         string
 	// Config is the config directory of the subscription's account; empty
 	// for the harness's own.
 	Config string
 }
 
 // noBody is the error of a pick that found nothing: no subscription has a
-// model at the level and quota left, or none of a harness that was named
-// outright has quota left.
+// model of the size and quota left, or none of a harness that was named
+// has.
 type noBody struct {
-	Level   string
-	Harness string   // the harness that was named, in place of a level
+	Size    string   // empty where the model was named outright
+	Harness string   // the harness that was named
 	Avoid   string   // the vendor the body was not to come from
 	Why     []string // of each subscription that was looked at, why not that one
 }
@@ -49,36 +49,29 @@ func (e *noBody) Error() string {
 		what = "no body of another vendor than " + e.Avoid + " " + e.where()
 	}
 	if len(e.Why) == 0 {
-		return what + " is on the list: no subscription names a model for that level"
+		return what + " is on the list: no subscription names a model of that size"
 	}
 	return what + " is left: " + strings.Join(e.Why, "; ")
 }
 
 // where says what a body was looked for at.
 func (e *noBody) where() string {
-	if e.Harness != "" {
+	switch {
+	case e.Size == "":
 		return "on " + e.Harness
+	case e.Harness != "":
+		return "on " + e.Harness + " at the size " + e.Size
 	}
-	return "at the level " + e.Level
+	return "at the size " + e.Size
 }
 
-// subscriptions reads the cube's subscription list.
+// subscriptions reads what the cube's drones run on.
 func (s *Server) subscriptions() (home.Subscriptions, error) {
-	subs, err := s.Home.Subscriptions()
+	subs, err := s.Home.Subscriptions(s.Shared)
 	if err != nil {
 		return subs, errorf(http.StatusConflict, "%v", err)
 	}
 	return subs, nil
-}
-
-// noLevels is the answer to a level named in a cube that has none.
-func noLevels() error {
-	return errorf(http.StatusBadRequest, "this cube has no subscriptions.toml, and so no levels")
-}
-
-// notALevel is the answer to a level the cube does not have.
-func notALevel(subs home.Subscriptions, level string) error {
-	return errorf(http.StatusBadRequest, "%q is not one of the levels: %s", level, strings.Join(subs.Levels, ", "))
 }
 
 // problem says why no body can come from a subscription as it is written,
@@ -94,20 +87,27 @@ func (s *Server) problem(sub home.Subscription) string {
 	return ""
 }
 
-// pick returns the first of the cube's subscriptions that has a model at
-// the level and quota left, and that is not of the vendor to avoid. It never
-// answers with another level.
-func (s *Server) pick(subs home.Subscriptions, level, avoid string) (run, error) {
-	if _, ok := subs.Rank(level); !ok {
-		return run{}, notALevel(subs, level)
+// pick returns the first of the cube's subscriptions that has a model of
+// the size and quota left, and that is not of the vendor to avoid. With a
+// harness named, only its subscriptions are looked at, and where the list
+// has none of it the body runs on the harness's own account, on the model
+// that is known for the size. It never answers with another size.
+func (s *Server) pick(subs home.Subscriptions, harnessName, size, avoid string) (run, error) {
+	if !slices.Contains(home.Sizes, size) {
+		return run{}, sizes.not(size)
 	}
 	exhausted, err := s.Store.Exhausted(s.now())
 	if err != nil {
 		return run{}, err
 	}
-	none := &noBody{Level: level, Avoid: avoid}
+	none := &noBody{Size: size, Harness: harnessName, Avoid: avoid}
+	listed := false
 	for _, sub := range subs.List {
-		model := sub.Models[level]
+		if harnessName != "" && sub.Harness != harnessName {
+			continue
+		}
+		listed = true
+		model := sub.Models[size]
 		if model == "" {
 			continue
 		}
@@ -117,10 +117,25 @@ func (s *Server) pick(subs home.Subscriptions, level, avoid string) (run, error)
 		case why != "":
 			none.Why = append(none.Why, why)
 		default:
-			return run{Harness: sub.Harness, Model: model, Subscription: sub.Name, Level: level, Config: sub.Config}, nil
+			return run{Harness: sub.Harness, Model: model, Subscription: sub.Name, Size: size, Config: sub.Config}, nil
 		}
 	}
-	return run{}, none
+	if harnessName == "" || listed {
+		return run{}, none
+	}
+	if _, ok := s.Adapters[harnessName]; !ok {
+		return run{}, errorf(http.StatusBadRequest, "unknown harness %q", harnessName)
+	}
+	own, _ := home.OwnAccount(harnessName)
+	switch model := own.Models[size]; {
+	case model == "":
+		return run{}, none
+	case avoid != "" && own.Vendor == avoid:
+		none.Why = append(none.Why, harnessName+" is "+avoid+"'s")
+		return run{}, none
+	default:
+		return run{Harness: harnessName, Model: model, Size: size}, nil
+	}
 }
 
 // unusable says why no body can come from a subscription now, or "".
@@ -137,8 +152,8 @@ func (s *Server) unusable(sub home.Subscription, exhausted map[string]time.Time)
 	return ""
 }
 
-// named returns what a body runs on whose harness was named outright: the
-// account of the first subscription of that harness that has quota left,
+// named returns what a body runs on whose model was named outright: the
+// account of the first subscription of its harness that has quota left,
 // and the harness's own account where the list has none for it.
 func (s *Server) named(subs home.Subscriptions, harnessName, model string) (run, error) {
 	exhausted, err := s.Store.Exhausted(s.now())
@@ -162,42 +177,55 @@ func (s *Server) named(subs home.Subscriptions, harnessName, model string) (run,
 	return run{Harness: harnessName, Model: model}, nil
 }
 
-// runFor returns what the body of a directive runs on: the harness and
-// model its header names, else a subscription's model at its level.
+// runFor returns what the body of a directive runs on: the model its header
+// names, else a subscription's model of its size, at its effort.
 func (s *Server) runFor(d home.Directive) (run, error) {
 	subs, err := s.subscriptions()
 	if err != nil {
 		return run{}, err
 	}
-	switch {
-	case d.Harness != "":
-		return s.named(subs, d.Harness, d.Model)
-	case subs.Any():
-		level := d.Level
-		if level == "" {
-			level = subs.Default
-		}
-		return s.pick(subs, level, d.Avoid)
-	case d.Level != "" || d.Avoid != "":
-		return run{}, errorf(http.StatusConflict,
-			"%s is at the level %s, and this cube has no subscriptions.toml any more. No other model is used in its place: put the list back", d.ID, d.Level)
+	effort := cmp.Or(d.Effort, subs.Effort)
+	if !slices.Contains(harness.Efforts, effort) {
+		return run{}, efforts.not(effort)
 	}
-	return run{Harness: DefaultHarness, Model: d.Model}, nil
+	var runs run
+	if d.Model != "" {
+		runs, err = s.named(subs, cmp.Or(d.Harness, subs.Harness()), d.Model)
+	} else {
+		runs, err = s.pick(subs, d.Harness, cmp.Or(d.Size, subs.Size), d.Avoid)
+	}
+	runs.Effort = effort
+	return runs, err
 }
 
 // runForArea returns what a body of an area runs on that is started for a
 // drone's directive without holding one of its own: what the area names,
-// else what the directive's own body would.
+// else what the directive's own body would. Where the area's harness takes
+// the place of a model that the directive names, the body is of the size
+// of a request that names none.
 func (s *Server) runForArea(area home.Area, asker store.Drone, d home.Directive) (run, error) {
 	if area.Harness != "" || area.Model != "" {
 		d.Harness, d.Model = runsOn(area, asker.Harness, asker.Model)
+	}
+	if d.Model == "" && d.Size == "" {
+		subs, err := s.subscriptions()
+		if err != nil {
+			return run{}, err
+		}
+		top, _, err := s.top(d)
+		if err != nil {
+			return run{}, err
+		}
+		if d.Size, err = s.sizeUnder(subs, top, ""); err != nil {
+			return run{}, err
+		}
 	}
 	return s.runFor(d)
 }
 
 // runOf returns what a live drone runs on, for a clone of it.
 func runOf(d store.Drone) run {
-	return run{Harness: d.Harness, Model: d.Model, Subscription: d.Subscription, Level: d.Level, Config: d.Config}
+	return run{Harness: d.Harness, Model: d.Model, Effort: d.Effort, Subscription: d.Subscription, Size: d.Size, Config: d.Config}
 }
 
 // vendorOf returns the vendor whose model a drone runs on, or "" when that
@@ -209,40 +237,77 @@ func vendorOf(subs home.Subscriptions, d store.Drone) string {
 	return home.VendorOf(d.Harness)
 }
 
-// ceiling returns the highest level a request under a top directive may
-// name: its budget's, else the level of the top directive itself, else the
-// default level.
-func (s *Server) ceiling(subs home.Subscriptions, top home.Directive) string {
-	for _, level := range []string{s.budgetOf(top).Level, top.Level} {
-		if _, ok := subs.Rank(level); ok {
-			return level
-		}
-	}
-	return subs.Default
+// dial is one of the two things a body is picked by: the size of its
+// model, or its effort.
+type dial struct {
+	list []string // the lowest first
+	one  string
+	many string
+	flag string
 }
 
-// levelFor returns the level a body under a top directive is picked at: the
-// one that was asked for, which the top directive's budget must allow, else
-// the default level or the highest the budget allows, whichever is lower.
-func (s *Server) levelFor(subs home.Subscriptions, top home.Directive, asked string) (string, error) {
-	highest := s.ceiling(subs, top)
-	most, _ := subs.Rank(highest)
+var (
+	sizes   = dial{home.Sizes, "a size", "sizes", "--size"}
+	efforts = dial{harness.Efforts, "an effort", "efforts", "--effort"}
+)
+
+// not is the answer to a word that is not on the dial.
+func (d dial) not(word string) error {
+	return errorf(http.StatusBadRequest, "%q is not %s: %s", word, d.one, strings.Join(d.list, ", "))
+}
+
+// first returns the first of the words that is on the dial, or "".
+func (d dial) first(words ...string) string {
+	for _, word := range words {
+		if slices.Contains(d.list, word) {
+			return word
+		}
+	}
+	return ""
+}
+
+// within returns what a body under a top directive gets on the dial: what
+// was asked for, which the ceiling must allow, else what a request gets
+// that names nothing or the ceiling, whichever is lower.
+func (d dial) within(top home.Directive, asked, unasked, highest string) (string, error) {
+	most := slices.Index(d.list, highest)
 	if asked == "" {
-		if rank, _ := subs.Rank(subs.Default); rank <= most {
-			return subs.Default, nil
+		if slices.Index(d.list, unasked) <= most {
+			return unasked, nil
 		}
 		return highest, nil
 	}
-	rank, ok := subs.Rank(asked)
-	if !ok {
-		return "", notALevel(subs, asked)
+	rank := slices.Index(d.list, asked)
+	if rank < 0 {
+		return "", d.not(asked)
 	}
 	if rank > most {
 		return "", errorf(http.StatusConflict,
-			"the budget of %s allows levels up to %s: do this at that level, or have the Queen raise it with `borg budget %s --level %s`",
-			top.ID, highest, top.ID, asked)
+			"the budget of %s allows %s up to %s: do this at that, or have the Queen raise it with `borg budget %s %s %s`",
+			top.ID, d.many, highest, top.ID, d.flag, asked)
 	}
 	return asked, nil
+}
+
+// ceiling returns the highest size and effort a request under a top
+// directive may name: its budget's, else the top directive's own, else
+// those of a directive for which none is named.
+func (s *Server) ceiling(subs home.Subscriptions, top home.Directive) home.At {
+	budget := s.budgetOf(top)
+	return home.At{
+		Size:   sizes.first(budget.Size, top.Size, subs.Size),
+		Effort: efforts.first(budget.Effort, top.Effort, subs.Effort),
+	}
+}
+
+// sizeUnder and effortUnder return the size and the effort that a body
+// under a top directive gets, from what was asked for.
+func (s *Server) sizeUnder(subs home.Subscriptions, top home.Directive, asked string) (string, error) {
+	return sizes.within(top, asked, subs.Request.Size, s.ceiling(subs, top).Size)
+}
+
+func (s *Server) effortUnder(subs home.Subscriptions, top home.Directive, asked string) (string, error) {
+	return efforts.within(top, asked, subs.Request.Effort, s.ceiling(subs, top).Effort)
 }
 
 // noBodyTitle begins the title of the inbox item about a body that was not
@@ -356,7 +421,10 @@ func (s *Server) subscription(ctx context.Context, c caller, req api.Subscriptio
 	if err != nil {
 		return api.Subscriptions{}, err
 	}
-	out := api.Subscriptions{Levels: subs.Levels, Default: subs.Default, List: []api.Subscription{}}
+	out := api.Subscriptions{
+		Sizes: home.Sizes, Efforts: harness.Efforts, List: []api.Subscription{},
+		Directive: api.At{Size: subs.Size, Effort: subs.Effort}, Request: api.At(subs.Request),
+	}
 	if req.Name != "" {
 		sub, ok := subs.Find(req.Name)
 		if !ok {
@@ -425,7 +493,7 @@ func (s *Server) exhaustedText(name string, until time.Time) string {
 	if !until.IsZero() {
 		b.WriteString(" until " + until.Local().Format("2006-01-02 15:04"))
 	}
-	b.WriteString(". A new body comes from the next subscription that has a model at its level.\n")
+	b.WriteString(". A new body comes from the next subscription that has a model of its size.\n")
 	live, err := s.Store.Drones(true)
 	if err != nil {
 		return b.String()
@@ -474,7 +542,7 @@ func (s *Server) usage(ctx context.Context, c caller, req api.UsageRequest) (api
 		}
 		under = topOf(d.ID)
 	}
-	subs, _ := s.Home.Subscriptions()
+	subs, _ := s.Home.Subscriptions(s.Shared)
 	drones, err := s.Store.Drones(false)
 	if err != nil {
 		return out, err
@@ -503,7 +571,7 @@ func (s *Server) usage(ctx context.Context, c caller, req api.UsageRequest) (api
 		}
 		name := d.Subscription
 		if name == "" {
-			name = strings.TrimSpace(d.Harness+" "+d.Model) + ", named outright"
+			name = strings.TrimSpace(d.Harness+" "+d.Model) + ", on no subscription"
 		}
 		count(bySubscription, name, d)
 		// Under one directive, each directive below it has a line of its own.
@@ -512,8 +580,8 @@ func (s *Server) usage(ctx context.Context, c caller, req api.UsageRequest) (api
 		}
 		count(byDirective, top, d)
 	}
-	// The subscriptions come in the order they are used, then what was
-	// named outright.
+	// The subscriptions come in the order they are used, then what ran on
+	// none.
 	for _, sub := range subs.List {
 		if row := bySubscription[sub.Name]; row != nil {
 			out.Subscriptions = append(out.Subscriptions, *row)
@@ -536,32 +604,52 @@ func sorted(rows map[string]*api.Used) []api.Used {
 	return out
 }
 
-// levelsBrief tells a drone of the cube's levels, or "" in a cube that has
-// none.
-func (s *Server) levelsBrief(drone store.Drone, d home.Directive, requests bool) string {
-	subs, err := s.Home.Subscriptions()
-	if err != nil || !subs.Any() {
+// runsBrief tells a drone what it runs on, and how work is addressed.
+func (s *Server) runsBrief(drone store.Drone, d home.Directive, requests bool) string {
+	subs, err := s.Home.Subscriptions(s.Shared)
+	if err != nil {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Work is addressed to a level. From the weakest to the strongest, the levels are: %s. ", strings.Join(subs.Levels, ", "))
-	if drone.Level != "" {
-		fmt.Fprintf(&b, "You run at the level %s. ", drone.Level)
+	fmt.Fprintf(&b, "- Work is addressed to a size of model and an effort. From the smallest, the sizes are: %s. From the lowest, the efforts are: %s. ",
+		strings.Join(home.Sizes, ", "), strings.Join(harness.Efforts, ", "))
+	if drone.Size != "" {
+		fmt.Fprintf(&b, "You run on a model of the size %s", drone.Size)
 	} else {
-		fmt.Fprintf(&b, "You run on %s, which was named outright. ", strings.TrimSpace(drone.Harness+" "+drone.Model))
+		fmt.Fprintf(&b, "You run on %s, which was named outright", strings.TrimSpace(drone.Harness+" "+drone.Model))
 	}
+	if drone.Effort != "" {
+		fmt.Fprintf(&b, ", at the effort %s", drone.Effort)
+	}
+	b.WriteString(". ")
 	if requests {
 		if top, _, err := s.top(d); err == nil {
-			fmt.Fprintf(&b, "A request names the level its work needs, the cheapest that fits and at most %s: "+
-				"`borg request AREA --level LEVEL …`. ", s.ceiling(subs, top))
+			highest := s.ceiling(subs, top)
+			size, _ := sizes.within(top, "", subs.Request.Size, highest.Size)
+			effort, _ := efforts.within(top, "", subs.Request.Effort, highest.Effort)
+			fmt.Fprintf(&b, "A request names what its work needs, the cheapest that fits, and at most the size %s and the effort %s: "+
+				"`borg request AREA --size SIZE --effort EFFORT …`. The size decides most of what the work costs. ",
+				highest.Size, highest.Effort)
+			if top.Model == "" {
+				fmt.Fprintf(&b, "A request that names neither runs at %s and %s. ", size, effort)
+			} else {
+				fmt.Fprintf(&b, "A request that names no size runs on %s, which the Queen named, and one that names no effort at %s. ", top.Model, effort)
+			}
 		}
 	}
-	if d.Harness == "" {
-		b.WriteString("When the work turns out to be above your level, write where it stands with `borg note`, " +
-			"then hand it to a stronger body: `borg handover --level LEVEL TEXT`.")
+	if d.Model == "" {
+		b.WriteString("When the work turns out to be above you, write where it stands with `borg note`, " +
+			"then hand it to a stronger body: `borg handover --size SIZE TEXT`, or `--effort EFFORT` for the same model at a higher effort.")
+	} else {
+		b.WriteString("When the work turns out to be above you, write where it stands with `borg note`, " +
+			"then hand it to a body at a higher effort: `borg handover --effort EFFORT TEXT`.")
 	}
 	b.WriteString("\n")
-	if requests {
+	vendors := map[string]bool{}
+	for _, sub := range subs.List {
+		vendors[sub.Vendor] = true
+	}
+	if requests && len(vendors) > 1 {
 		b.WriteString("- Review comes before work is called done. Before you report what you built, request a review of it from the area it belongs to, " +
 			"with `--review`: it goes to a model of another vendor than yours. " +
 			"Where a review does not fit, such as for a change of a few lines, say so in your report.\n")

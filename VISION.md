@@ -12,7 +12,7 @@ The person it serves is the Queen: connected to all of it, able to look anywhere
 
 - **The Collective is the system.** Memory, directives and rules are the substance. Messaging between sessions is plumbing.
 - **Bodies are interchangeable.** Any drone can be replaced by a fresh one that reads the record, including the one the Queen is talking to.
-- **Work is addressed to an area and a level,** not to a particular session or model.
+- **Work is addressed to an area, a size of model and an effort,** not to a particular session or model.
 - **No harness is special.** Borg works with Claude Code, Codex, pi and the Antigravity CLI, and nothing in its core is specific to one of them.
 - **Resistance is expected.** A drone pushes back on its asker, the Queen included, and says when a request belongs elsewhere or is above it.
 - **Mechanism over instruction.** Where an action matters, a rule is enforced by what a drone can do, not by what it was told.
@@ -62,13 +62,13 @@ It runs on the Queen's machine or on another that Rex reaches.
 - When a drone fills up, it writes what matters into the record and a fresh body takes over. This hand over is the main way context is renewed. Compact and clear remain conveniences inside one harness.
 - A harness's built-in subagents count as the drone itself and are for small tasks only.
 
-### Subscriptions and levels
+### Subscriptions and sizes
 
-- The Queen maintains the list of subscriptions that may be used and the level of each model. A body uses only what is on that list.
-- A drone asks for a level, optionally with a constraint such as "a different vendor than the builder". The vinculum picks the concrete body from the list and from what is left of each quota.
-- When a quota runs out, the vinculum switches to another vendor at the same level. It never drops a level silently: when no body at that level is left, the directive parks or asks the Queen.
+- The Queen maintains the list of subscriptions that may be used. Borg knows which model of each vendor is of which size, and she can say otherwise. A body uses only what is on that list.
+- A drone asks for a size and an effort, optionally with a constraint such as "a different vendor than the builder". The vinculum picks the concrete body from the list and from what is left of each quota.
+- When a quota runs out, the vinculum switches to another vendor at the same size. It never goes down a size silently: when no body of that size is left, the directive parks or asks the Queen.
 - The vinculum tracks usage per subscription and per directive.
-- Drones may propose changes to the levels from experience.
+- Drones may propose changes to which model is of which size from experience.
 
 ### The vinculum
 
@@ -80,10 +80,10 @@ Terminals belong to Rex: the vinculum starts, observes and addresses drones thro
 ## How work flows
 
 1. The Queen starts a directive by talking to a drone. It finishes on its own unless it needs her word.
-2. That drone reads the areas it needs and hands real work to other areas. Each request names an area, a level and a workspace.
+2. That drone reads the areas it needs and hands real work to other areas. Each request names an area, a size, an effort and a workspace.
 3. Questions climb the chain. Only what nobody below the Queen can settle reaches her.
 4. Drones talk across areas directly, where the Queen can see it.
-5. A drone that finds a task above its level says so, and a stronger body picks the work up from the record.
+5. A drone that finds a task above it says so, and a stronger body picks the work up from the record.
 6. Review goes to a different vendor than the builder by default. A drone may depart from that where it does not fit.
 
 The Queen speaks at the top of a chain by default.
@@ -119,7 +119,7 @@ With auto-commit, it closes itself after review and assimilation.
 - Work inside a drone's own workspace is free. Lasting and shared actions (merge, deploy, change an area's rules), outward actions (post, email, pay) and spending each need a grant.
 - In a worktree of its own a drone commits freely, and landing the branch is the lasting step. In a shared tree the commit itself is.
 - Each directive is set to auto-commit or to "the Queen checks first", and the setting can change. Pushing and merging are the Queen's unless granted for that directive.
-- Each directive has a budget: a ceiling on bodies, depth and level, with defaults the Queen can raise. Within it, the asker picks the cheapest body that fits.
+- Each directive has a budget: a ceiling on bodies, depth, size and effort, with defaults the Queen can raise. Within it, the asker picks the cheapest body that fits.
 - A drone does not perform a lasting or outward action itself. It asks the vinculum, which acts at once under a grant and otherwise puts the request in the inbox.
 - The Queen approves the thing itself: the exact draft or diff, not a description of it.
 - A directive that needs the Queen's word parks. The others carry on.
@@ -161,9 +161,9 @@ On the phone, the Rex app opens any drone, and a plain shell there lists the inb
 | Assimilate | Write what was learned into an area |
 | Hand over | A fresh body takes a directive from its record |
 | Dormant | A drone that exists but is parked or waiting |
-| Level | A tier of model capability that work is addressed to |
+| Size | How large a model is: `s`, `m`, `l` or `xl`, one model of each vendor. Work is addressed to a size and an effort |
 | Grant | Permission for a lasting or outward action, on a directive or an area |
-| Budget | A directive's ceiling on bodies, depth and level |
+| Budget | A directive's ceiling on bodies, depth, size and effort |
 
 Compact, clear, inbox and subscription keep their ordinary meanings.
 

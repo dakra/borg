@@ -89,6 +89,14 @@ func run(m *testing.M) (code int) {
 			return fail("build "+pkg, err, out)
 		}
 	}
+	// No body of the test runs a real harness: the stand-in is the only
+	// subscription there is.
+	if err := os.MkdirAll(filepath.Join(w.dir, "config"), 0o755); err != nil {
+		return fail("the config directory", err, nil)
+	}
+	if err := os.WriteFile(filepath.Join(w.dir, "config", "subscriptions.toml"), []byte("[[subscription]]\nname = \"stand-in\"\nharness = \"fake\"\nvendor = \"none\"\nmodels = { s = \"x\", m = \"x\", l = \"x\", xl = \"x\" }\n"), 0o644); err != nil {
+		return fail("the subscriptions", err, nil)
+	}
 
 	// The other machine: a Rex server whose terminals have another home.
 	w.far = "unix://" + filepath.Join(w.dir, "rex.sock")

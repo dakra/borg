@@ -985,13 +985,11 @@ func TestAnAccountOnAnotherMachine(t *testing.T) {
 name = "max"
 harness = "claude"
 config = "~/.claude-max"
-models = { medium = "sonnet" }
 
 [[subscription]]
 name = "plus"
 harness = "codex"
 config = "/accounts/plus"
-models = { low = "luna" }
 `)
 	dir := t.TempDir()
 	// A config directory below the Queen's home directory is the one
@@ -1003,7 +1001,7 @@ models = { low = "luna" }
 	if row := c.row("drone-1"); row.Config != filepath.Join(far.home, ".claude-max") {
 		t.Errorf("the drone is recorded with the config directory %q", row.Config)
 	}
-	c.new(api.NewRequest{Dir: dir, Host: "far", Level: "low"})
+	c.new(api.NewRequest{Dir: dir, Host: "far", Harness: "codex"})
 	if got := far.labelled("drone-2")[0].Env["CODEX_HOME"]; got != "/accounts/plus" {
 		t.Errorf("a config directory elsewhere is %q there", got)
 	}

@@ -74,6 +74,13 @@ func run(m *testing.M) int {
 		}
 	}
 	os.MkdirAll(filepath.Join(dir, "work"), 0o755)
+	// No body of the test runs a real harness: the stand-in is the only
+	// subscription there is.
+	os.MkdirAll(filepath.Join(dir, "config"), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "config", "subscriptions.toml"), []byte("[[subscription]]\nname = \"stand-in\"\nharness = \"fake\"\nvendor = \"none\"\nmodels = { s = \"x\", m = \"x\", l = \"x\", xl = \"x\" }\n"), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	if out, err := w.borg("", "cube", "add", w.cube, filepath.Join(dir, "cube")); err != nil {
 		fmt.Fprintf(os.Stderr, "cube add: %v\n%s", err, out)
 		return 1

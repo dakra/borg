@@ -49,9 +49,10 @@ type Budget struct {
 	// Bodies is how many drones may run at once for the top directive and
 	// everything requested under it.
 	Bodies int `toml:"bodies,omitempty"`
-	// Level is the highest level a request under the top directive may
-	// name; empty for the top directive's own.
-	Level string `toml:"level,omitempty"`
+	// Size and Effort are the highest a request under the top directive
+	// may name; empty for the top directive's own.
+	Size   string `toml:"size,omitempty"`
+	Effort string `toml:"effort,omitempty"`
 }
 
 // DefaultBudget applies where neither the directive nor the cube sets one.
@@ -68,8 +69,11 @@ func (b *Budget) Over(base Budget) Budget {
 	if b.Bodies > 0 {
 		base.Bodies = b.Bodies
 	}
-	if b.Level != "" {
-		base.Level = b.Level
+	if b.Size != "" {
+		base.Size = b.Size
+	}
+	if b.Effort != "" {
+		base.Effort = b.Effort
 	}
 	return base
 }

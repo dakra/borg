@@ -85,6 +85,16 @@ func cmdVinculum(e *env, args []string) error {
 	return fmt.Errorf("unknown vinculum command %q", rest[0])
 }
 
+// sharedSubscriptions returns the subscriptions.toml of borg's config
+// directory, which says what a cube's own file leaves open.
+func sharedSubscriptions() string {
+	dir, err := cubes.Dir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, home.SubscriptionsFile)
+}
+
 // runVinculum runs a cube's vinculum in the foreground until it is stopped.
 func runVinculum(e *env, cube string) error {
 	name, entry, err := resolveCube(cube)
@@ -164,6 +174,7 @@ func runVinculum(e *env, cube string) error {
 		Rex:            terminals,
 		Reach:          func(host string) vinculum.Reach { return &rex.Rex{Server: host} },
 		Adapters:       harness.Adapters(h.Path("harness"), os.Getenv(fakeHarnessEnv)),
+		Shared:         sharedSubscriptions(),
 		BorgBin:        self,
 		Socket:         socket,
 		GitHooks:       hooks,

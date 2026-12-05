@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 )
 
 // Agy is the adapter for the Antigravity CLI. It takes hooks only from the
@@ -66,11 +67,27 @@ func (a Agy) Prepare() error {
 	return writeFile(filepath.Join(a.Root, ".agents", "hooks.json"), append(want, '\n'))
 }
 
+// agyTop names the highest effort of the models that agy does not run at
+// every one.
+var agyTop = map[string]string{"gemini-4-carbon": "high", "gemini-4-neon": "xhigh", "gemini-4-hydrogen": "xhigh"}
+
+// Effort returns the highest effort a model has that is no higher than the
+// one asked for.
+func (Agy) Effort(model, effort string) string {
+	if top, ok := agyTop[model]; ok && slices.Index(Efforts, effort) > slices.Index(Efforts, top) {
+		return top
+	}
+	return effort
+}
+
 func (a Agy) Argv(s Start) []string {
 	settings, _ := json.Marshal(map[string][]string{"trustedWorkspaces": {s.Dir, a.Root}})
 	argv := []string{"agy"}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
+	}
+	if s.Effort != "" {
+		argv = append(argv, "--effort", s.Effort)
 	}
 	return append(argv,
 		"--add-dir", a.Root,

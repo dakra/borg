@@ -100,7 +100,7 @@ MORE are further fields."
      (dir . "/src/app/.borg/worktrees/d1-api") (workspace . "worktree")
      (drones . ,(vector (borg-test--drone "alpha-2" "blocked" "session:2" "block:2"
                                           '(status_detail . "Allow the tool?")
-                                          '(model . "opus") '(level . "high")
+                                          '(model . "opus") '(effort . "high") '(size . "l")
                                           '(outside . "curl example.com")))))
    `((id . "d3") (state . "open") (depth . 1) (dir . "/srv/app") (host . "far")
      (drones . ,(vector (borg-test--drone "drone-3" "" "session:3" "block:3"
@@ -530,7 +530,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (let ((text (buffer-string)))
         (should (string-match-p "^work  2 in your inbox\n" text))
         (should (string-match-p "^  d1  parked  /src/app  granted: commit\n    drone-1  idle  claude\n" text))
-        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus (high)  read outside content\n" text))
+        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus high (l)  read outside content\n" text))
         (should (string-match-p "^  d3  open  /srv/app on far\n    drone-3  idle  claude\n" text))
         (should-not (string-match-p "d0" text))
         (should (string-match-p "^  Areas\n    alpha  The API\n" text)))
@@ -771,6 +771,38 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
             (let ((default-directory deep))
               (should (equal (borg--new-value) (list (funcall dir-of web) "--area=web")))))
         (delete-directory root t)))))
+
+(ert-deftest borg-test-the-menu-says-what-a-drone-runs-on ()
+  (borg-test--with-borg
+    (let ((listing (lambda (start)
+                     (borg-test--write
+                      "ls-work.json"
+                      `((cube . "work") (directives . []) (areas . []) (start . ,start)))
+                     (borg-test--event)))
+          (size (lambda ()
+                  (alist-get 'size (borg--cube-start (car borg--cubes))))))
+      (borg-test--write "cubes.json" '((cubes . [((name . "work") (home . "/cubes/work")
+                                                  (default . t))])))
+      ;; Before the cube is read, the heading names nothing.
+      (should (equal (borg--new-runs-on) "What it runs on"))
+      (borg-mode 1)
+      (funcall listing '((size . "l") (effort . "high") (harness . "claude") (model . "opus")))
+      (borg-test--until (and borg--cubes (equal (funcall size) "l")))
+      (should (equal (borg--new-runs-on)
+                     "It runs on claude opus (size l) at the effort high, or on what its area or you name"))
+      ;; Where no body is to be had now, it names the size alone.
+      (funcall listing '((size . "xl") (effort . "xhigh")))
+      (borg-test--until (equal (funcall size) "xl"))
+      (should (equal (borg--new-runs-on)
+                     "It runs on a model of the size xl at the effort xhigh, or on what its area or you name"))
+      ;; A cube that the menu names is the one that counts.
+      (cl-letf (((symbol-function 'transient-get-value) (lambda () '("--cube=other"))))
+        (should (equal (borg--new-runs-on) "What it runs on")))
+      (cl-letf (((symbol-function 'transient-get-value) (lambda () '("--cube=work"))))
+        (should (string-prefix-p "It runs on a model of the size xl" (borg--new-runs-on)))))
+    ;; The sizes and the efforts are offered.
+    (should (member "xl" (flatten-tree (transient-get-suffix 'borg-new "-s"))))
+    (should (member "xhigh" (flatten-tree (transient-get-suffix 'borg-new "-e"))))))
 
 (ert-deftest borg-test-grants-are-read-one-by-one ()
   (let ((answers '("commit" "run:make test, twice" ""))

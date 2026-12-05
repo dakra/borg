@@ -4,22 +4,40 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"os"
 	"slices"
+	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/dakra/borg/internal/harness"
 )
 
-// Subscriptions is a cube's subscriptions.toml: the levels work is addressed
-// to, and the subscriptions whose models its drones may run on. The Queen
-// writes it by hand. A cube without the file has no levels: its drones run
-// on the harness and model that are named when they start.
+// Sizes are the sizes of model that work is addressed to, the smallest
+// first. A size stands for one model of each vendor.
+var Sizes = []string{"s", "m", "l", "xl"}
+
+// At is a size of model and a reasoning effort, one of harness.Efforts.
+type At struct {
+	Size   string `toml:"size"`
+	Effort string `toml:"effort"`
+}
+
+// Subscriptions says what a cube's drones run on: the size and effort of a
+// drone for which none is named, and the subscriptions whose models they
+// run on. It is read from subscriptions.toml in the cube's home, then, for
+// what that file leaves open, from the file of that name in borg's config
+// directory, and last from what is built in. The Queen writes both files
+// by hand.
 type Subscriptions struct {
-	// Levels names the levels, the weakest first.
-	Levels []string `toml:"levels"`
-	// Default is the level of a directive that names none.
-	Default string `toml:"default"`
+	// Size and Effort are those of a directive the Queen starts.
+	Size   string `toml:"size"`
+	Effort string `toml:"effort"`
+	// Request holds those of a drone that a drone asks for.
+	Request At `toml:"request"`
 	// List holds the subscriptions in the order they are used: a body
-	// comes from the first one that fits.
+	// comes from the first one that fits. It is taken whole from one file.
 	List []Subscription `toml:"subscription"`
 }
 
@@ -35,61 +53,121 @@ type Subscription struct {
 	// On another machine a directory below the Queen's home directory is
 	// the same one below the home directory there.
 	Config string `toml:"config"`
-	// Models names the subscription's model for each level it serves.
+	// Models names the subscription's model for each size it serves: the
+	// ones that are known for its harness and vendor, with those the file
+	// names in their place. In the file, an empty name says that the
+	// subscription has no model of that size.
 	Models map[string]string `toml:"models"`
 }
 
-// DefaultLevels are the levels of a cube whose subscriptions.toml names none.
-var DefaultLevels = []string{"low", "medium", "high"}
+// SubscriptionsFile is the name of the file, in a cube's home and in borg's
+// config directory.
+const SubscriptionsFile = "subscriptions.toml"
 
-// vendors names the vendor of the harnesses that run one vendor's models.
+// vendors names the vendor of the harnesses that run one vendor's models
+// unless told otherwise.
 var vendors = map[string]string{"claude": "anthropic", "codex": "openai", "agy": "google"}
 
-// VendorOf returns the vendor of a harness that runs one vendor's models,
-// or "".
+// VendorOf returns the vendor whose models a harness runs when none is
+// named, or "".
 func VendorOf(harness string) string { return vendors[harness] }
 
-const subscriptionsFile = "subscriptions.toml"
+// known names the models of each size, by harness and vendor. Claude Code
+// takes names that follow the newest model of a family.
+var known = map[string]map[string]string{
+	"claude/anthropic": {"s": "haiku", "m": "sonnet", "l": "opus", "xl": "fable"},
+	"codex/openai":     {"s": "gpt-6-luna", "m": "gpt-6.1-terra", "l": "gpt-6.2-sol", "xl": "gpt-6.2-astra"},
+	"agy/google":       {"s": "gemini-4-hydrogen", "m": "gemini-4-neon", "l": "gemini-4-neon", "xl": "gemini-4-carbon"},
+	"pi/anthropic":     {"s": "claude-haiku-5.5", "m": "claude-sonnet-5.5", "l": "claude-opus-5.5", "xl": "claude-fable-5.2"},
+	"pi/openai":        {"s": "gpt-6-luna", "m": "gpt-6.1-terra", "l": "gpt-6.2-sol", "xl": "gpt-6.2-astra"},
+	"pi/google":        {"s": "gemini-4-hydrogen", "m": "gemini-4-neon", "l": "gemini-4-neon", "xl": "gemini-4-carbon"},
+}
 
-// Subscriptions reads the cube's subscriptions.toml. A cube without the
-// file has none.
-func (h *Home) Subscriptions() (Subscriptions, error) {
+// OwnAccount returns the subscription that stands for a harness's own
+// account, with the models that are known for it, and whether any are.
+func OwnAccount(harness string) (Subscription, bool) {
+	sub := Subscription{Harness: harness}
+	return sub, sub.check() == nil
+}
+
+// builtIn is what drones run on where neither file says.
+func builtIn() Subscriptions {
+	own, _ := OwnAccount("claude")
+	own.Name = "claude"
+	return Subscriptions{Size: "l", Effort: "high", Request: At{Size: "l", Effort: "high"}, List: []Subscription{own}}
+}
+
+// Subscriptions reads what the cube's drones run on. shared is the file in
+// borg's config directory; empty for none.
+func (h *Home) Subscriptions(shared string) (Subscriptions, error) {
+	return ReadSubscriptions(h.Path(SubscriptionsFile), shared)
+}
+
+// ReadSubscriptions reads what drones run on from a cube's file, then from
+// the shared one, then from what is built in. A file that does not exist,
+// or whose path is empty, leaves everything open.
+func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 	var s Subscriptions
-	content, err := h.read(subscriptionsFile)
+	for _, path := range []string{cube, shared} {
+		file, err := readSubscriptions(path)
+		if err != nil {
+			return s, err
+		}
+		s.fill(file)
+	}
+	s.fill(builtIn())
+	return s, nil
+}
+
+// readSubscriptions reads one file.
+func readSubscriptions(path string) (Subscriptions, error) {
+	var s Subscriptions
+	if path == "" {
+		return s, nil
+	}
+	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
 	}
 	if err != nil {
 		return s, err
 	}
-	if _, err := toml.Decode(content, &s); err != nil {
-		return s, fmt.Errorf("%s: %w", subscriptionsFile, err)
+	meta, err := toml.Decode(string(content), &s)
+	if err != nil {
+		return s, fmt.Errorf("%s: %w", path, err)
+	}
+	if unknown := meta.Undecoded(); len(unknown) > 0 {
+		return s, fmt.Errorf("%s: %q is not a setting", path, unknown[0].String())
 	}
 	if err := s.check(); err != nil {
-		return s, fmt.Errorf("%s: %w", subscriptionsFile, err)
+		return s, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
 
-// check fills in what the file leaves open and reports what is wrong with
-// it.
+// fill takes from another file what s leaves open.
+func (s *Subscriptions) fill(from Subscriptions) {
+	for into, value := range map[*string]string{
+		&s.Size: from.Size, &s.Effort: from.Effort, &s.Request.Size: from.Request.Size, &s.Request.Effort: from.Request.Effort,
+	} {
+		if *into == "" {
+			*into = value
+		}
+	}
+	if len(s.List) == 0 {
+		s.List = from.List
+	}
+}
+
+// check reports what is wrong with a file, and completes its subscriptions.
 func (s *Subscriptions) check() error {
-	if len(s.Levels) == 0 {
-		s.Levels = DefaultLevels
-	}
-	for i, level := range s.Levels {
-		if level == "" || Slug(level) != level {
-			return fmt.Errorf("the level %q is not a lower-case word", level)
+	for what, at := range map[string]At{"": {s.Size, s.Effort}, " of a request": s.Request} {
+		if at.Size != "" && !slices.Contains(Sizes, at.Size) {
+			return fmt.Errorf("the size%s, %q, is not one of %s", what, at.Size, strings.Join(Sizes, ", "))
 		}
-		if slices.Contains(s.Levels[:i], level) {
-			return fmt.Errorf("the level %s is named twice", level)
+		if at.Effort != "" && !slices.Contains(harness.Efforts, at.Effort) {
+			return fmt.Errorf("the effort%s, %q, is not one of %s", what, at.Effort, strings.Join(harness.Efforts, ", "))
 		}
-	}
-	if s.Default == "" {
-		s.Default = s.Levels[(len(s.Levels)-1)/2]
-	}
-	if !slices.Contains(s.Levels, s.Default) {
-		return fmt.Errorf("the default level %q is not one of the levels", s.Default)
 	}
 	for i := range s.List {
 		sub := &s.List[i]
@@ -102,43 +180,53 @@ func (s *Subscriptions) check() error {
 		if sub.Harness == "" {
 			return fmt.Errorf("the subscription %s names no harness", sub.Name)
 		}
-		if sub.Vendor == "" {
-			sub.Vendor = VendorOf(sub.Harness)
-		}
-		if sub.Vendor == "" {
-			return fmt.Errorf("the subscription %s names no vendor, and %s runs the models of several", sub.Name, sub.Harness)
-		}
-		if sub.Config != "" {
-			config, err := absolute(sub.Config)
-			if err != nil {
-				return fmt.Errorf("the subscription %s: config: %w", sub.Name, err)
-			}
-			sub.Config = config
-		}
-		if len(sub.Models) == 0 {
-			return fmt.Errorf("the subscription %s names no models", sub.Name)
-		}
-		for level, model := range sub.Models {
-			if !slices.Contains(s.Levels, level) {
-				return fmt.Errorf("the subscription %s has a model for %q, which is not one of the levels", sub.Name, level)
-			}
-			if model == "" {
-				return fmt.Errorf("the subscription %s names no model for the level %s", sub.Name, level)
-			}
+		if err := sub.check(); err != nil {
+			return fmt.Errorf("the subscription %s %w", sub.Name, err)
 		}
 	}
 	return nil
 }
 
-// Any reports whether the cube has subscriptions, and so levels.
-func (s Subscriptions) Any() bool { return len(s.List) > 0 }
-
-// Rank returns a level's place among the levels, the weakest being 0, and
-// whether it is one of them.
-func (s Subscriptions) Rank(level string) (int, bool) {
-	i := slices.Index(s.Levels, level)
-	return i, i >= 0
+// check completes a subscription: its vendor, its config directory as an
+// absolute path, and its model for each size. The error says what it lacks.
+func (sub *Subscription) check() error {
+	if sub.Vendor == "" {
+		sub.Vendor = VendorOf(sub.Harness)
+	}
+	if sub.Vendor == "" {
+		return fmt.Errorf("names no vendor, and %s runs the models of several", sub.Harness)
+	}
+	if sub.Config != "" {
+		config, err := absolute(sub.Config)
+		if err != nil {
+			return fmt.Errorf("names a config directory, and %w", err)
+		}
+		sub.Config = config
+	}
+	models := maps.Clone(known[sub.Harness+"/"+sub.Vendor])
+	if models == nil {
+		models = map[string]string{}
+	}
+	for size, model := range sub.Models {
+		if !slices.Contains(Sizes, size) {
+			return fmt.Errorf("has a model for %q, which is not one of the sizes %s", size, strings.Join(Sizes, ", "))
+		}
+		if model == "" {
+			delete(models, size)
+		} else {
+			models[size] = model
+		}
+	}
+	if len(models) == 0 {
+		return fmt.Errorf("has no model: it names none, and none are known for %s with the models of %s", sub.Harness, sub.Vendor)
+	}
+	sub.Models = models
+	return nil
 }
+
+// Harness returns the harness of a drone for which none is named: that of
+// the first subscription.
+func (s Subscriptions) Harness() string { return s.List[0].Harness }
 
 // Find returns the subscription with the given name.
 func (s Subscriptions) Find(name string) (Subscription, bool) {

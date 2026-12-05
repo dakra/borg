@@ -1,6 +1,7 @@
 package vinculum
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,33 +61,26 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		}
 		area, req.Area = held, held.Name
 	}
-	if req.Area != "" && req.Harness == "" && req.Level == "" {
+	// What the area names stands in where the request names no harness.
+	if req.Harness == "" {
 		req.Harness = area.Harness
-		if req.Model == "" {
+		if req.Model == "" && req.Size == "" {
 			req.Model = area.Model
 		}
 	}
-	// A harness or a model that is named is what the drone runs on. Else
-	// it is picked by its level, where the cube has levels.
-	switch named := req.Harness != "" || req.Model != ""; {
-	case named && req.Level != "":
-		return api.Started{}, errorf(http.StatusBadRequest, "name a level, or a harness and a model, and not both")
-	case named && req.Harness == "":
-		req.Harness = DefaultHarness
-	case !named:
-		subs, err := s.subscriptions()
-		switch {
-		case err != nil:
-			return api.Started{}, err
-		case subs.Any() && req.Level == "":
-			req.Level = subs.Default
-		case !subs.Any() && req.Level != "":
-			return api.Started{}, noLevels()
-		case !subs.Any():
-			req.Harness = DefaultHarness
-		}
+	// A model that is named is what the drone runs on. Else its model is
+	// picked by its size.
+	subs, err := s.subscriptions()
+	switch {
+	case err != nil:
+		return api.Started{}, err
+	case req.Model != "" && req.Size != "":
+		return api.Started{}, errorf(http.StatusBadRequest, "name a size, or a model, and not both")
+	case req.Model == "":
+		req.Size = cmp.Or(req.Size, subs.Size)
 	}
-	runs, err := s.runFor(home.Directive{Harness: req.Harness, Model: req.Model, Level: req.Level})
+	req.Effort = cmp.Or(req.Effort, subs.Effort)
+	runs, err := s.runFor(home.Directive{Harness: req.Harness, Model: req.Model, Size: req.Size, Effort: req.Effort})
 	if err != nil {
 		return api.Started{}, err
 	} else if _, ok := s.Adapters[runs.Harness]; !ok {
@@ -128,7 +122,8 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Host:    req.Host,
 		Harness: req.Harness,
 		Model:   req.Model,
-		Level:   req.Level,
+		Size:    req.Size,
+		Effort:  req.Effort,
 		Grants:  granted,
 		Created: s.now(),
 	}, words)
@@ -318,13 +313,16 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 			return store.Drone{}, fmt.Errorf("prepare %s: %w", b.Harness, err)
 		}
 	}
-	start := harness.Start{Model: b.Model, SessionID: adapter.NewSessionID(), Dir: b.Dir, Trust: s.site(b.Host).trusted(b.Dir), Prompt: FirstPrompt}
+	// The body is recorded at the effort its harness runs the model at.
+	b.Effort = harness.EffortOn(adapter, b.Model, b.Effort)
+	start := harness.Start{Model: b.Model, Effort: b.Effort, SessionID: adapter.NewSessionID(), Dir: b.Dir, Trust: s.site(b.Host).trusted(b.Dir), Prompt: FirstPrompt}
 	row := store.Drone{
 		Directive:    b.Directive,
 		Harness:      b.Harness,
 		Model:        b.Model,
 		Subscription: b.Subscription,
-		Level:        b.Level,
+		Size:         b.Size,
+		Effort:       b.Effort,
 		Config:       b.Config,
 		Dir:          b.Dir,
 		Host:         b.Host,
@@ -458,9 +456,12 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	return true
 }
 
-// atLevel makes a directive one whose bodies are picked at a level.
-func (s *Server) atLevel(d home.Directive, level string) (home.Directive, error) {
-	return s.Home.UpdateDirective(d.ID, "level "+level, func(d *home.Directive) { d.Harness, d.Model, d.Level = "", "", level })
+// runsAt records what a directive's bodies run on from now on: the model,
+// size and effort of d.
+func (s *Server) runsAt(d home.Directive) (home.Directive, error) {
+	return s.Home.UpdateDirective(d.ID, "runs at "+strings.Join(strings.Fields(d.Size+" "+d.Effort), " "), func(h *home.Directive) {
+		h.Model, h.Size, h.Effort = d.Model, d.Size, d.Effort
+	})
 }
 
 // handover gives a directive a fresh body. A drone hands over its own
@@ -521,24 +522,22 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 			"%s still runs for %s: ask it to hand over, or pass --replace to close its terminal",
 			running[len(running)-1].Designation, d.ID)
 	}
-	// The body that is there stays until another one can be had.
-	var runs run
-	if req.Level != "" {
-		subs, err := s.subscriptions()
-		switch {
-		case err != nil:
-			return api.Started{}, err
-		case !subs.Any():
-			return api.Started{}, noLevels()
-		}
-		if runs, err = s.pick(subs, req.Level, d.Avoid); err != nil {
-			return api.Started{}, err
-		}
-		if d, err = s.atLevel(d, req.Level); err != nil {
-			return api.Started{}, err
-		}
-	} else if runs, err = s.runFor(d); err != nil {
+	// The body that is there stays until another one can be had. A size
+	// she names takes the place of a model that was named outright.
+	if req.Size != "" {
+		d.Model, d.Size = "", req.Size
+	}
+	if req.Effort != "" {
+		d.Effort = req.Effort
+	}
+	runs, err := s.runFor(d)
+	if err != nil {
 		return api.Started{}, err
+	}
+	if req.Size != "" || req.Effort != "" {
+		if d, err = s.runsAt(d); err != nil {
+			return api.Started{}, err
+		}
 	}
 	for _, old := range running {
 		if err := s.rex(old.Host).Close(ctx, old.RexSession, old.RexBlock); err != nil {
@@ -573,28 +572,31 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 		return api.Started{}, errorf(http.StatusConflict, "%s is closed", d.ID)
 	}
 	what := "a body to hand over to"
-	if req.Level != "" {
+	if req.Size != "" || req.Effort != "" {
 		subs, err := s.subscriptions()
-		switch {
-		case err != nil:
+		if err != nil {
 			return api.Started{}, err
-		case !subs.Any():
-			return api.Started{}, noLevels()
-		}
-		if d.Harness != "" {
-			return api.Started{}, errorf(http.StatusConflict,
-				"what the drones of %s run on was named outright: a body at a level is the Queen's to give, with `borg handover %s --level %s`",
-				d.ID, d.ID, req.Level)
 		}
 		top, _, err := s.top(d)
 		if err != nil {
 			return api.Started{}, err
 		}
-		if d.Level, err = s.levelFor(subs, top, req.Level); err != nil {
-			return api.Started{}, err
+		if req.Size != "" {
+			if d.Model != "" {
+				return api.Started{}, errorf(http.StatusConflict,
+					"the model the drones of %s run on was named outright: a body of a size is the Queen's to give, with `borg handover %s --size %s`",
+					d.ID, d.ID, req.Size)
+			}
+			if d.Size, err = s.sizeUnder(subs, top, req.Size); err != nil {
+				return api.Started{}, err
+			}
+			what = "a body at the size " + d.Size + " to hand over to"
 		}
-		d.Harness, d.Model = "", ""
-		what = "a body at the level " + d.Level + " to hand over to"
+		if req.Effort != "" {
+			if d.Effort, err = s.effortUnder(subs, top, req.Effort); err != nil {
+				return api.Started{}, err
+			}
+		}
 	}
 	runs, err := s.runFor(d)
 	if none := (*noBody)(nil); errors.As(err, &none) {
@@ -607,8 +609,8 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 			return api.Started{}, err
 		}
 	}
-	if req.Level != "" {
-		if d, err = s.atLevel(d, d.Level); err != nil {
+	if req.Size != "" || req.Effort != "" {
+		if d, err = s.runsAt(d); err != nil {
 			return api.Started{}, err
 		}
 	}
@@ -725,6 +727,12 @@ func (s *Server) reconcile(ctx context.Context) error {
 func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, error) {
 	out := api.Listing{Cube: s.Cube, Directives: []api.Directive{}, Areas: []api.Area{}}
 	out.Dir, _ = s.cubeDir()
+	if subs, err := s.subscriptions(); err == nil {
+		out.Start = api.Runs{Size: subs.Size, Effort: subs.Effort}
+		if runs, err := s.pick(subs, "", subs.Size, ""); err == nil {
+			out.Start.Harness, out.Start.Model = runs.Harness, runs.Model
+		}
+	}
 	if err := s.reconcile(ctx); err != nil {
 		s.logf("reconcile: %v", err)
 	}
@@ -761,7 +769,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 		for _, d := range children[parent] {
 			entry := api.Directive{
 				ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Parent: d.Parent, Depth: depth,
-				Area: d.Area, Level: d.Level, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Host: d.Host, Created: d.Created,
+				Area: d.Area, Size: d.Size, Effort: d.Effort, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Host: d.Host, Created: d.Created,
 				Grants: d.Grants, Drones: []api.Drone{},
 			}
 			if waiting, err := s.Store.Waiting(d.ID); err == nil {
@@ -800,7 +808,8 @@ func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
 		Harness:      dr.Harness,
 		Model:        dr.Model,
 		Subscription: dr.Subscription,
-		Level:        dr.Level,
+		Size:         dr.Size,
+		Effort:       dr.Effort,
 		Question:     dr.Question,
 		CloneOf:      dr.CloneOf,
 		Outside:      dr.Outside,

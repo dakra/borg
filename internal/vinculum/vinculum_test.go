@@ -249,8 +249,9 @@ type cube struct {
 	http *httptest.Server
 	url  string
 
-	fars map[string]*farRex // by name: the other machines Rex knows
-	borg string             // the borg binary, when it is to be a file that is there
+	fars   map[string]*farRex // by name: the other machines Rex knows
+	borg   string             // the borg binary, when it is to be a file that is there
+	shared string             // the subscriptions.toml of borg's config directory, which a test writes
 }
 
 func newCube(t *testing.T) *cube {
@@ -260,6 +261,7 @@ func newCube(t *testing.T) *cube {
 		t.Fatal(err)
 	}
 	c := &cube{t: t, dir: dir, work: t.TempDir(), agy: filepath.Join(t.TempDir(), "agy"), rex: &fakeRex{}}
+	c.shared = filepath.Join(t.TempDir(), home.SubscriptionsFile)
 	c.start()
 	return c
 }
@@ -291,6 +293,7 @@ func (c *cube) open() {
 		Store:         st,
 		Rex:           c.rex,
 		Adapters:      adapters,
+		Shared:        c.shared,
 		BorgBin:       "/opt/borg/bin/borg",
 		Socket:        "/cube/vinculum.sock",
 		DroneEnv:      map[string]string{"BORG_CONFIG_DIR": "/config"},

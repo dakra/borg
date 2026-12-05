@@ -68,7 +68,7 @@ func TestCubeInit(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	for _, name := range []string{"my-work", "two", "three", "four"} {
+	for _, name := range []string{"my-work", "two", "three", "four", "on-codex"} {
 		t.Cleanup(func() { w.queen("vinculum", "stop", "--cube", name).Run() })
 	}
 
@@ -99,6 +99,22 @@ func TestCubeInit(t *testing.T) {
 	}
 	if out := w.must(w.queen("cube", "ls")); strings.Contains(out, "my-work") {
 		t.Errorf("a cube was made on a machine that is not ready:\n%s", out)
+	}
+	// The file in borg's config directory says which harness that is.
+	shared := filepath.Join(root, "config", "subscriptions.toml")
+	w.write(shared, "size = \"huge\"\n")
+	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-codex"); err == nil || !strings.Contains(out, shared+`: the size, "huge", is not one of s, m, l, xl`) {
+		t.Errorf("with a file that cannot be read: %v\n%s", err, out)
+	}
+	w.write(shared, "effort = \"xhigh\"\n[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n")
+	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-codex"); err != nil {
+		t.Errorf("on a machine with the harness of the first subscription: %v\n%s", err, out)
+	}
+	if out := w.must(w.queen("ls", "--cube", "on-codex")); !strings.Contains(out, "codex/gpt-6.2-sol xhigh (l, plus)") {
+		t.Errorf("the drone that helps runs on:\n%s", out)
+	}
+	if err := os.Remove(shared); err != nil {
+		t.Fatal(err)
 	}
 
 	// Without a terminal it takes its own answers: the directory it is

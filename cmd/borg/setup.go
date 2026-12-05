@@ -19,7 +19,6 @@ import (
 	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/rex"
-	"github.com/dakra/borg/internal/vinculum"
 )
 
 // cubeInit makes a cube for the directory the Queen is in, and starts a
@@ -34,7 +33,7 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	model := o.str("model", "m")
 	rest, err := o.parse(args)
 	if err != nil || len(rest) > 1 {
-		return errors.New("usage: borg cube init [NAME] [--dir DIR] [--home HOME] [--yes] [--no-guide] [--harness HARNESS --model MODEL]")
+		return errors.New("usage: borg cube init [NAME] [--dir DIR] [--home HOME] [--yes] [--no-guide] [--harness HARNESS] [--model MODEL]")
 	}
 	given := cubePlan{dir: *dir, home: *records}
 	if len(rest) == 1 {
@@ -42,7 +41,11 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	}
 	runsOn := ""
 	if !*noGuide {
-		runsOn = cmp.Or(*guideHarness, vinculum.DefaultHarness)
+		subs, err := home.ReadSubscriptions("", sharedSubscriptions())
+		if err != nil {
+			return err
+		}
+		runsOn = cmp.Or(*guideHarness, subs.Harness())
 	}
 	if lacks := notReady(runsOn); len(lacks) > 0 {
 		return errors.New("this machine is not ready for a cube:\n  " + strings.Join(lacks, "\n  "))
@@ -111,7 +114,7 @@ func notReady(guide string) []string {
 		lacks = append(lacks, "no harness is on your PATH: a drone runs in one of "+strings.Join(names, ", ")+", signed in")
 	case slices.Contains(names, guide) && !slices.Contains(found, guide):
 		lacks = append(lacks, fmt.Sprintf("the drone that helps you set the cube up runs in %s, which is not on your PATH: "+
-			"name another with --harness and --model, of %s, or make the cube without that drone with --no-guide",
+			"name another with --harness, of %s, or make the cube without that drone with --no-guide",
 			guide, strings.Join(found, ", ")))
 	}
 	return lacks
@@ -257,13 +260,14 @@ func areaAdd(e *env, args []string) error {
 	}
 	o := newOpts()
 	cube := o.str("cube")
-	level := o.str("level", "l")
+	size := o.str("size", "s")
+	effort := o.str("effort", "e")
 	runsIn := o.str("harness")
 	model := o.str("model", "m")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
 	if err != nil || len(rest) > 1 {
-		return errors.New("usage: borg area add [DIR] [--level LEVEL | --harness HARNESS --model MODEL]")
+		return errors.New("usage: borg area add [DIR] [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]")
 	}
 	dir, err := filepath.Abs(strings.Join(rest, ""))
 	if err != nil {
@@ -284,7 +288,7 @@ func areaAdd(e *env, args []string) error {
 	}
 	req := api.NewRequest{
 		Name: strings.TrimRight("area-"+home.Slug(filepath.Base(dir)), "-"), Words: areaGuide(dir), Dir: dir,
-		Harness: *runsIn, Model: *model, Level: *level,
+		Harness: *runsIn, Model: *model, Size: *size, Effort: *effort,
 	}
 	var started api.Started
 	if err := c.call(context.Background(), "POST", "/v1/new", req, &started); err != nil {

@@ -52,7 +52,7 @@ func TestDesignationsAreNeverReused(t *testing.T) {
 
 func TestDroneLifecycle(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "state.db"))
-	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Model: "haiku", Subscription: "max", Level: "low", Config: "/accounts/max", Dir: "/w", Host: "far", SessionID: "sid", Predecessor: "drone-0", StartedAt: at})
+	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Model: "haiku", Subscription: "max", Size: "s", Effort: "high", Config: "/accounts/max", Dir: "/w", Host: "far", SessionID: "sid", Predecessor: "drone-0", StartedAt: at})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +276,24 @@ func TestMigrationKeepsDrones(t *testing.T) {
 	}
 	if h, err := s.Holder("d1"); err != nil || h.Designation != "drone-1" {
 		t.Errorf("Holder = %+v, %v", h, err)
+	}
+}
+
+func TestALevelIsNoSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	old := migrations
+	migrations = migrations[:len(migrations)-1]
+	s := open(t, path)
+	if _, err := s.db.Exec(`INSERT INTO drones (designation, directive, harness, model, level, dir, state, activity, started_at)
+		VALUES ('drone-1', 'd1', 'claude', 'opus', 'high', '/w', 'live', 'idle', ?)`, at.Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	migrations = old
+
+	s = open(t, path)
+	if d, err := s.Drone("drone-1"); err != nil || d.Size != "" || d.Effort != "" || d.Model != "opus" {
+		t.Errorf("a drone that was picked at a level = %+v, %v", d, err)
 	}
 }
 

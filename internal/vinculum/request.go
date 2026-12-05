@@ -1,13 +1,16 @@
 package vinculum
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dakra/borg/internal/api"
+	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/store"
 )
@@ -154,7 +157,7 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		Host:      m.host,
 		Created:   s.now(),
 	}
-	runs, err := s.runsFor(&child, req, area, asker, parent, top)
+	runs, err := s.runsFor(&child, req, area, asker, top)
 	if err != nil {
 		return api.Started{}, err
 	}
@@ -198,53 +201,57 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 }
 
 // runsFor decides what the drone of a requested directive runs on, sets it
-// in the directive's header and returns the body that was picked: what the
-// area names, a model at the level the request names, or what its asker's
-// directive names. It answers with an error when no body can be had for it
-// now.
-func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, parent, top home.Directive) (run, error) {
+// in the directive's header and returns the body that was picked. That is
+// the model the area names. Else, for a request that names no size, asks
+// for no review and goes to an area that names no harness, it is the model
+// the Queen named for the top directive. Else it is a model of the size the
+// request names, on the harness the area names or the one the top directive
+// is held to; a review is held to the area's harness alone. It answers with
+// an error when no body can be had for it now.
+func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, top home.Directive) (run, error) {
 	subs, err := s.subscriptions()
 	if err != nil {
 		return run{}, err
 	}
+	if child.Effort, err = s.effortUnder(subs, top, req.Effort); err != nil {
+		return run{}, err
+	}
 	switch {
-	case area.Harness != "" || area.Model != "":
-		if req.Level != "" {
-			return run{}, errorf(http.StatusBadRequest, "the area %s names what its drones run on: ask without --level", area.Name)
+	case area.Model != "":
+		if req.Size != "" {
+			return run{}, errorf(http.StatusBadRequest, "the area %s names the model its drones run on: ask without --size", area.Name)
 		}
 		child.Harness, child.Model = runsOn(area, asker.Harness, asker.Model)
-		if own := vendorOf(subs, asker); req.Review && own != "" && home.VendorOf(child.Harness) == own {
+	case req.Size == "" && !req.Review && area.Harness == "" && top.Model != "":
+		child.Harness, child.Model = top.Harness, top.Model
+	default:
+		if child.Harness = area.Harness; !req.Review {
+			child.Harness = cmp.Or(area.Harness, top.Harness)
+		}
+		if child.Size, err = s.sizeUnder(subs, top, req.Size); err != nil {
+			return run{}, err
+		}
+	}
+	if req.Review {
+		switch own := vendorOf(subs, asker); {
+		case own != "" && child.Harness != "" && home.VendorOf(child.Harness) == own:
 			return run{}, errorf(http.StatusConflict,
 				"the drones of the area %s run on %s, which is %s's like the model you run on. Where a review by that vendor will do, ask without --review",
 				area.Name, child.Harness, own)
-		}
-	case req.Level == "" && !req.Review && parent.Harness != "":
-		child.Harness, child.Model = parent.Harness, parent.Model
-	case !subs.Any():
-		if req.Level != "" {
-			return run{}, noLevels()
-		}
-		if req.Review {
-			return run{}, errorf(http.StatusBadRequest, "this cube has no subscriptions.toml, so a review runs on what you run on: ask without --review")
-		}
-		child.Harness, child.Model = parent.Harness, parent.Model
-	default:
-		if child.Level, err = s.levelFor(subs, top, req.Level); err != nil {
-			return run{}, err
-		}
-		if req.Review {
-			if child.Avoid = vendorOf(subs, asker); child.Avoid == "" {
-				return run{}, errorf(http.StatusConflict,
-					"who makes the model you run on is not known for %s, so no other vendor can be picked: ask without --review", asker.Harness)
-			}
+		case child.Model != "":
+		case own == "":
+			return run{}, errorf(http.StatusConflict,
+				"who makes the model you run on is not known for %s, so no other vendor can be picked: ask without --review", asker.Harness)
+		default:
+			child.Avoid = own
 		}
 	}
 	runs, err := s.runFor(*child)
 	if none := (*noBody)(nil); errors.As(err, &none) {
 		// With only the vendor in the way the drone decides; the Queen
-		// is asked when the level has nothing left at all.
+		// is asked when the size has nothing left at all.
 		if child.Avoid != "" {
-			if _, err := s.pick(subs, child.Level, ""); err == nil {
+			if _, err := s.pick(subs, child.Harness, child.Size, ""); err == nil {
 				return run{}, errorf(http.StatusConflict, "%v. Where a review by %s's own model will do, ask again without --review", none, child.Avoid)
 			}
 		}
@@ -355,18 +362,13 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 	if req.Depth < 0 || req.Bodies < 0 {
 		return api.Text{}, errorf(http.StatusBadRequest, "a limit cannot be negative")
 	}
-	subs, subsErr := s.subscriptions()
-	if req.Level != "" {
-		switch _, ok := subs.Rank(req.Level); {
-		case subsErr != nil:
-			return api.Text{}, subsErr
-		case !subs.Any():
-			return api.Text{}, noLevels()
-		case !ok:
-			return api.Text{}, notALevel(subs, req.Level)
-		}
+	if req.Size != "" && !slices.Contains(home.Sizes, req.Size) {
+		return api.Text{}, sizes.not(req.Size)
 	}
-	if req.Depth > 0 || req.Bodies > 0 || req.Level != "" {
+	if req.Effort != "" && !slices.Contains(harness.Efforts, req.Effort) {
+		return api.Text{}, efforts.not(req.Effort)
+	}
+	if req.Depth > 0 || req.Bodies > 0 || req.Size != "" || req.Effort != "" {
 		d, err = s.Home.UpdateDirective(d.ID, "budget", func(d *home.Directive) {
 			own := home.Budget{}
 			if d.Budget != nil {
@@ -378,8 +380,11 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 			if req.Bodies > 0 {
 				own.Bodies = req.Bodies
 			}
-			if req.Level != "" {
-				own.Level = req.Level
+			if req.Size != "" {
+				own.Size = req.Size
+			}
+			if req.Effort != "" {
+				own.Effort = req.Effort
 			}
 			d.Budget = &own
 		})
@@ -389,8 +394,9 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 	}
 	b := s.budgetOf(d)
 	out := fmt.Sprintf("%s: requests %d deep, %d drones at once", d.ID, b.Depth, b.Bodies)
-	if subsErr == nil && subs.Any() {
-		out += ", levels up to " + s.ceiling(subs, d)
+	if subs, err := s.subscriptions(); err == nil {
+		highest := s.ceiling(subs, d)
+		out += fmt.Sprintf(", sizes up to %s, efforts up to %s", highest.Size, highest.Effort)
 	}
 	return api.Text{Text: out}, nil
 }

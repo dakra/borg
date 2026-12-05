@@ -12,8 +12,8 @@ const usage = `borg lets one person work through many coding-agent sessions at o
 
 For the Queen:
   borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
-           [--level LEVEL | --harness HARNESS --model MODEL] [--worktree]
-           [--grant GRANT]… [WORDS]
+           [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]
+           [--worktree] [--grant GRANT]… [WORDS]
                                start a directive with a drone, in DIR as it is or
                                in a worktree of its own taken from DIR. Without
                                DIR it starts in the area's first project; else in
@@ -22,9 +22,13 @@ For the Queen:
                                --cube-dir asks for outright; else where you are.
                                A directive that starts in a project of an area is
                                that area's. The drone runs on a model of the
-                               level, picked from subscriptions.toml, or on what
-                               is named. With --host it runs on another machine,
-                               named as Rex names it, and DIR is a directory there
+                               size, of s, m, l and xl, from the first
+                               subscription that has one, or on the model that
+                               is named, at the effort, of low, medium, high,
+                               xhigh and max. --harness names the harness. What
+                               you leave out, subscriptions.toml says. With
+                               --host it runs on another machine, named as Rex
+                               names it, and DIR is a directory there
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in
@@ -43,10 +47,16 @@ For the Queen:
                                commit, land, push, pr, "run:COMMAND LINE"
   borg handover DIRECTIVE      give a directive a fresh body; --replace closes
                                the terminal of a drone that still runs, and
-                               --level LEVEL picks the body at another level
-  borg budget DIRECTIVE [--depth N] [--bodies N] [--level LEVEL]
-                               show or raise what a directive may start
-  borg subscription            the subscriptions drones run on, and their state
+                               --size SIZE and --effort EFFORT pick the body at
+                               another size or effort
+  borg budget DIRECTIVE [--depth N] [--bodies N] [--size SIZE] [--effort EFFORT]
+                               show or change what a directive may start: how
+                               deep its requests go, how many drones run at
+                               once, and the highest size and effort a request
+                               may name
+  borg subscription            what drones run on: the size and effort of one
+                               that names none, and the subscriptions with
+                               their models and their state
   borg subscription NAME exhausted [--for 5h] | available
                                say that a subscription's quota ran out, or is back
   borg usage [DIRECTIVE]       the bodies that were started and how long they
@@ -74,19 +84,21 @@ For the Queen:
 For a drone:
   borg brief                   who it is, its directive and the record
   borg note [-k KIND] TEXT     add to the directive's record
-  borg request AREA --workspace worktree|shared|none [--level LEVEL] [--review]
-           [--name NAME] [--dir DIR] TEXT
-                               hand work to an area, to a drone at the level;
-                               --review picks one of another vendor
+  borg request AREA --workspace worktree|shared|none [--size SIZE]
+           [--effort EFFORT] [--review] [--name NAME] [--dir DIR] TEXT
+                               hand work to an area, to a drone on a model of
+                               the size, at the effort; --review picks one of
+                               another vendor
   borg ask TARGET TEXT         a quick question to an area, a drone or "asker";
                                "queen" puts it in the Queen's inbox
   borg settle N                close a question the Queen answered in the terminal
   borg reply [--to N] TEXT     answer a question
   borg report TEXT             the directive's result, for its asker
   borg mail                    fetch waiting mail
-  borg handover [--level LEVEL] [TEXT]
-                               hand the directive to a fresh body, at another
-                               level when the work is above the drone's
+  borg handover [--size SIZE] [--effort EFFORT] [TEXT]
+                               hand the directive to a fresh body, of another
+                               size or at another effort when the work is above
+                               the drone's
   borg act commit|land|push|pr|run|area …
                                ask for a lasting step: done at once under a
                                grant, else put in the Queen's inbox. An area,

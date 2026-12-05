@@ -24,6 +24,9 @@ func (Codex) Argv(s Start) []string {
 	if s.Model != "" {
 		argv = append(argv, "-m", s.Model)
 	}
+	if s.Effort != "" {
+		argv = append(argv, "-c", "model_reasoning_effort="+tomlString(s.Effort))
+	}
 	argv = append(argv, "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust")
 	if len(s.Trust) > 0 {
 		trusted := make([]string, len(s.Trust))

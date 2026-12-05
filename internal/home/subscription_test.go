@@ -3,7 +3,6 @@ package home
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -14,92 +13,140 @@ func TestSubscriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err := h.Subscriptions(); err != nil || s.Any() {
-		t.Fatalf("a cube without the file has %+v, %v", s, err)
-	}
-	write := func(content string) {
+	shared := filepath.Join(t.TempDir(), SubscriptionsFile)
+	write := func(path, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "subscriptions.toml"), []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
+	own := filepath.Join(dir, SubscriptionsFile)
+
+	// Without a file, what is built in holds: Claude Code's own account,
+	// with a model for every size.
+	s, err := h.Subscriptions(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Size != "l" || s.Effort != "high" || s.Request != (At{Size: "l", Effort: "high"}) || s.Harness() != "claude" {
+		t.Errorf("without a file a drone runs at %+v", s)
+	}
+	if len(s.List) != 1 || s.List[0].Name != "claude" || s.List[0].Vendor != "anthropic" || s.List[0].Config != "" {
+		t.Fatalf("without a file the list is %+v", s.List)
+	}
+	for size, model := range map[string]string{"s": "haiku", "m": "sonnet", "l": "opus", "xl": "fable"} {
+		if got := s.List[0].Models[size]; got != model {
+			t.Errorf("the size %s is %q on Claude Code", size, got)
+		}
+	}
+
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	write(`
+	write(own, `
 [[subscription]]
-name = "max"
+name = "work"
 harness = "claude"
 config = "~/.claude-work"
-models = { low = "haiku", high = "opus" }
+models = { xl = "opus", m = "" }
 
 [[subscription]]
 name = "copilot"
 harness = "pi"
 vendor = "openai"
-models = { medium = "github-copilot/gpt-6" }
+models = { m = "github-copilot/gpt-6" }
+
+[[subscription]]
+name = "local"
+harness = "pi"
+vendor = "llama"
+models = { s = "qwen" }
 `)
-	s, err := h.Subscriptions()
-	if err != nil {
+	if s, err = h.Subscriptions(shared); err != nil {
 		t.Fatal(err)
 	}
-	if !s.Any() || !slices.Equal(s.Levels, []string{"low", "medium", "high"}) || s.Default != "medium" {
-		t.Errorf("the levels are %q, with the default %q", s.Levels, s.Default)
+	// A model the file names takes the place of the known one of its
+	// size, and the other sizes keep theirs.
+	work, ok := s.Find("work")
+	if !ok || work.Vendor != "anthropic" || work.Config != filepath.Join(userHome, ".claude-work") || work.Models["xl"] != "opus" || work.Models["s"] != "haiku" {
+		t.Errorf("work is %+v", work)
 	}
-	max, ok := s.Find("max")
-	if !ok || max.Vendor != "anthropic" || max.Config != filepath.Join(userHome, ".claude-work") || max.Models["high"] != "opus" {
-		t.Errorf("max is %+v", max)
+	// An empty name takes a size away.
+	if model, has := work.Models["m"]; has {
+		t.Errorf("work has the model %q of the size m", model)
 	}
-	if copilot := s.List[1]; copilot.Name != "copilot" || copilot.Vendor != "openai" || copilot.Config != "" {
+	if copilot := s.List[1]; copilot.Name != "copilot" || copilot.Vendor != "openai" || copilot.Models["m"] != "github-copilot/gpt-6" || copilot.Models["xl"] != "gpt-6.2-astra" {
 		t.Errorf("copilot is %+v", copilot)
 	}
-	if rank, ok := s.Rank("high"); rank != 2 || !ok {
-		t.Errorf("high has the rank %d, %v", rank, ok)
-	}
-	if _, ok := s.Rank("huge"); ok {
-		t.Error("huge is a level")
+	// Where no models are known, the subscription serves what it names.
+	if local := s.List[2]; len(local.Models) != 1 || local.Models["s"] != "qwen" {
+		t.Errorf("local is %+v", local)
 	}
 	if _, ok := s.Find("none"); ok {
 		t.Error("a subscription that is not listed was found")
 	}
+	if s.Size != "l" || s.Harness() != "claude" {
+		t.Errorf("with a list of its own a drone runs at %+v", s)
+	}
 
-	write(`
-levels = ["small", "large"]
-default = "small"
+	// What the cube's file leaves open, the shared one says: each setting
+	// by itself, and the list as a whole.
+	write(shared, `
+size = "xl"
+effort = "xhigh"
+[request]
+effort = "medium"
 [[subscription]]
-name = "one"
+name = "plus"
 harness = "codex"
-models = { large = "gpt-6-luna" }
 `)
-	if s, err := h.Subscriptions(); err != nil || s.Default != "small" || s.List[0].Vendor != "openai" {
-		t.Errorf("levels of its own: %+v, %v", s, err)
+	if s, err = h.Subscriptions(shared); err != nil {
+		t.Fatal(err)
 	}
-	// Without a default, the middle level is it: of two, the weaker.
-	for levels, want := range map[string]string{`"a"`: "a", `"a", "b"`: "a", `"a", "b", "c"`: "b", `"a", "b", "c", "d"`: "b"} {
-		write("levels = [" + levels + "]\n[[subscription]]\nname = \"one\"\nharness = \"codex\"\nmodels = { a = \"x\" }\n")
-		if s, err := h.Subscriptions(); err != nil || s.Default != want {
-			t.Errorf("of the levels %s the default is %q, %v", levels, s.Default, err)
-		}
+	if s.Size != "xl" || s.Effort != "xhigh" || s.Request != (At{Size: "l", Effort: "medium"}) || len(s.List) != 3 || s.List[0].Name != "work" {
+		t.Errorf("with a shared file a drone runs at %+v", s)
+	}
+	write(own, "effort = \"low\"\n[request]\nsize = \"s\"\n")
+	if s, err = h.Subscriptions(shared); err != nil {
+		t.Fatal(err)
+	}
+	if s.Size != "xl" || s.Effort != "low" || s.Request != (At{Size: "s", Effort: "medium"}) {
+		t.Errorf("the cube's file over the shared one gives %+v", s)
+	}
+	if len(s.List) != 1 || s.List[0].Name != "plus" || s.List[0].Vendor != "openai" || s.List[0].Models["l"] != "gpt-6.2-sol" || s.Harness() != "codex" {
+		t.Errorf("the shared list is %+v", s.List)
+	}
+	if s, err := h.Subscriptions(""); err != nil || s.Size != "l" || s.Effort != "low" || s.List[0].Name != "claude" {
+		t.Errorf("without a shared file: %+v, %v", s, err)
 	}
 
+	// A file that is wrong is named with what is wrong in it.
+	if err := os.Remove(own); err != nil {
+		t.Fatal(err)
+	}
+	write(shared, "size = \"huge\"\n")
+	if _, err := h.Subscriptions(shared); err == nil || !strings.Contains(err.Error(), shared+`: the size, "huge", is not one of s, m, l, xl`) {
+		t.Errorf("a shared file with a size that is none gives %v", err)
+	}
+	write(shared, "")
 	for want, content := range map[string]string{
-		"names no vendor":            "[[subscription]]\nname = \"a\"\nharness = \"pi\"\nmodels = { low = \"x\" }",
-		"names no harness":           "[[subscription]]\nname = \"a\"\nmodels = { low = \"x\" }",
-		"names no models":            "[[subscription]]\nname = \"a\"\nharness = \"claude\"",
-		"not one of the levels":      "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodels = { huge = \"x\" }",
-		"names no model for":         "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodels = { low = \"\" }",
-		"is named twice":             "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodels = { low = \"x\" }\n[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodels = { low = \"x\" }",
-		"is not lower-case words":    "[[subscription]]\nname = \"My Max\"\nharness = \"claude\"\nmodels = { low = \"x\" }",
-		"is not an absolute path":    "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nconfig = \"conf\"\nmodels = { low = \"x\" }",
-		"default level \"huge\"":     "default = \"huge\"\n[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodels = { low = \"x\" }",
-		"the level low is named":     "levels = [\"low\", \"low\"]",
-		"is not a lower-case word":   "levels = [\"Very High\"]",
-		"subscriptions.toml: toml: ": "[[subscription",
+		"names no vendor, and pi runs the models of several": "[[subscription]]\nname = \"a\"\nharness = \"pi\"\nmodels = { s = \"x\" }",
+		"names no harness": "[[subscription]]\nname = \"a\"\nmodels = { s = \"x\" }",
+		"has no model: it names none, and none are known for pi with the models of llama": "[[subscription]]\nname = \"a\"\nharness = \"pi\"\nvendor = \"llama\"",
+		"which is not one of the sizes s, m, l, xl":                                       "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodels = { huge = \"x\" }",
+		"the subscription a is named twice":                                               "[[subscription]]\nname = \"a\"\nharness = \"claude\"\n[[subscription]]\nname = \"a\"\nharness = \"claude\"",
+		"is not lower-case words":                                                         "[[subscription]]\nname = \"My Max\"\nharness = \"claude\"",
+		"names a config directory, and \"conf\" is not an absolute":                       "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nconfig = \"conf\"",
+		`the effort, "huge", is not one of low, medium, high, xhigh, max`:                 "effort = \"huge\"",
+		`the size of a request, "huge", is not one of`:                                    "[request]\nsize = \"huge\"",
+		`the effort of a request, "huge", is not one of`:                                  "[request]\neffort = \"huge\"",
+		`"default" is not a setting`:                                                      "default = \"l\"",
+		`"subscription.model" is not a setting`:                                           "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodel = \"x\"",
+		own + ": toml: ":                                                                  "[[subscription",
 	} {
-		write(content)
-		if _, err := h.Subscriptions(); err == nil || !strings.Contains(err.Error(), want) {
+		write(own, content)
+		if _, err := h.Subscriptions(shared); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want an error with %q, got %v", want, err)
 		}
 	}

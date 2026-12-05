@@ -57,12 +57,14 @@ type Directive struct {
 	// directories lie on, as Rex names it: a host's label or a server's
 	// address. Empty for the Queen's machine.
 	Host string `toml:"host,omitempty"`
-	// Harness and Model name what the directive's drones run on, when
-	// that was named outright. Without a harness they run on a model of
-	// the level Level, picked from the cube's subscriptions.
+	// Model is what the directive's drones run on when it was named
+	// outright. Without it they run on a model of the size Size, picked
+	// from the cube's subscriptions: from those of the harness Harness,
+	// when one was named. Effort is the reasoning effort they run at.
 	Harness string `toml:"harness,omitempty"`
 	Model   string `toml:"model,omitempty"`
-	Level   string `toml:"level,omitempty"`
+	Size    string `toml:"size,omitempty"`
+	Effort  string `toml:"effort,omitempty"`
 	// Avoid is the vendor a directive's drones do not run on: that of the
 	// drone whose work they review.
 	Avoid string `toml:"avoid,omitempty"`

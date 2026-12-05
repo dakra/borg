@@ -96,7 +96,47 @@ With areas for your projects, a drone started in the cube's directory is one to 
 
 ## Models
 
-A drone runs on `claude`, or on the `--harness` and `--model` you name. With a `subscriptions.toml` in the cube's home, which lists your accounts and the model of each for the levels `low`, `medium` and `high`, directives and requests name a level instead. PLAN.md has the format under "Subscriptions".
+A drone runs on a model of a size, at an effort. The efforts are `low`, `medium`, `high`, `xhigh` and `max`, and the sizes are:
+
+| Size | Claude Code | Codex | agy |
+|---|---|---|---|
+| `xl` | fable | gpt-6.2-astra | gemini-4-carbon |
+| `l` | opus | gpt-6.2-sol | gemini-4-neon |
+| `m` | sonnet | gpt-6.1-terra | gemini-4-neon |
+| `s` | haiku | gpt-6-luna | gemini-4-hydrogen |
+
+```sh
+borg new --size xl --effort xhigh "…"   # the largest model
+borg new --harness codex "…"            # Codex, at the size and effort of any directive of yours
+borg new --model sonnet "…"             # one model, by its name
+```
+
+A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. A `subscriptions.toml` says otherwise, and lists your accounts:
+
+```toml
+size = "xl"                   # a directive you start
+effort = "xhigh"
+
+[request]                     # a drone that a drone asks for
+size = "l"
+effort = "high"
+
+[[subscription]]
+name = "work"
+harness = "claude"
+config = "~/.claude-work"     # Claude Code's config directory for this account
+models = { xl = "opus" }      # this account's largest model
+```
+
+Borg reads the file in the cube's home, and for what that one leaves open the file in `~/.config/borg`. So your own accounts and what you like to run on go in `~/.config/borg/subscriptions.toml`, and a cube that spends other accounts lists them in its own file. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
+
+A drone asks for no larger a model and no higher an effort than those of the directive you started, unless you allow it:
+
+```sh
+borg budget DIRECTIVE --size xl --effort max
+```
+
+`borg subscription` shows what a cube runs on. PLAN.md has the rest under "Subscriptions".
 
 ## What a drone may do
 
@@ -129,7 +169,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 
 - `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. With a region, `a` first opens the steps in it, and pressed again accepts them all.
 - `borg-overview` shows the directives with their drones, and the areas.
-- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are.
+- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts and the harnesses.
 - `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
 

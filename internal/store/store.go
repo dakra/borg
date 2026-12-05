@@ -88,6 +88,10 @@ var migrations = []string{
 	);`,
 
 	`ALTER TABLE drones ADD COLUMN host TEXT NOT NULL DEFAULT '';`,
+
+	`ALTER TABLE drones RENAME COLUMN level TO size;
+	UPDATE drones SET size = '';
+	ALTER TABLE drones ADD COLUMN effort TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens the database at path, creating and migrating it as needed.
@@ -164,12 +168,14 @@ type Drone struct {
 	Harness     string `json:"harness"`
 	Model       string `json:"model,omitempty"`
 	// Subscription says which of the cube's subscriptions the drone runs
-	// on, and Level at which level it was picked; Level is empty for a
-	// drone whose harness and model were named outright. Config is the
-	// config directory of the subscription's account as the drone was
-	// started with it; empty for the harness's own.
+	// on, and Size at which size its model was picked; Size is empty for
+	// a drone whose model was named outright. Effort is the reasoning
+	// effort it was started at. Config is the config directory of the
+	// subscription's account as the drone was started with it; empty for
+	// the harness's own.
 	Subscription string `json:"subscription,omitempty"`
-	Level        string `json:"level,omitempty"`
+	Size         string `json:"size,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	Config       string `json:"config,omitempty"`
 	Dir          string `json:"dir"`
 	// Host is the machine the drone runs on, as Rex names it: its
@@ -200,13 +206,13 @@ type Drone struct {
 // ErrNoDrone is returned when no drone matches.
 var ErrNoDrone = errors.New("no such drone")
 
-const droneColumns = `id, designation, directive, harness, model, subscription, level, config, dir, host, rex_session, rex_block,
+const droneColumns = `id, designation, directive, harness, model, subscription, size, effort, config, dir, host, rex_session, rex_block,
 	session_id, transcript, predecessor, question, clone_of, outside, state, activity, started_at, ended_at`
 
 func scanDrone(row interface{ Scan(...any) error }) (Drone, error) {
 	var d Drone
 	var started, ended string
-	err := row.Scan(&d.ID, &d.Designation, &d.Directive, &d.Harness, &d.Model, &d.Subscription, &d.Level, &d.Config, &d.Dir, &d.Host,
+	err := row.Scan(&d.ID, &d.Designation, &d.Directive, &d.Harness, &d.Model, &d.Subscription, &d.Size, &d.Effort, &d.Config, &d.Dir, &d.Host,
 		&d.RexSession, &d.RexBlock, &d.SessionID, &d.Transcript, &d.Predecessor,
 		&d.Question, &d.CloneOf, &d.Outside, &d.State, &d.Activity, &started, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -234,9 +240,9 @@ func (s *Store) NewDrone(prefix string, d Drone) (Drone, error) {
 
 	d.State, d.Activity = StateLive, ActivityStarting
 	res, err := tx.Exec(`INSERT INTO drones
-		(designation, directive, harness, model, subscription, level, config, dir, host, session_id, predecessor, question, clone_of, outside, state, activity, started_at)
-		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Directive, d.Harness, d.Model, d.Subscription, d.Level, d.Config, d.Dir, d.Host, d.SessionID, d.Predecessor, d.Question, d.CloneOf, d.Outside,
+		(designation, directive, harness, model, subscription, size, effort, config, dir, host, session_id, predecessor, question, clone_of, outside, state, activity, started_at)
+		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Directive, d.Harness, d.Model, d.Subscription, d.Size, d.Effort, d.Config, d.Dir, d.Host, d.SessionID, d.Predecessor, d.Question, d.CloneOf, d.Outside,
 		d.State, d.Activity, d.StartedAt.Format(time.RFC3339))
 	if err != nil {
 		return d, err

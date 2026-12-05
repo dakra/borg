@@ -115,7 +115,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"Suggest a standing grant with `--grant` only where she asked for one or the work plainly needs it, and say why with `--why`. " +
 			"She sees the exact file in her inbox, and the vinculum writes it when she accepts. Never write an area's file yourself.\n")
 	}
-	b.WriteString(s.levelsBrief(drone, d, len(areas) > 0))
+	b.WriteString(s.runsBrief(drone, d, len(areas) > 0))
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
 	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
 	if fromQueen {
