@@ -20,7 +20,9 @@ For the Queen:
   borg inbox [N] [--all]       what needs you, or one item in full
   borg answer N [accept|refuse] [TEXT]
                                answer an item: words for a question, accept or
-                               refuse for an approval or a result
+                               refuse for an approval or a result. With --seen SEAL
+                               an approval is accepted only while it shows the
+                               draft that borg inbox N --json gave that seal
   borg close DIRECTIVE         close a directive: its drones end and its
                                worktrees are removed
   borg grant DIRECTIVE [GRANT…] [--revoke GRANT]…

@@ -3,8 +3,627 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
+(require 'json)
 (require 'borg)
+
+;;; A stand-in for the borg program
+
+(defconst borg-test--program "#!/bin/sh
+# Answers from the files beside it, and writes down how it was called.
+dir=$(dirname \"$0\")
+case \"$1\" in answer|new) cat > \"$dir/stdin\" ;; esac
+printf '%s\\n' \"$*\" >> \"$dir/calls\"
+fail() { if [ -e \"$dir/fail-$1\" ]; then cat \"$dir/fail-$1\" >&2; exit 1; fi; }
+case \"$1\" in
+  cube) cat \"$dir/cubes.json\" ;;
+  ls) fail \"$3\"; cat \"$dir/ls-$3.json\" ;;
+  watch) fail \"$3\"; exec tail -n +1 -f \"$dir/events-$3\" ;;
+  inbox)
+    case \"$2\" in
+      --cube) fail \"$3\"; fail \"inbox-$3\"; cat \"$dir/inbox-$3.json\" ;;
+      *) fail \"item-$2\"; cat \"$dir/item-$2.json\" ;;
+    esac ;;
+  answer|new) fail \"$1\"; cat \"$dir/$1.out\" ;;
+esac
+"
+  "A shell script that stands in for the borg program.")
+
+(defvar borg-test--dir nil
+  "The directory of the stand-in program and its files.")
+
+(defun borg-test--write (name content)
+  "Write CONTENT to the file NAME beside the stand-in program.
+Anything but a string is written as JSON."
+  (let ((file (expand-file-name name borg-test--dir)))
+    (with-temp-file file
+      (insert (if (stringp content) content (json-encode content))))
+    file))
+
+(defun borg-test--calls (&optional prefix)
+  "Return how the stand-in program was called, one string for each call.
+With PREFIX, return only the calls that begin with it."
+  (let ((file (expand-file-name "calls" borg-test--dir)))
+    (and (file-exists-p file)
+         (with-temp-buffer
+           (insert-file-contents file)
+           (seq-filter (lambda (call) (string-prefix-p (or prefix "") call))
+                       (split-string (buffer-string) "\n" t))))))
+
+(defun borg-test--input ()
+  "Return what the stand-in program last read from its standard input."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "stdin" borg-test--dir))
+    (buffer-string)))
+
+(defun borg-test--event (&optional kind detail)
+  "Have the cube work report an event of KIND with DETAIL."
+  (write-region (concat (json-encode `((kind . ,(or kind "inbox.added"))
+                                       (detail . ,(or detail "1"))))
+                        "\n")
+                nil (expand-file-name "events-work" borg-test--dir) t 'silent))
+
+(defmacro borg-test--until (form)
+  "Wait until FORM is non-nil, while what borg prints arrives."
+  `(let ((deadline (time-add nil 10)))
+     (while (and (not ,form) (time-less-p nil deadline))
+       (accept-process-output nil 0.02))
+     (should ,form)))
+
+(defun borg-test--calling ()
+  "Return non-nil while a call of the stand-in program is under way."
+  (seq-some (lambda (process) (member (process-name process) '("borg" "borg-error")))
+            (process-list)))
+
+(defun borg-test--item (id kind title &rest more)
+  "Return an inbox item with ID, KIND and TITLE, and MORE fields."
+  `((id . ,id) (kind . ,kind) (title . ,title)
+    (created . ,(format-time-string "%FT%T%:z" (time-subtract nil 300)))
+    ,@more))
+
+(defun borg-test--inbox (&rest items)
+  "Put ITEMS in the inbox of the cube work."
+  (borg-test--write "inbox-work.json" `((cube . "work") (items . ,(vconcat items)))))
+
+(defun borg-test--drone (designation status session block &rest more)
+  "Return a listed drone DESIGNATION with STATUS in the Rex SESSION and BLOCK.
+MORE are further fields."
+  `((designation . ,designation) (harness . "claude") (activity . "idle") (status . ,status)
+    (rex_session . ,session) (rex_block . ,block) ,@more))
+
+(defconst borg-test--directives
+  (vector
+   `((id . "d1") (state . "open") (depth . 1) (dir . "/src/app") (grants . ["commit"])
+     (drones . ,(vector (borg-test--drone "drone-1" "" "session:1" "block:1"))))
+   `((id . "d1-api") (state . "delivered") (depth . 2) (parent . "d1") (area . "alpha")
+     (dir . "/src/app/.borg/worktrees/d1-api") (workspace . "worktree")
+     (drones . ,(vector (borg-test--drone "alpha-2" "blocked" "session:2" "block:2"
+                                          '(status_detail . "Allow the tool?")
+                                          '(model . "opus")
+                                          '(outside . "curl example.com")))))
+   '((id . "d0") (state . "closed") (depth . 1) (dir . "/src/old") (drones . [])))
+  "What the cube work lists as its directives.")
+
+(defmacro borg-test--with-borg (&rest body)
+  "Run BODY with the stand-in program and one cube, work.
+In BODY, `alerts' holds the notifications and `shown' the terminals that
+were shown, newest first."
+  (declare (indent 0))
+  `(let* ((borg-test--dir (file-name-as-directory (make-temp-file "borg-test" t)))
+          (borg-program (borg-test--write "borg" borg-test--program))
+          (borg--cubes nil)
+          (borg--cubes-read nil)
+          (borg-notify t)
+          (alerts nil)
+          (shown nil)
+          (borg-show-block-function (lambda (&rest where) (push where shown))))
+     (set-file-modes borg-program #o755)
+     (borg-test--write "cubes.json" '((cubes . [((name . "work") (home . "/cubes/work"))])))
+     (borg-test--write "ls-work.json"
+                       `((cube . "work") (directives . ,borg-test--directives)
+                         (areas . [((name . "alpha") (description . "The API"))])))
+     (borg-test--inbox)
+     (borg-test--write "events-work" "")
+     (cl-letf (((symbol-function 'alert)
+                (lambda (message &rest args) (push (cons message args) alerts))))
+       (unwind-protect
+           (progn ,@body)
+         (borg-mode -1)
+         (dolist (name '("*borg-inbox*" "*borg*" "*borg-draft*" "*borg-directive*"))
+           (when (get-buffer name)
+             (kill-buffer name)))
+         ;; Calls that are still under way end before their program goes.
+         (borg-test--until (not (borg-test--calling)))
+         (delete-directory borg-test--dir t)))))
+
+(defun borg-test--goto (text)
+  "Move point to the line of the current buffer that holds TEXT."
+  (goto-char (point-min))
+  (search-forward text)
+  (beginning-of-line))
+
+(defconst borg-test--draft
+  "Commit these files on main, in /src/app:\n\n    main.txt\n\ndiff --git a/main.txt b/main.txt\n--- a/main.txt\n+++ b/main.txt\n@@ -1 +1 @@\n-one\n+two\n")
+
+(defun borg-test--approval (&optional draft seal)
+  "Put the approval 12 in the inbox of the cube work.
+In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
+  (let ((item (borg-test--item 12 "approval" "commit on main: Fix it"
+                               '(directive . "d1") '(drone . "drone-1"))))
+    (borg-test--inbox item)
+    (borg-test--write "item-12.json"
+                      `((cube . "work")
+                        (items . [(,@item (draft . ,(or draft borg-test--draft))
+                                          (seal . ,(or seal "seal-1")))])))))
+
+(defun borg-test--open-approval ()
+  "Show the inbox, and open the approval 12 until its draft is there."
+  (borg-inbox)
+  (borg-test--until (= (borg--waiting) 1))
+  (set-buffer "*borg-inbox*")
+  (borg-test--goto "12 approval")
+  (magit-section-show (magit-current-section))
+  (borg-test--until (eq (car (borg--draft (car borg--cubes) 12)) 'draft))
+  (borg-test--goto "12 approval"))
+
+;;; The inbox
+
+(ert-deftest borg-test-the-inbox-lists-what-waits ()
+  (borg-test--with-borg
+    (borg-test--inbox
+     (borg-test--item 12 "approval" "commit on main: Fix it" '(directive . "d1") '(drone . "drone-1"))
+     (borg-test--item 14 "result" "Shipped." '(directive . "d2") '(outside . "curl example.com"))
+     (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1") '(drone . "drone-1")
+                      '(body . "I recommend Postgres.")))
+    (borg-inbox)
+    (should borg-mode)
+    (borg-test--until (= (borg--waiting) 3))
+    (with-current-buffer "*borg-inbox*"
+      (let ((text (buffer-string)))
+        (should (string-match-p "3 items wait for you" text))
+        ;; A directive stands where its first item does.
+        (should (string-match-p "^work\n  d1\n +12 approval  commit on main: Fix it  drone-1.*\n +15 question  Postgres or SQLite\\?.*\n  d2\n +14 result  Shipped\\..*read outside content" text))
+        ;; An item is closed until it is opened.
+        (should-not (string-match-p "I recommend Postgres" text)))
+      (borg-test--goto "15 question")
+      (magit-section-show (magit-current-section))
+      (should (string-match-p "d1 is parked on this\\.\n\nI recommend Postgres\\." (buffer-string))))
+    (should (string-match-p "borg:3" borg-mode-line))
+    (should (memq 'borg-mode-line global-mode-string))
+    ;; What was there already raises no notification.
+    (should-not alerts)
+
+    (let ((watches (mapcar #'borg--cube-watch borg--cubes)))
+      (should (seq-every-p #'process-live-p watches))
+      (borg-mode -1)
+      (should (equal borg-mode-line ""))
+      (should-not (memq 'borg-mode-line global-mode-string))
+      (should-not (seq-some #'process-live-p watches)))
+    ;; Turned on again, it follows the cube again.
+    (borg-mode 1)
+    (borg-test--until (and (string-match-p "borg:3" borg-mode-line)
+                           (process-live-p (borg--cube-watch (car borg--cubes)))))))
+
+(ert-deftest borg-test-an-approval-opens-to-what-it-would-do ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-test--write "answer.out" "Accepted and done. Committed: abc1234 on main.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (with-current-buffer "*borg-inbox*"
+      (borg-test--goto "12 approval")
+      ;; It is not accepted before it has shown what it would do.
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked too early"))))
+        (borg-accept)
+        (borg-accept))
+      (borg-test--until (string-match-p "^\\+two$" (buffer-string)))
+      (should-not (borg-test--calls "answer"))
+      (search-forward "+two")
+      (should (eq (get-text-property (pos-bol) 'font-lock-face) 'diff-added))
+      (search-backward "-one")
+      (should (eq (get-text-property (pos-bol) 'font-lock-face) 'diff-removed))
+      (should (equal (alist-get 'id (cdr (borg--at 'borg-item-section))) 12))
+      ;; The draft is read once, however often the buffer is drawn.
+      (borg--changed)
+      (should (= 1 (length (borg-test--calls "inbox 12"))))
+
+      (save-window-excursion
+        (borg-show-draft)
+        (should (eq (window-buffer) (get-buffer "*borg-draft*")))
+        (with-current-buffer "*borg-draft*"
+          (should (eq major-mode 'diff-mode))
+          (should buffer-read-only)
+          (should (equal (buffer-string) borg-test--draft))))
+
+      ;; Closed again, it is opened and not accepted.
+      (borg-test--goto "12 approval")
+      (magit-section-hide (magit-current-section))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked while closed"))))
+        (borg-accept))
+      (should (string-match-p "^\\+two$" (buffer-string)))
+
+      (cl-letf (((symbol-function 'y-or-n-p) #'ignore))
+        (borg-accept))
+      (should-not (borg-test--calls "answer"))
+      ;; The accept names the draft that was shown.
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (borg-accept))
+      (borg-test--until (borg-test--calls "answer"))
+      (should (equal (borg-test--calls "answer") '("answer 12 accept --seen=seal-1 --cube work"))))))
+
+(ert-deftest borg-test-a-draft-that-changes-is-not-accepted-unseen ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-test--write "answer.out" "Done.")
+    (borg-test--open-approval)
+    (let ((cube (car borg--cubes))
+          (changed (concat borg-test--draft "+three\n")))
+      ;; It changes while she is asked whether to accept it.
+      (ert-with-message-capture said
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (&rest _)
+                     (borg-test--approval changed "seal-2")
+                     (borg-test--event "inbox.changed" "12")
+                     (borg-test--until (equal (nth 2 (borg--draft cube 12)) "seal-2"))
+                     t)))
+          (borg-accept))
+        (should (string-match-p "has changed" said)))
+      (borg-test--until (not (borg-test--calling)))
+      (should-not (borg-test--calls "answer"))
+      ;; The buffer shows what it would do now, and that is what is accepted.
+      (should (string-match-p "^\\+three$" (buffer-string)))
+      (borg-test--goto "12 approval")
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (borg-accept))
+      (borg-test--until (borg-test--calls "answer"))
+      (should (equal (borg-test--calls "answer") '("answer 12 accept --seen=seal-2 --cube work")))
+
+      ;; An answer that borg is still reading is dropped once the draft
+      ;; has changed.
+      (borg-test--until (not (borg-test--calling)))
+      (borg--read-draft cube 12)
+      (borg--drop-draft cube 12)
+      (kill-buffer "*borg-inbox*")
+      (borg-test--until (not (borg-test--calling)))
+      (should-not (borg--draft cube 12)))))
+
+(ert-deftest borg-test-a-draft-is-read-again-after-a-gap ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-test--open-approval)
+    (let ((cube (car borg--cubes))
+          (borg--watch-retry 0.1))
+      ;; While no events are followed, what it would do may change.
+      (borg-test--approval (concat borg-test--draft "+three\n") "seal-2")
+      (let ((watch (borg--cube-watch cube)))
+        (delete-process watch)
+        (borg-test--until (and (process-live-p (borg--cube-watch cube))
+                               (not (eq watch (borg--cube-watch cube))))))
+      (borg-test--until (equal (nth 2 (borg--draft cube 12)) "seal-2"))
+      (should (string-match-p "^\\+three$" (buffer-string))))))
+
+(ert-deftest borg-test-a-draft-that-cannot-be-read-is-not-accepted ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-test--write "item-12.json"
+                      `((cube . "work")
+                        (items . ,(vector (borg-test--item 12 "approval" "commit on main: Fix it")))))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (with-current-buffer "*borg-inbox*"
+      (let ((cube (car borg--cubes)))
+        (borg-test--goto "12 approval")
+        (magit-section-show (magit-current-section))
+        (borg-test--until (eq (car (borg--draft cube 12)) 'failed))
+        (should (string-match-p "borg did not say what this would do" (buffer-string)))
+        ;; Accepting asks borg again, and accepts nothing.
+        (borg-test--approval)
+        (borg-test--goto "12 approval")
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked without a draft"))))
+          (borg-accept))
+        (borg-test--until (eq (car (borg--draft cube 12)) 'draft))
+        (should (string-match-p "^\\+two$" (buffer-string)))
+        (should-not (borg-test--calls "answer"))))))
+
+(ert-deftest borg-test-words-go-by-standard-input ()
+  (borg-test--with-borg
+    (borg-test--inbox
+     (borg-test--item 12 "approval" "push borg/d1 to origin" '(directive . "d1"))
+     (borg-test--item 13 "question" "Which port?" '(directive . "d1"))
+     (borg-test--item 14 "result" "Shipped." '(directive . "d1"))
+     (borg-test--item 15 "stuck" "mail for drone-1 is stuck" '(directive . "d1")))
+    (borg-test--write "answer.out" "Done.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 4))
+    (with-current-buffer "*borg-inbox*"
+      (cl-flet ((says (words on command)
+                  (borg-test--goto on)
+                  (cl-letf (((symbol-function 'read-string) (lambda (&rest _) words)))
+                    (funcall command))))
+        ;; Words that begin like a verdict are still words.
+        (says "accept the first one" "13 question" #'borg-answer)
+        (borg-test--until (member "answer 13 - --cube work" (borg-test--calls)))
+        (should (equal (borg-test--input) "accept the first one"))
+
+        (says "Not on a Friday." "12 approval" #'borg-refuse)
+        (borg-test--until (member "answer 12 refuse - --cube work" (borg-test--calls)))
+        (should (equal (borg-test--input) "Not on a Friday."))
+        (says "  " "12 approval" #'borg-refuse)
+        (borg-test--until (member "answer 12 refuse --cube work" (borg-test--calls)))
+
+        (says "The tests are missing." "14 result" #'borg-refuse)
+        (borg-test--until (member "answer 14 - --cube work" (borg-test--calls)))
+        (should (equal (borg-test--input) "The tests are missing."))
+        (should-error (says "" "14 result" #'borg-answer) :type 'user-error)
+
+        ;; Each kind takes its own answers.
+        (borg-test--goto "13 question")
+        (should-error (borg-accept) :type 'user-error)
+        (should-error (borg-refuse) :type 'user-error)
+        (borg-test--goto "12 approval")
+        (should-error (borg-answer) :type 'user-error)
+        (borg-test--goto "15 stuck")
+        (should-error (borg-refuse) :type 'user-error)
+        (borg-accept)
+        (borg-test--until (member "answer 15 --cube work" (borg-test--calls)))
+        (goto-char (point-min))
+        (should-error (borg-accept) :type 'user-error)))))
+
+(ert-deftest borg-test-what-happens-is-shown-and-a-parked-directive-notifies ()
+  (borg-test--with-borg
+    (borg-mode 1)
+    (borg-test--until (and borg--cubes (borg--cube-loaded (car borg--cubes))))
+    (should (equal borg-mode-line ""))
+
+    (borg-test--inbox (borg-test--item 12 "question" "Which port?" '(directive . "d1")))
+    (borg-test--event)
+    (borg-test--until (= (borg--waiting) 1))
+    (should (string-match-p "borg:1" borg-mode-line))
+    (should (equal alerts '(("question: Which port?" :title "borg: d1 waits for you" :category borg))))
+
+    ;; A result parks nothing, and an item raises one notification.
+    (borg-test--inbox (borg-test--item 12 "question" "Which port?" '(directive . "d1"))
+                      (borg-test--item 13 "result" "Shipped." '(directive . "d2")))
+    (borg-test--event)
+    (borg-test--until (= (borg--waiting) 2))
+    (should (= (length alerts) 1))
+
+    (let ((borg-notify nil))
+      (borg-test--inbox (borg-test--item 14 "approval" "land it" '(directive . "d1")))
+      (borg-test--event)
+      (borg-test--until (equal (mapcar (lambda (item) (alist-get 'id item))
+                                       (borg--cube-items (car borg--cubes)))
+                               '(14))))
+    (should (= (length alerts) 1))))
+
+(ert-deftest borg-test-one-reading-at-a-time ()
+  (borg-test--with-borg
+    (borg-mode 1)
+    (borg-test--until (and borg--cubes (borg--cube-loaded (car borg--cubes))))
+    (borg-test--until (not (borg-test--calling)))
+    (let ((cube (car borg--cubes))
+          (before (length (borg-test--calls "ls "))))
+      ;; Asked for often while one is under way, one more follows it.
+      (dotimes (_ 5)
+        (borg--read cube))
+      (borg-test--until (and (zerop (borg--cube-reading cube))
+                             (not (borg--cube-again cube))))
+      (should (= (length (borg-test--calls "ls ")) (+ before 2)))
+      (should (= (length (borg-test--calls "inbox --cube")) (+ before 2))))))
+
+(ert-deftest borg-test-point-and-what-is-closed-stay ()
+  (borg-test--with-borg
+    (apply #'borg-test--inbox
+           (append
+            (mapcar (lambda (n) (borg-test--item n "question" (format "Question %d?" n) '(directive . "d1")))
+                    (number-sequence 1 60))
+            (list (borg-test--item 70 "question" "Elsewhere?" '(directive . "d2")))))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 61))
+    (with-current-buffer "*borg-inbox*"
+      (should (eq (window-buffer) (current-buffer)))
+      (borg-test--goto "40 question")
+      (forward-char 7)
+      (set-window-point nil (point))
+      (set-window-start nil (save-excursion (forward-line -5) (point)))
+      (let ((line (line-number-at-pos))
+            (top (line-number-at-pos (window-start))))
+        (borg--changed)
+        (should (looking-at-p "question  Question 40\\?"))
+        (should (= (window-point) (point)))
+        ;; The window shows the same lines.
+        (should (= (line-number-at-pos (window-start)) top))
+        ;; An item that is gone leaves point on its line.
+        (apply #'borg-test--inbox
+               (seq-remove (lambda (item) (= (alist-get 'id item) 40))
+                           (borg--cube-items (car borg--cubes))))
+        (borg-refresh)
+        (borg-test--until (= (borg--waiting) 60))
+        (should (= (line-number-at-pos) line))
+        (should (equal (alist-get 'id (cdr (borg--at 'borg-item-section))) 41)))
+
+      ;; A directive that was closed stays closed.
+      (borg-test--goto "  d2")
+      (magit-section-hide (magit-current-section))
+      (should (invisible-p (save-excursion (search-forward "70 question") (point))))
+      (borg--changed)
+      (should (looking-at-p "  d2"))
+      (should (oref (magit-current-section) hidden))
+      (should (invisible-p (save-excursion (search-forward "70 question") (point))))
+      (should-not (invisible-p (save-excursion (goto-char (point-min))
+                                               (search-forward "41 question")
+                                               (point)))))))
+
+;;; The overview
+
+(ert-deftest borg-test-the-overview-shows-directives-drones-and-areas ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 12 "question" "Which port?" '(directive . "d1")
+                                       '(drone . "drone-1"))
+                      (borg-test--item 13 "result" "Done." '(directive . "d1-api")
+                                       '(drone . "gone-7")))
+    (borg-overview)
+    (borg-test--until (and (= (borg--waiting) 2)
+                           (borg--cube-directives (car borg--cubes))))
+    (with-current-buffer "*borg*"
+      (let ((text (buffer-string)))
+        (should (string-match-p "^work  2 in your inbox\n" text))
+        (should (string-match-p "^  d1  parked  /src/app  granted: commit\n    drone-1  idle  claude\n" text))
+        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus  read outside content\n" text))
+        (should-not (string-match-p "d0" text))
+        (should (string-match-p "^  Areas\n    alpha  The API\n" text)))
+
+      (borg-test--goto "alpha-2  blocked")
+      (borg-visit)
+      (should (equal (car shown) '("session:2" "block:2")))
+      ;; A directive leads to the drone that holds it.
+      (borg-test--goto "  d1  parked")
+      (borg-visit)
+      (should (equal (car shown) '("session:1" "block:1")))
+      (goto-char (point-min))
+      (should-error (borg-visit) :type 'user-error))
+
+    ;; An item leads to the drone that raised it, or to the one that holds
+    ;; its directive now.
+    (save-window-excursion
+      (borg-inbox)
+      (borg-test--goto "12 question")
+      (borg-visit)
+      (should (equal (car shown) '("session:1" "block:1")))
+      (borg-test--goto "13 result")
+      (borg-visit)
+      (should (equal (car shown) '("session:2" "block:2"))))))
+
+(ert-deftest borg-test-a-cube-that-does-not-answer-is-shown-as-such ()
+  (borg-test--with-borg
+    (borg-test--write "cubes.json" '((cubes . [((name . "broken")) ((name . "work"))])))
+    (borg-test--write "fail-broken" "borg: the vinculum of cube broken did not start\n")
+    (borg-overview)
+    (borg-test--until (and (cdr borg--cubes)
+                           (borg--cube-error (car borg--cubes))
+                           (borg--cube-directives (cadr borg--cubes))))
+    (with-current-buffer "*borg*"
+      (should (string-match-p "^broken\nthe vinculum of cube broken did not start\n"
+                              (buffer-string)))
+      (should (string-match-p "^work\n  d1  open" (buffer-string))))
+
+    ;; An inbox that cannot be read says so, and keeps what it had.
+    (let ((work (cadr borg--cubes)))
+      (borg-test--write "fail-inbox-work" "borg: the database is locked\n")
+      (borg-refresh)
+      (borg-test--until (borg--cube-error work))
+      (save-window-excursion
+        (borg-inbox)
+        (should (string-match-p "^work\nthe database is locked\n" (buffer-string))))
+      (delete-file (expand-file-name "fail-inbox-work" borg-test--dir))
+      (borg-refresh)
+      (borg-test--until (not (borg--cube-error work))))
+
+    ;; A cube that is no longer listed is no longer followed.
+    (let ((watch (borg--cube-watch (cadr borg--cubes))))
+      (should (process-live-p watch))
+      (borg-test--write "cubes.json" '((cubes . [])))
+      (borg-refresh)
+      (borg-test--until (not borg--cubes))
+      (should-not (process-live-p watch)))
+    (with-current-buffer "*borg*"
+      (should (string-match-p "There is no cube yet" (buffer-string))))))
+
+(ert-deftest borg-test-a-program-that-is-missing-answers-as-a-failure ()
+  (let ((borg-program "/nowhere/borg")
+        answer)
+    (borg--call '("ls") (lambda (ok text) (setq answer (list ok text))))
+    (borg-test--until answer)
+    (should-not (car answer))
+    (should (stringp (cadr answer)))
+    (should-error (borg-mode 1) :type 'user-error)
+    (should-not borg-mode)))
+
+;;; Terminals
+
+(ert-deftest borg-test-a-terminal-is-shown-with-rexel ()
+  (let ((terminal (generate-new-buffer "*terminal*"))
+        calls popped)
+    (unwind-protect
+        (cl-letf (((symbol-function 'require)
+                   (let ((require (symbol-function 'require)))
+                     (lambda (feature &rest args)
+                       (or (eq feature 'rexel) (apply require feature args)))))
+                  ((symbol-function 'rexel-block-buffer)
+                   (lambda (block) (and (equal block "block:1") terminal)))
+                  ((symbol-function 'rexel--connect-directory)
+                   (lambda (callback &rest _) (funcall callback 'conn)))
+                  ((symbol-function 'rexel--with-session)
+                   (lambda (conn session callback)
+                     (push (list 'attach conn session) calls)
+                     (funcall callback 'view)))
+                  ((symbol-function 'rexel--pop-to-block)
+                   (lambda (conn block &rest _)
+                     (push (list 'pop conn block) calls)
+                     popped)))
+          (save-window-excursion
+            ;; A terminal Emacs shows already is shown.
+            (borg-show-block "session:1" "block:1")
+            (should (eq (window-buffer) terminal))
+            (should-not calls)
+            ;; Any other is shown once its session is attached.
+            (setq popped t)
+            (borg-show-block "session:2" "block:2")
+            (should (equal calls '((pop conn "block:2") (attach conn "session:2"))))
+            (setq popped nil)
+            (ert-with-message-capture said
+              (borg-show-block "session:2" "block:3")
+              (should (string-match-p "the terminal is gone" said)))))
+      (kill-buffer terminal))))
+
+;;; Starting a directive
+
+(ert-deftest borg-test-a-directive-starts-with-words ()
+  (borg-test--with-borg
+    (borg-test--write "new.out" '((directive . "d9") (drone . "drone-9")
+                                  (rex_session . "session:9") (rex_block . "block:9")))
+    (borg-test--write "fail-new" "borg: /nowhere is not a directory\n")
+    (save-window-excursion
+      (borg-new-words '("--dir=~/src/app" "--worktree" "--grant=commit" "--grant=run:make test"))
+      (should (eq major-mode 'borg-words-mode))
+      (should-error (borg-words-send) :type 'user-error)
+      (insert "Fix the login.\n\nIt fails for names with a space.\n")
+      (ert-with-message-capture said
+        (borg-words-send)
+        ;; It is sent once.
+        (should-error (borg-words-send) :type 'user-error)
+        (borg-test--until (string-match-p "borg: /nowhere is not a directory" said))
+        (should (equal (borg-test--calls "new")
+                       (list (concat "new --dir=" (expand-file-name "~/src/app")
+                                     " --worktree --grant=commit --grant=run:make test --json -"))))
+        (should (equal (borg-test--input)
+                       "Fix the login.\n\nIt fails for names with a space.")))
+      ;; Words that started nothing are kept.
+      (should (get-buffer "*borg-directive*"))
+      (should-not shown)
+
+      (delete-file (expand-file-name "fail-new" borg-test--dir))
+      (borg-words-send)
+      (borg-test--until shown)
+      (should (equal shown '(("session:9" "block:9"))))
+      (should-not (get-buffer "*borg-directive*")))))
+
+(ert-deftest borg-test-grants-are-read-one-by-one ()
+  (let ((answers '("commit" "run:make test, twice" ""))
+        prompts)
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (prompt &rest _)
+                 (push prompt prompts)
+                 (should (eq (keymap-lookup minibuffer-local-completion-map "SPC")
+                             #'self-insert-command))
+                 (pop answers))))
+      (should (equal (borg--read-grants "--grant=" nil nil)
+                     '("commit" "run:make test, twice")))
+      (should (equal (car prompts)
+                     "--grant=(commit, run:make test, twice; empty to end) ")))))
+
+;;; Presence
 
 (defvar borg-test--blocks nil
   "Alist of (BUFFER . BLOCK): the terminals of a test.")

@@ -1,6 +1,6 @@
 # Borg: build plan
 
-Status: plan. Stages 0 to 3 are done; nothing else described here is built.
+Status: plan. Stages 0 to 4 are done; nothing else described here is built.
 [VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
 
 ## Stack
@@ -15,7 +15,7 @@ Status: plan. Stages 0 to 3 are done; nothing else described here is built.
 | Terminals | Rex, through the `rex` binary: its subcommands where they exist, `rex api call` otherwise |
 | Repositories | The `git` binary |
 | A drone's access to borg | The `borg` binary through the harness's shell tool. No MCP server |
-| Emacs client | `borg.el`: asynchronous `borg … --json` processes and one `borg watch --json`; magit-section and transient |
+| Emacs client | `borg.el`: asynchronous `borg … --json` processes and one `borg watch --json` for each cube; magit-section, transient and alert |
 | Harnesses | Claude Code, Antigravity CLI (`agy`), pi, Codex |
 
 All contact with Rex sits in one package, because Rex is a preview release.
@@ -259,7 +259,7 @@ Names are provisional.
 | `borg budget DIRECTIVE` | Show a directive's budget, or raise it with `--depth` and `--bodies` |
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
 | `borg inbox [N]` | What needs her, or item N in full, with its diff or draft. `--all` includes closed items |
-| `borg answer N` | Her answer: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing |
+| `borg answer N` | Her answer: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. `--seen SEAL` accepts an approval only while it shows the draft with that seal |
 | `borg close DIRECTIVE` | Close a directive and everything requested under it |
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg watch` | The stream of changes |
@@ -288,7 +288,7 @@ They do not hold against a drone that works to get around them; that takes isola
 
 - **The vinculum acts; the drone asks.** Without a grant, `borg act` becomes an inbox item showing the exact diff or draft, which the vinculum computes itself. With a grant, the vinculum performs the action at once. Every action is logged in the directive's record.
 - **Five actions:** commit in a shared tree, land a branch, push, open a pull request, and run one exact command line.
-- **What she accepts is what happens.** The vinculum computes the draft again before it acts. When that differs from what she was shown, nothing is done, the item shows the new draft, and she answers again. It commits the files as the draft read them, and merges or pushes the commit the draft named.
+- **What she accepts is what happens.** The vinculum computes the draft again before it acts. When that differs from what she was shown, nothing is done, the item shows the new draft, and she answers again. It commits the files as the draft read them, and merges or pushes the commit the draft named. An item in full carries a seal of its draft; an accept that names a seal is refused when the item shows another draft by then.
 - **Her own work in progress is left alone.** Nothing is committed or landed in a tree where a merge, a rebase, a cherry-pick or a revert is under way.
 - **A grant** sits on a directive she started, where it holds for everything requested under it, or stands in an area's rules, where it holds for that area's drones. It says what the vinculum may do on a drone's request without asking the Queen: `commit`, `land`, `push`, `pr`, or `run:` with one exact command line. A `run:` grant holds in the drone's workspace and its area's projects; elsewhere the command waits for her.
 - **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write.
@@ -304,9 +304,13 @@ Two limits can be made real without isolation, each optional: a read-only accoun
 ### borg.el
 
 - Every call is asynchronous. The vinculum never calls `emacsclient`.
-- **Inbox buffer:** sections by cube, then directive. An item expands in place to the question, the options, the recommendation, what waits on it, and the draft or diff. Keys answer, approve, refuse with a comment, show the diff in `diff-mode`, or jump to the drone.
+- **`borg-mode`:** reads the cubes from `borg cube ls --json` and follows each with one `borg watch --json` process, which starts that cube's vinculum when it does not run; while the mode is on, a vinculum that was stopped starts again within 15 seconds. Events lead to a new reading of `borg ls --json` and `borg inbox --json`, one reading of a cube at a time. `borg-inbox`, `borg-overview` and `borg-new` turn it on.
+- **Inbox buffer:** sections by cube, then directive. An item expands in place to the question, the options, the recommendation, what waits on it, and the draft or diff. Keys answer, approve, refuse with a comment, show the diff in `diff-mode`, or jump to the drone. A step is approved only while the buffer shows what it would do, and the accept names that draft by its seal.
+- Her words reach `borg answer` and `borg new` on standard input, so none of them is taken for a verdict or an option.
 - **Overview buffer:** directives with their drones (status, area, model), and the areas. From here she jumps into a terminal or starts a directive.
-- **Mode line:** the quiet count. A parked directive raises a notification through `alert`.
+- **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question or a step to approve that arrives after the inbox was first read.
+- **The jump to a drone** goes by the Rex session and block that `borg ls --json` and `borg new --json` print. `borg-show-block-function` shows the terminal; by default rexel does, and attaches to the session first when Emacs is not attached to it.
+- **Starting a directive:** `borg-new` is a transient with the options of `borg new`; her words are written in a buffer of their own. The drone's terminal is shown once it has started.
 - **Presence:** `borg-presence-mode` tells the vinculum which drone's terminal is selected: on each change of window, buffer or focus, and every 30 seconds while it stays the same. After five minutes without input she counts as away.
 - A draft is approved or refused with a comment, never edited in place.
 
@@ -326,8 +330,8 @@ On the phone that is a shell tab in the Rex app.
 ## Stages
 
 Each stage ends in something usable.
-Stages 0 to 3 are built with the existing skills.
-From stage 4 on, borg runs its own builders.
+Stages 0 to 4 are built with the existing skills.
+Borg runs its own builders from then on, when the Queen is there to answer its inbox.
 
 ### 0. Spike
 
@@ -401,6 +405,8 @@ The inbox and overview buffers, the mode line, notifications, the jump to a dron
 
 **Done when** the Queen answers an item, checks a diff, jumps to a drone and starts a directive from Emacs, and Emacs never waits on the vinculum.
 
+**State:** done.
+
 ### 5. Memory
 
 `borg learn`, entries, the staleness check, the size cap and consolidation, proposed areas, each area's reach, search over transcripts and messages.
@@ -438,6 +444,7 @@ Several cubes side by side, shown together in the inbox.
 - How usage is read from each harness.
 - Marking a session that fetches outside content through a shell command depends on recognising the command, and is incomplete.
 - A report or an answer from a marked session does not mark the session that reads it.
+- `borg-show-block` attaches to a Rex session through functions that are internal to rexel. rexel has no public function that shows a block by its session and block ID.
 - The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
 - The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.

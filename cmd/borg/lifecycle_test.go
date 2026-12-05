@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,6 +100,25 @@ func (w *world) running() bool {
 func (w *world) starts() int {
 	log, _ := os.ReadFile(filepath.Join(w.home, "vinculum.log"))
 	return strings.Count(string(log), "listens on")
+}
+
+func TestTheCubesAsJSON(t *testing.T) {
+	w := newWorld(t)
+	other := filepath.Join(filepath.Dir(w.home), "other")
+	w.must(w.queen("cube", "add", "other", other))
+	var got struct {
+		Cubes []struct {
+			Name, Home string
+			Default    bool
+		}
+	}
+	if err := json.Unmarshal([]byte(w.must(w.queen("cube", "ls", "--json"))), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Cubes) != 2 || got.Cubes[0].Name != "other" || got.Cubes[0].Home != other || got.Cubes[0].Default ||
+		got.Cubes[1].Name != "t" || !got.Cubes[1].Default {
+		t.Errorf("the cubes are %+v", got.Cubes)
+	}
 }
 
 func TestTwoCommandsStartOneVinculum(t *testing.T) {

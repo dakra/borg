@@ -1,23 +1,53 @@
 ;;; borg.el --- The Queen's side of borg  -*- lexical-binding: t; -*-
 
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "29.1") (magit-section "4.0") (transient "0.7") (alert "1.2"))
 ;; Keywords: tools, processes
 
 ;;; Commentary:
 
 ;; borg runs coding-agent sessions as drones in Rex terminals and passes
-;; mail between them.  It wakes a resting drone that has mail by typing a
-;; line into its terminal.
+;; mail between them.  This is the side of the person who runs it.
+;;
+;; `borg-inbox' shows what waits for you in all your cubes: questions,
+;; lasting steps to approve with exactly what they would do, and the
+;; results of your directives.  `borg-overview' shows the directives with
+;; their drones, and the areas.  From both you jump to a drone's terminal,
+;; and `borg-new' starts a directive.
+;;
+;; `borg-mode' keeps these buffers current, shows in the mode line how
+;; many items wait for you, and notifies you when a directive is parked on
+;; you.  The two commands above turn it on.
 ;;
 ;; `borg-presence-mode' tells borg which drone's terminal you are in, so
 ;; that it types nothing there: the mail waits until you prompt that drone
-;; yourself, or leave its terminal.  It needs the `borg' program on your
-;; `exec-path', and rexel for the terminals.
+;; yourself, or leave its terminal.
+;;
+;; All of it needs the `borg' program on your `exec-path'.  Emacs starts
+;; it and goes on; what it answers is shown when it arrives.  The
+;; terminals are rexel's.
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'diff-mode)
+(require 'iso8601)
+(require 'magit-section)
+(require 'transient)
+(require 'alert)
+(require 'subr-x)
+(eval-when-compile
+  (require 'let-alist))
+
 (declare-function rexel-block-id "ext:rexel" (&optional buffer))
+(declare-function rexel-block-buffer "ext:rexel" (block-id))
+(declare-function rexel--connect-directory "ext:rexel" (callback &optional running))
+(declare-function rexel--with-session "ext:rexel" (conn sid callback))
+(declare-function rexel--pop-to-block "ext:rexel" (conn bid &optional action))
+(declare-function ghostel-ensure-module "ext:ghostel")
+(declare-function project-root "project" (project))
+
+(defvar borg-mode)
 
 (defgroup borg nil
   "Work through several coding-agent sessions at once."
@@ -28,9 +58,1036 @@
   "The borg program."
   :type 'string)
 
+(defcustom borg-notify t
+  "Whether to notify you when a directive is parked on you.
+That is when a question to you or a step to approve arrives in the inbox.
+The notification is shown by `alert', in the category `borg'."
+  :type 'boolean)
+
+(defcustom borg-show-block-function #'borg-show-block
+  "The function that shows a drone's terminal.
+It is called with the IDs of the terminal's Rex session and block."
+  :type 'function)
+
 (defcustom borg-presence-idle 300
   "Seconds without input after which you count as away from every terminal."
   :type 'natnum)
+
+;;; Calling borg
+
+(defun borg--call (args callback &optional input)
+  "Start the borg program with ARGS and return.
+When it has ended, call CALLBACK with two arguments: whether it
+succeeded, and what it printed, which after a failure is its error.
+INPUT is a string for its standard input."
+  (let* ((default-directory (expand-file-name "~/"))
+         (out (generate-new-buffer " *borg*" t))
+         (err (generate-new-buffer " *borg-error*" t))
+         (left 2)
+         process
+         (ended
+          (lambda (which _event)
+            (unless (process-live-p which)
+              (when (zerop (cl-decf left))
+                (let* ((ok (and (eq (process-status process) 'exit)
+                                (zerop (process-exit-status process))))
+                       (text (with-current-buffer (if ok out err)
+                               (string-remove-prefix "borg: " (string-trim (buffer-string))))))
+                  (kill-buffer out)
+                  (kill-buffer err)
+                  (funcall callback ok text))))))
+         ;; The program's errors arrive on a pipe of their own, which may
+         ;; close after the program has ended.
+         (errors (make-pipe-process :name "borg-error" :buffer err
+                                    :noquery t :sentinel ended)))
+    (condition-case signal
+        (setq process (make-process :name "borg" :buffer out :stderr errors
+                                    :command (cons borg-program args)
+                                    :connection-type 'pipe :noquery t
+                                    :sentinel ended))
+      (file-error
+       (delete-process errors)
+       (kill-buffer out)
+       (kill-buffer err)
+       (funcall callback nil (error-message-string signal))))
+    (when process
+      (when input
+        (process-send-string process input))
+      (process-send-eof process))))
+
+(defun borg--call-json (args callback &optional input)
+  "Start the borg program with ARGS, which make it print JSON, and return.
+When it has ended, call CALLBACK with two arguments: whether it
+succeeded, and what it printed as an alist, or its error as a string.
+INPUT is a string for its standard input."
+  (borg--call args
+              (lambda (ok text)
+                (let ((answer text))
+                  (when ok
+                    (condition-case nil
+                        (setq answer (json-parse-string
+                                      text :object-type 'alist :array-type 'list
+                                      :null-object nil :false-object nil))
+                      (json-error
+                       (setq ok nil answer "borg printed something else than JSON"))))
+                  (funcall callback ok answer)))
+              input))
+
+;;; Cubes
+
+(cl-defstruct (borg--cube (:constructor borg--cube-create) (:copier nil))
+  "What is known of one cube."
+  name
+  directives                    ; as `borg ls' lists them, closed ones too
+  areas
+  items                         ; what waits in its inbox
+  drafts                        ; by item: what it would do, see `borg--draft'
+  error                         ; why borg did not answer
+  loaded                        ; non-nil once its inbox was read
+  (reading 0)                   ; how many answers of a reading are still out
+  again                         ; non-nil when one more reading is due after it
+  watch                         ; the process that follows its events
+  timer                         ; set while a reading is due
+  retry)                        ; set while a new watch is due
+
+(defvar borg--cubes nil
+  "The cubes, as `borg--cube' objects in the order borg lists them.")
+
+(defvar borg--cubes-read nil
+  "Non-nil once borg has listed the cubes.")
+
+(defconst borg--watch-retry 15
+  "Seconds after which a cube whose events stopped is followed again.")
+
+(defun borg--read-all ()
+  "Read the cubes again, and what each of them holds."
+  (borg--call-json
+   '("cube" "ls" "--json")
+   (lambda (ok answer)
+     (if (not ok)
+         (message "borg: %s" answer)
+       (let ((names (mapcar (lambda (cube) (alist-get 'name cube))
+                            (alist-get 'cubes answer))))
+         (dolist (cube borg--cubes)
+           (unless (member (borg--cube-name cube) names)
+             (borg--forget cube)))
+         (setq borg--cubes
+               (mapcar (lambda (name)
+                         (or (seq-find (lambda (cube) (equal (borg--cube-name cube) name))
+                                       borg--cubes)
+                             (borg--cube-create :name name)))
+                       names)
+               borg--cubes-read t)
+         (when borg-mode
+           (dolist (cube borg--cubes)
+             (borg--follow cube)
+             (borg--read cube)))
+         (borg--changed))))))
+
+(defun borg--read (cube)
+  "Read CUBE's directives and its inbox again.
+While a reading is under way, one more follows it."
+  (if (> (borg--cube-reading cube) 0)
+      (setf (borg--cube-again cube) t)
+    (let* ((name (borg--cube-name cube))
+           listing items errors
+           (done (lambda ()
+                   (when (zerop (cl-decf (borg--cube-reading cube)))
+                     (when listing
+                       (setf (borg--cube-directives cube) (alist-get 'directives (car listing))
+                             (borg--cube-areas cube) (alist-get 'areas (car listing))))
+                     (when items
+                       (borg--take-items cube (alist-get 'items (car items))))
+                     (setf (borg--cube-error cube) (car errors))
+                     (borg--changed)
+                     (when (borg--cube-again cube)
+                       (setf (borg--cube-again cube) nil)
+                       (when (memq cube borg--cubes)
+                         (borg--read cube)))))))
+      (setf (borg--cube-reading cube) 2)
+      (borg--call-json (list "ls" "--cube" name "--json")
+                       (lambda (ok answer)
+                         (if ok
+                             (setq listing (list answer))
+                           (push answer errors))
+                         (funcall done)))
+      (borg--call-json (list "inbox" "--cube" name "--json")
+                       (lambda (ok answer)
+                         (if ok
+                             (setq items (list answer))
+                           (push answer errors))
+                         (funcall done))))))
+
+(defun borg--take-items (cube items)
+  "Take ITEMS as what waits in CUBE's inbox.
+Notify of each new one that parks its directive."
+  (let ((known (mapcar (lambda (item) (alist-get 'id item)) (borg--cube-items cube))))
+    (when (and borg-notify (borg--cube-loaded cube))
+      (dolist (item items)
+        (let-alist item
+          (when (and (member .kind '("question" "approval"))
+                     (not (member .id known)))
+            (alert (format "%s: %s" .kind .title)
+                   :title (format "borg: %s waits for you" .directive)
+                   :category 'borg))))))
+  (setf (borg--cube-drafts cube)
+        (seq-filter (lambda (draft)
+                      (seq-some (lambda (item) (eql (alist-get 'id item) (car draft)))
+                                items))
+                    (borg--cube-drafts cube))
+        (borg--cube-items cube) items
+        (borg--cube-loaded cube) t))
+
+(defun borg--read-soon (cube)
+  "Read CUBE again in a moment, once for all that happens until then."
+  (unless (borg--cube-timer cube)
+    (setf (borg--cube-timer cube)
+          (run-with-timer 0.2 nil
+                          (lambda ()
+                            (setf (borg--cube-timer cube) nil)
+                            (borg--read cube))))))
+
+(defun borg--follow (cube)
+  "Follow CUBE's events, so that each one leads to reading it again.
+What was read of its drafts is dropped: one may have changed while no
+events were followed."
+  (unless (process-live-p (borg--cube-watch cube))
+    (let ((default-directory (expand-file-name "~/")))
+      (setf (borg--cube-drafts cube) nil
+            (borg--cube-watch cube)
+            (make-process
+             :name "borg-watch"
+             :command (list borg-program "watch" "--cube" (borg--cube-name cube) "--json")
+             :connection-type 'pipe
+             :noquery t
+             :filter (lambda (process output) (borg--watched cube process output))
+             :sentinel (lambda (process _event)
+                         (unless (process-live-p process)
+                           (borg--watch-ended cube process))))))))
+
+(defun borg--watched (cube process output)
+  "Handle OUTPUT of PROCESS, which prints CUBE's events one to a line."
+  (let* ((text (concat (process-get process 'rest) output))
+         (lines (split-string text "\n")))
+    (process-put process 'rest (car (last lines)))
+    (dolist (line (butlast lines))
+      (when-let* ((event (ignore-errors
+                           (json-parse-string line :object-type 'alist))))
+        (let-alist event
+          ;; What an approval would do has changed.
+          (when (equal .kind "inbox.changed")
+            (borg--drop-draft cube (string-to-number (or .detail "")))))
+        (borg--read-soon cube)))))
+
+(defun borg--watch-ended (cube process)
+  "Follow CUBE again in a while, after PROCESS that followed it has ended."
+  (when (and borg-mode
+             (eq process (borg--cube-watch cube))
+             (memq cube borg--cubes)
+             (not (borg--cube-retry cube)))
+    (setf (borg--cube-retry cube)
+          (run-with-timer borg--watch-retry nil
+                          (lambda ()
+                            (setf (borg--cube-retry cube) nil)
+                            (when (and borg-mode (memq cube borg--cubes))
+                              (borg--follow cube)
+                              (borg--read cube)))))))
+
+(defun borg--forget (cube)
+  "Stop following CUBE."
+  (dolist (timer (list (borg--cube-timer cube) (borg--cube-retry cube)))
+    (when timer
+      (cancel-timer timer)))
+  (setf (borg--cube-timer cube) nil
+        (borg--cube-retry cube) nil)
+  (when-let* ((watch (borg--cube-watch cube)))
+    (setf (borg--cube-watch cube) nil)
+    (delete-process watch)))
+
+(defun borg--draft (cube id)
+  "Return what is read of what the approval ID of CUBE would do.
+That is nil, or a list: (draft TEXT SEAL) with the draft and what borg
+takes for a proof that it was looked at, (failed WHY), or (reading)
+while borg is asked."
+  (alist-get id (borg--cube-drafts cube)))
+
+(defun borg--drop-draft (cube id)
+  "Forget what is read of what the approval ID of CUBE would do."
+  (setf (alist-get id (borg--cube-drafts cube) nil 'remove) nil))
+
+(defun borg--waiting ()
+  "Return how many items wait for you, in all cubes."
+  (apply #'+ (mapcar (lambda (cube) (length (borg--cube-items cube))) borg--cubes)))
+
+(defun borg--directive (cube id)
+  "Return the directive ID of CUBE as borg lists it, or nil."
+  (seq-find (lambda (directive) (equal (alist-get 'id directive) id))
+            (borg--cube-directives cube)))
+
+(defun borg--parked-p (cube id)
+  "Return non-nil if the directive ID of CUBE is parked on you."
+  (seq-some (lambda (item)
+              (and (equal (alist-get 'directive item) id)
+                   (member (alist-get 'kind item) '("question" "approval"))))
+            (borg--cube-items cube)))
+
+;;; The mode line
+
+(defvar borg-mode-line ""
+  "What `borg-mode' shows in the mode line.")
+(put 'borg-mode-line 'risky-local-variable t)
+
+(defvar-keymap borg--mode-line-map
+  "<mode-line> <mouse-1>" #'borg-inbox)
+
+(defun borg--changed ()
+  "Show what is known of the cubes now, in the mode line and the buffers."
+  (let ((count (borg--waiting)))
+    (setq borg-mode-line
+          (if (or (zerop count) (not borg-mode))
+              ""
+            (propertize (format " borg:%d" count)
+                        'help-echo "Items that wait for you in borg's inbox"
+                        'mouse-face 'mode-line-highlight
+                        'local-map borg--mode-line-map))))
+  (force-mode-line-update t)
+  (dolist (name '("*borg-inbox*" "*borg*"))
+    (when-let* ((buffer (get-buffer name)))
+      (borg--render buffer))))
+
+;;;###autoload
+(define-minor-mode borg-mode
+  "Keep up with what happens in your cubes.
+Show in the mode line how many items wait for you in the inbox, notify
+you when a directive is parked on you, see `borg-notify', and keep the
+buffers of `borg-inbox' and `borg-overview' current.  For this, one borg
+process per cube follows the cube's events, which starts the cube's
+vinculum when it does not run, also one that was stopped."
+  :global t
+  :group 'borg
+  (cond
+   (borg-mode
+    (unless (executable-find borg-program)
+      (setq borg-mode nil)
+      (user-error "The program `%s' is not on `exec-path'" borg-program))
+    ;; A list that begins with a symbol would be a conditional.
+    (unless global-mode-string
+      (setq global-mode-string (list "")))
+    (add-to-list 'global-mode-string 'borg-mode-line t)
+    (borg--read-all))
+   (t
+    (mapc #'borg--forget borg--cubes)
+    (setq global-mode-string (delq 'borg-mode-line global-mode-string))
+    (borg--changed))))
+
+;;; Sections
+
+(defclass borg-cube-section (magit-section) ())
+(defclass borg-directive-section (magit-section) ())
+(defclass borg-item-section (magit-section) ())
+(defclass borg-drone-section (magit-section) ())
+
+;; The value of a cube's section is the cube.  The others have a pair of
+;; their cube and what borg printed of them.
+
+(cl-defmethod magit-section-ident-value ((section borg-cube-section))
+  "Return the name of the cube of SECTION."
+  (borg--cube-name (oref section value)))
+
+(cl-defmethod magit-section-ident-value ((section borg-directive-section))
+  "Return the ID of the directive of SECTION."
+  (alist-get 'id (cdr (oref section value))))
+
+(cl-defmethod magit-section-ident-value ((section borg-item-section))
+  "Return the ID of the inbox item of SECTION."
+  (alist-get 'id (cdr (oref section value))))
+
+(cl-defmethod magit-section-ident-value ((section borg-drone-section))
+  "Return the designation of the drone of SECTION."
+  (alist-get 'designation (cdr (oref section value))))
+
+(defun borg--section-at (class)
+  "Return the section of CLASS that point is in, or nil."
+  (let ((section (magit-current-section)))
+    (while (and section (not (cl-typep section class)))
+      (setq section (oref section parent)))
+    section))
+
+(defun borg--at (class)
+  "Return the value of the section of CLASS that point is in, or nil."
+  (and-let* ((section (borg--section-at class)))
+    (oref section value)))
+
+(defvar-local borg--insert nil
+  "The function that inserts the content of this buffer.")
+
+(defun borg--place ()
+  "Return where point is: its section, the line in it, the column, the line.
+Return nil in a buffer without sections."
+  (when-let* ((section (magit-current-section)))
+    (list (magit-section-ident section)
+          (count-lines (oref section start) (pos-bol))
+          (current-column)
+          (line-number-at-pos))))
+
+(defun borg--goto (place)
+  "Move point to PLACE, as `borg--place' returned it before the buffer changed.
+Without its section, stay on the line."
+  (pcase-let ((`(,ident ,line ,column ,number) place))
+    (if-let* ((section (and ident (magit-get-section ident))))
+        (progn
+          (goto-char (oref section start))
+          (forward-line line)
+          (move-to-column column)
+          (unless (magit-section-equal section (magit-current-section))
+            (goto-char (oref section start))))
+      (goto-char (point-min))
+      (forward-line (1- (or number 1))))))
+
+(defun borg--render (buffer)
+  "Insert the content of BUFFER again.
+Keep point where it is, in the buffer and in each window that shows it,
+and keep what each window shows above its point."
+  (with-current-buffer buffer
+    (when borg--insert
+      (let* ((inhibit-read-only t)
+             (windows (get-buffer-window-list buffer nil t))
+             (places (mapcar (lambda (window)
+                               (save-excursion
+                                 (goto-char (window-point window))
+                                 (cons (borg--place)
+                                       (count-lines (window-start window) (pos-bol)))))
+                             windows))
+             (place (borg--place)))
+        (erase-buffer)
+        (funcall borg--insert)
+        ;; Sections that were closed are closed again.
+        (let ((magit-section-cache-visibility nil))
+          (magit-section-show magit-root-section))
+        (borg--goto place)
+        (cl-mapc (lambda (window place)
+                   (save-excursion
+                     (borg--goto (car place))
+                     (set-window-point window (point))
+                     (forward-line (- (cdr place)))
+                     (set-window-start window (point) t)))
+                 windows places)
+        (magit-section-update-highlight t)))))
+
+(defun borg--insert-text (text &optional face)
+  "Insert TEXT as lines of a section's body, in FACE."
+  (let ((start (point)))
+    (insert text)
+    (unless (bolp)
+      (insert "\n"))
+    (add-text-properties start (point) '(line-prefix "      " wrap-prefix "      "))
+    (when face
+      (put-text-property start (point) 'font-lock-face face))))
+
+(defun borg--ago (time)
+  "Return how long ago TIME was, in short.  TIME is as borg prints it."
+  (let ((seconds (float-time (time-subtract nil (encode-time (iso8601-parse time))))))
+    (cond ((< seconds 60) "now")
+          ((< seconds 3600) (format "%dm" (/ seconds 60)))
+          ((< seconds 86400) (format "%dh" (/ seconds 3600)))
+          (t (format "%dd" (/ seconds 86400))))))
+
+(defun borg--shadow (&rest strings)
+  "Return STRINGS as one, in a face that stands back."
+  (propertize (apply #'concat strings) 'font-lock-face 'shadow))
+
+(defun borg--insert-unread ()
+  "Insert what a buffer shows while nothing is known of the cubes."
+  (insert (cond ((not borg--cubes-read) "Reading the cubes…")
+                ((not borg--cubes)
+                 "There is no cube yet.  `borg cube add NAME HOME' makes one."))
+          "\n"))
+
+(defvar-keymap borg-section-mode-map
+  :parent magit-section-mode-map
+  "RET" #'borg-visit
+  "c" #'borg-new
+  "i" #'borg-inbox
+  "o" #'borg-overview)
+
+(define-derived-mode borg-section-mode magit-section-mode "Borg"
+  "Parent mode of the buffers that show what borg knows."
+  :interactive nil
+  (setq truncate-lines nil
+        word-wrap t)
+  (setq-local revert-buffer-function (lambda (&rest _) (borg-refresh))))
+
+(defun borg--show (name mode)
+  "Show the buffer NAME, which is in MODE."
+  (let ((buffer (get-buffer-create name)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p mode)
+        (funcall mode)))
+    (if borg-mode
+        (borg--read-all)
+      (borg-mode 1))
+    (borg--render buffer)
+    (pop-to-buffer-same-window buffer)))
+
+(defun borg-refresh ()
+  "Read everything in the borg buffers again."
+  (interactive)
+  (dolist (cube borg--cubes)
+    (setf (borg--cube-drafts cube) nil))
+  (borg--read-all))
+
+;;; The inbox
+
+(defvar-keymap borg-inbox-mode-map
+  :parent borg-section-mode-map
+  "a" #'borg-accept
+  "r" #'borg-refuse
+  "w" #'borg-answer
+  "d" #'borg-show-draft)
+
+(define-derived-mode borg-inbox-mode borg-section-mode "Borg-Inbox"
+  "Mode of the buffer that shows what waits for you in your cubes.
+An item opens to what it asks, and for a step to approve to exactly what
+the step would do.
+
+\\{borg-inbox-mode-map}"
+  :interactive nil
+  (setq borg--insert #'borg--insert-inbox)
+  (setq header-line-format
+        (substitute-command-keys
+         (concat " \\<borg-inbox-mode-map>\\[borg-accept] accept  \\[borg-refuse] refuse"
+                 "  \\[borg-answer] answer in words  \\[borg-show-draft] diff"
+                 "  \\[borg-visit] terminal  \\[borg-new] new directive"))))
+
+;;;###autoload
+(defun borg-inbox ()
+  "Show what waits for you in your cubes."
+  (interactive)
+  (borg--show "*borg-inbox*" #'borg-inbox-mode))
+
+(defun borg--insert-inbox ()
+  "Insert the inbox of every cube."
+  (magit-insert-section (magit-section)
+    (let ((count (borg--waiting)))
+      (cond ((not borg--cubes) (borg--insert-unread))
+            ((zerop count) (insert "Nothing waits for you.\n"))
+            (t (insert (format "%d %s for you.\n" count (if (= count 1) "item waits" "items wait"))))))
+    (insert "\n")
+    (dolist (cube borg--cubes)
+      (when (or (borg--cube-items cube) (borg--cube-error cube))
+        (magit-insert-section (borg-cube-section cube)
+          (magit-insert-heading (borg--cube-name cube))
+          (when-let* ((error (borg--cube-error cube)))
+            (borg--insert-text error 'error))
+          (dolist (group (borg--by-directive (borg--cube-items cube)))
+            (let ((directive (or (borg--directive cube (car group))
+                                 `((id . ,(car group))))))
+              (magit-insert-section (borg-directive-section (cons cube directive))
+                (magit-insert-heading
+                  (concat "  " (propertize (car group) 'font-lock-face 'magit-section-heading)
+                          (and-let* ((area (alist-get 'area directive)))
+                            (borg--shadow "  " area))))
+                (dolist (item (cdr group))
+                  (borg--insert-item cube item)))))
+          (insert "\n"))))))
+
+(defun borg--by-directive (items)
+  "Return ITEMS as a list of (DIRECTIVE . ITEMS), in the order of ITEMS."
+  (let (groups)
+    (dolist (item items)
+      (let ((id (alist-get 'directive item)))
+        (if-let* ((group (assoc id groups)))
+            (push item (cdr group))
+          (push (list id item) groups))))
+    (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
+            (nreverse groups))))
+
+(defun borg--insert-item (cube item)
+  "Insert ITEM of CUBE's inbox, closed until it is opened."
+  (magit-insert-section (borg-item-section (cons cube item) t)
+    (let-alist item
+      (magit-insert-heading
+        (concat "    " (borg--shadow (format "%d " .id))
+                (propertize .kind 'font-lock-face
+                            (pcase .kind
+                              ("approval" 'warning)
+                              ("question" 'font-lock-keyword-face)
+                              ("result" 'success)
+                              (_ 'error)))
+                "  " .title
+                (borg--shadow "  " (or .drone "") "  " (borg--ago .created))
+                (and .outside
+                     (propertize "  read outside content" 'font-lock-face 'warning))))
+      (magit-insert-section-body
+        (borg--insert-item-body cube item)))))
+
+(defun borg--insert-item-body (cube item)
+  "Insert what ITEM of CUBE's inbox says, and for an approval its draft."
+  (let-alist item
+    (when .outside
+      (borg--insert-text
+       (concat "Its session had read content from outside this machine: " .outside)
+       'warning))
+    (when-let* ((waits (borg--waits cube item)))
+      (borg--insert-text waits 'shadow))
+    (when (and .body (not (string-empty-p .body)))
+      (borg--insert-text (concat "\n" .body)))
+    (when (equal .kind "approval")
+      (pcase (borg--draft cube .id)
+        (`(draft ,text . ,_) (borg--insert-text (concat "\n" (borg--fontify-draft text))))
+        (`(failed ,why) (borg--insert-text (concat "\n" why) 'error))
+        (draft (unless draft
+                 (borg--read-draft cube .id))
+               (borg--insert-text "\nReading what it would do…" 'shadow))))
+    (insert "\n")))
+
+(defun borg--waits (cube item)
+  "Return a line that says what depends on the answer to ITEM of CUBE."
+  (let-alist item
+    (let ((parent (alist-get 'parent (borg--directive cube .directive)))
+          (under (seq-count (lambda (directive)
+                              (and (equal (alist-get 'parent directive) .directive)
+                                   (not (equal (alist-get 'state directive) "closed"))))
+                            (borg--cube-directives cube))))
+      (pcase .kind
+        ((or "question" "approval")
+         (concat .directive " is parked on this"
+                 (and parent (concat ", and " parent " waits for it"))
+                 "."))
+        ("result"
+         (concat "Accepting it closes " .directive
+                 (and (> under 0) (format " and the %d requested under it" under))
+                 "."))))))
+
+(defun borg--read-draft (cube id &optional then)
+  "Read what the approval ID of CUBE would do, and call THEN with its text."
+  (let ((reading (list 'reading)))
+    (setf (alist-get id (borg--cube-drafts cube)) reading)
+    (borg--call-json
+     (list "inbox" (number-to-string id) "--cube" (borg--cube-name cube) "--json")
+     (lambda (ok answer)
+       ;; What it would do may have changed since borg was asked.
+       (when (eq (borg--draft cube id) reading)
+         (let* ((item (and ok (car (alist-get 'items answer))))
+                (text (alist-get 'draft item)))
+           (setf (alist-get id (borg--cube-drafts cube))
+                 (cond ((not ok) (list 'failed answer))
+                       ((member text '(nil ""))
+                        (list 'failed "borg did not say what this would do"))
+                       (t (list 'draft text (alist-get 'seal item)))))
+           (borg--changed)
+           (when (and then ok (not (member text '(nil ""))))
+             (funcall then text))))))))
+
+(defun borg--fontify-draft (draft)
+  "Return DRAFT with the faces of a diff on the lines of its diff."
+  (with-temp-buffer
+    (insert draft)
+    (goto-char (point-min))
+    (when (re-search-forward "^diff --git " nil t)
+      (beginning-of-line)
+      (while (not (eobp))
+        (when-let* ((face (cond ((looking-at-p "@@") 'diff-hunk-header)
+                                ((looking-at-p "diff \\|index \\|--- \\|\\+\\+\\+ \\|new file \\|deleted file ")
+                                 'diff-file-header)
+                                ((looking-at-p "\\+") 'diff-added)
+                                ((looking-at-p "-") 'diff-removed))))
+          (put-text-property (pos-bol) (pos-eol) 'font-lock-face face))
+        (forward-line 1)))
+    (buffer-string)))
+
+(defun borg--item-at-point ()
+  "Return the inbox item at point as a pair of its cube and the item."
+  (or (borg--at 'borg-item-section)
+      (user-error "No inbox item here")))
+
+(defun borg--read-words (prompt)
+  "Read words for a drone with PROMPT, and refuse none."
+  (let ((words (string-trim (read-string prompt))))
+    (when (string-empty-p words)
+      (user-error "Nothing was said"))
+    words))
+
+(defun borg--answer (cube item verdict words &optional seen)
+  "Answer ITEM of CUBE's inbox.
+VERDICT is \"accept\", \"refuse\" or nil, and WORDS is what you say to the
+drone, or nil.  SEEN is the seal of the draft that was looked at: borg
+carries an accept out only while the item still shows that draft."
+  (let ((id (alist-get 'id item)))
+    (borg--call `("answer" ,(number-to-string id)
+                  ,@(and verdict (list verdict))
+                  ,@(and seen (list (concat "--seen=" seen)))
+                  ;; Words go by standard input, where none of them is
+                  ;; taken for a verdict.
+                  ,@(and words '("-"))
+                  "--cube" ,(borg--cube-name cube))
+                (lambda (_ok answer)
+                  (message "borg: item %d: %s" id answer)
+                  (borg--drop-draft cube id)
+                  (borg--read cube))
+                words)))
+
+(defun borg-accept (&optional comment)
+  "Accept the step to approve, or the result, at point.
+A step is accepted only while this buffer shows what it would do, and
+borg carries out only that.  Accepting a result closes its directive.
+With a prefix argument COMMENT, read a comment for the drone.  A notice
+is closed."
+  (interactive "P")
+  (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
+    (let-alist item
+      (pcase .kind
+        ("question"
+         (user-error "A question is answered in words: %s"
+                     (substitute-command-keys "\\[borg-answer]")))
+        ("approval"
+         (let ((section (borg--section-at 'borg-item-section))
+               (draft (borg--draft cube .id)))
+           (cond ((or (oref section hidden) (not (eq (car draft) 'draft)))
+                  (when (eq (car draft) 'failed)
+                    (borg--drop-draft cube .id))
+                  (magit-section-show section)
+                  (borg--render (current-buffer))
+                  (message "Look at what it would do, then accept it"))
+                 ((y-or-n-p (format "Accept: %s? " .title))
+                  (let ((words (and comment (borg--read-words "Comment: "))))
+                    ;; Events are handled while a prompt is open.
+                    (if (eq draft (borg--draft cube .id))
+                        (borg--answer cube item "accept" words (nth 2 draft))
+                      (message "What it would do has changed.  Look at it again")))))))
+        ("result"
+         (when (y-or-n-p (format "Accept the result and close %s? " .directive))
+           (borg--answer cube item "accept"
+                         (and comment (borg--read-words "Comment: ")))))
+        (_ (borg--answer cube item nil nil))))))
+
+(defun borg-refuse ()
+  "Refuse the step to approve at point, with a comment for the drone.
+For a result, say what is missing, which opens its directive again."
+  (interactive)
+  (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
+    (pcase (alist-get 'kind item)
+      ("approval"
+       (let ((why (string-trim (read-string "Refuse, because (may be empty): "))))
+         (borg--answer cube item "refuse" (and (not (string-empty-p why)) why))))
+      ("result"
+       (borg--answer cube item nil (borg--read-words "What is missing: ")))
+      ("question"
+       (user-error "A question is answered in words: %s"
+                   (substitute-command-keys "\\[borg-answer]")))
+      (_ (user-error "A notice closes by itself, or with %s"
+                     (substitute-command-keys "\\[borg-accept]"))))))
+
+(defun borg-answer ()
+  "Answer the question at point in words.
+For a result, say what is missing, which opens its directive again."
+  (interactive)
+  (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
+    (pcase (alist-get 'kind item)
+      ("question"
+       (borg--answer cube item nil (borg--read-words "Answer: ")))
+      ("result"
+       (borg--answer cube item nil (borg--read-words "What is missing: ")))
+      (_ (user-error "It is accepted or refused: %s, %s"
+                     (substitute-command-keys "\\[borg-accept]")
+                     (substitute-command-keys "\\[borg-refuse]"))))))
+
+(defun borg-show-draft ()
+  "Show what the step to approve at point would do, in `diff-mode'."
+  (interactive)
+  (pcase-let* ((`(,cube . ,item) (borg--item-at-point))
+               (id (alist-get 'id item))
+               (dir (alist-get 'dir (borg--directive cube (alist-get 'directive item))))
+               (show (lambda (draft)
+                       (pop-to-buffer (get-buffer-create "*borg-draft*"))
+                       (let ((inhibit-read-only t))
+                         (erase-buffer)
+                         (insert draft)
+                         (goto-char (point-min)))
+                       (diff-mode)
+                       (setq buffer-read-only t)
+                       (when (and dir (file-directory-p dir))
+                         (setq default-directory (file-name-as-directory dir)))))
+               (draft (borg--draft cube id)))
+    (cond ((not (equal (alist-get 'kind item) "approval"))
+           (user-error "Only a step to approve has a draft"))
+          ((eq (car draft) 'draft) (funcall show (nth 1 draft)))
+          (t (borg--read-draft cube id show)))))
+
+;;; The overview
+
+(define-derived-mode borg-overview-mode borg-section-mode "Borg"
+  "Mode of the buffer that shows your directives, their drones and the areas.
+
+\\{borg-overview-mode-map}"
+  :interactive nil
+  (setq borg--insert #'borg--insert-overview)
+  (setq header-line-format
+        (substitute-command-keys
+         (concat " \\<borg-overview-mode-map>\\[borg-visit] terminal"
+                 "  \\[borg-new] new directive  \\[borg-inbox] inbox"))))
+
+;;;###autoload
+(defun borg-overview ()
+  "Show your directives with their drones, and the areas."
+  (interactive)
+  (borg--show "*borg*" #'borg-overview-mode))
+
+(defun borg--insert-overview ()
+  "Insert the directives and the areas of every cube."
+  (magit-insert-section (magit-section)
+    (unless borg--cubes
+      (borg--insert-unread))
+    (dolist (cube borg--cubes)
+      (magit-insert-section (borg-cube-section cube)
+        (magit-insert-heading
+          (concat (propertize (borg--cube-name cube) 'font-lock-face 'magit-section-heading)
+                  (and-let* ((count (length (borg--cube-items cube)))
+                             ((> count 0)))
+                    (propertize (format "  %d in your inbox" count)
+                                'font-lock-face 'warning))))
+        (when-let* ((error (borg--cube-error cube)))
+          (borg--insert-text error 'error))
+        (let ((open (seq-remove (lambda (directive)
+                                  (equal (alist-get 'state directive) "closed"))
+                                (borg--cube-directives cube))))
+          (if (not open)
+              (borg--insert-text "No directives." 'shadow)
+            (dolist (directive open)
+              (unless (alist-get 'parent directive)
+                (borg--insert-directive cube directive open 1)))))
+        (when-let* ((areas (borg--cube-areas cube)))
+          (magit-insert-section (magit-section 'areas)
+            (magit-insert-heading "  Areas")
+            (dolist (area areas)
+              (let-alist area
+                (insert "    " .name (borg--shadow "  " (or .description "")) "\n")))))
+        (insert "\n")))))
+
+(defun borg--insert-directive (cube directive all depth)
+  "Insert DIRECTIVE of CUBE at DEPTH, with its drones and its requests.
+ALL are the directives to look for its requests in."
+  (let ((indent (make-string (* 2 depth) ?\s)))
+    (magit-insert-section (borg-directive-section (cons cube directive))
+      (let-alist directive
+        (magit-insert-heading
+          (concat indent
+                  (propertize .id 'font-lock-face 'magit-section-heading)
+                  "  "
+                  (if (borg--parked-p cube .id)
+                      (propertize "parked" 'font-lock-face 'warning)
+                    .state)
+                  (and .area (borg--shadow "  " .area))
+                  (borg--shadow "  " (abbreviate-file-name .dir)
+                                (if .workspace (format " (%s)" .workspace) ""))
+                  (and .grants
+                       (borg--shadow "  granted: " (string-join .grants ", ")))))
+        (dolist (drone .drones)
+          (borg--insert-drone cube drone (concat indent "  ")))
+        (dolist (other all)
+          (when (equal (alist-get 'parent other) .id)
+            (borg--insert-directive cube other all (1+ depth))))))))
+
+(defun borg--insert-drone (cube drone indent)
+  "Insert DRONE of CUBE after INDENT."
+  (magit-insert-section (borg-drone-section (cons cube drone))
+    (let-alist drone
+      (let ((state (if (member .status '(nil "")) .activity .status)))
+        (magit-insert-heading
+          (concat indent .designation "  "
+                  (propertize state 'font-lock-face
+                              (pcase state
+                                ("working" 'success)
+                                ((or "blocked" "error") 'error)
+                                (_ 'shadow)))
+                  (and (equal state "blocked") .status_detail
+                       (concat ": " .status_detail))
+                  (borg--shadow "  " .harness (if .model (concat " " .model) ""))
+                  (cond (.clone_of (borg--shadow "  a clone of " .clone_of ", answers a question"))
+                        (.question (borg--shadow "  answers a question")))
+                  (and .outside
+                       (propertize "  read outside content" 'font-lock-face 'warning))))))))
+
+;;; Terminals
+
+(defun borg-show-block (session block)
+  "Show the terminal of the Rex BLOCK of SESSION, with rexel.
+A session that Emacs is not attached to is attached first."
+  (unless (require 'rexel nil t)
+    (user-error "Showing a drone's terminal needs rexel"))
+  (if-let* ((buffer (rexel-block-buffer block)))
+      (pop-to-buffer buffer)
+    (unless (and (fboundp 'rexel--connect-directory)
+                 (fboundp 'rexel--with-session)
+                 (fboundp 'rexel--pop-to-block))
+      (user-error "Attach to the drone's Rex session first, with `rexel-attach'"))
+    (when (fboundp 'ghostel-ensure-module)
+      (ghostel-ensure-module))
+    (let ((default-directory (expand-file-name "~/")))
+      (rexel--connect-directory
+       (lambda (conn)
+         (rexel--with-session
+          conn session
+          (lambda (_view)
+            (unless (rexel--pop-to-block conn block)
+              (message "borg: the terminal is gone")))))))))
+
+(defun borg-visit ()
+  "Show the terminal of the drone at point.
+On an inbox item that is the drone that raised it, and on a directive
+the drone that holds it."
+  (interactive)
+  (pcase-let* ((`(,_ . ,drone)
+                (or (borg--at 'borg-drone-section)
+                    (pcase (borg--at 'borg-item-section)
+                      (`(,cube . ,item)
+                       (cons cube (borg--drone cube (alist-get 'directive item)
+                                               (alist-get 'drone item)))))
+                    (pcase (borg--at 'borg-directive-section)
+                      (`(,cube . ,directive)
+                       (cons cube (borg--drone cube (alist-get 'id directive) nil))))
+                    (user-error "No drone here"))))
+    (unless drone
+      (user-error "Its drone has ended"))
+    (funcall borg-show-block-function
+             (alist-get 'rex_session drone) (alist-get 'rex_block drone))))
+
+(defun borg--drone (cube directive designation)
+  "Return the drone DESIGNATION of DIRECTIVE in CUBE, as borg lists it.
+Without DESIGNATION, or when that drone has ended, return the drone that
+holds the directive."
+  (let ((drones (alist-get 'drones (borg--directive cube directive))))
+    (or (seq-find (lambda (drone) (equal (alist-get 'designation drone) designation))
+                  drones)
+        (seq-find (lambda (drone) (not (alist-get 'question drone))) drones))))
+
+;;; Starting a directive
+
+(defvar-local borg--new-args nil
+  "The arguments for `borg new' of the directive written in this buffer.")
+
+(defvar-local borg--sending nil
+  "Non-nil while borg starts the directive written in this buffer.")
+
+(defun borg--read-cube (prompt initial-input history)
+  "Read the name of a cube with PROMPT, INITIAL-INPUT and HISTORY."
+  (completing-read prompt (mapcar #'borg--cube-name borg--cubes)
+                   nil nil initial-input history))
+
+(defun borg--read-area (prompt initial-input history)
+  "Read the name of an area with PROMPT, INITIAL-INPUT and HISTORY.
+The areas of all cubes are offered."
+  (completing-read prompt
+                   (delete-dups
+                    (mapcan (lambda (cube)
+                              (mapcar (lambda (area) (alist-get 'name area))
+                                      (borg--cube-areas cube)))
+                            borg--cubes))
+                   nil nil initial-input history))
+
+(defun borg--read-grants (prompt _initial-input history)
+  "Read grants one by one with PROMPT and HISTORY, up to an empty one.
+A space is typed as such: a command that is granted has them."
+  (let ((minibuffer-local-completion-map
+         (define-keymap :parent minibuffer-local-completion-map
+           "SPC" #'self-insert-command))
+        grants grant)
+    (while (not (string-empty-p
+                 (setq grant (completing-read
+                              (format "%s(%s; empty to end) " prompt
+                                      (if grants (string-join (reverse grants) ", ") "none"))
+                              '("commit" "land" "push" "pr" "run:")
+                              nil nil nil history))))
+      (push grant grants))
+    (nreverse grants)))
+
+;;;###autoload (autoload 'borg-new "borg" nil t)
+(transient-define-prefix borg-new ()
+  "Start a directive with a drone."
+  :value (lambda ()
+           (let ((dir (if-let* ((project (project-current)))
+                          (project-root project)
+                        default-directory)))
+             ;; borg runs on this machine.
+             (unless (file-remote-p dir)
+               (list (concat "--dir=" (abbreviate-file-name dir))))))
+  ["A directive"
+   ("-d" "Directory" "--dir=" :reader transient-read-existing-directory)
+   ("-w" "In a worktree of its own, taken from the directory" "--worktree")
+   ("-a" "Area" "--area=" :reader borg--read-area)
+   ("-n" "Name" "--name=")
+   ("-g" "Done without asking you" "--grant="
+    :multi-value repeat :reader borg--read-grants)
+   ("-H" "Harness" "--harness=")
+   ("-m" "Model" "--model=")
+   ("-c" "Cube, when not the default one" "--cube=" :reader borg--read-cube)]
+  [("RET" "Write its words" borg-new-words)]
+  (interactive)
+  ;; The cubes and their areas are read for the menu to offer.
+  (unless borg-mode
+    (borg-mode 1))
+  (transient-setup 'borg-new))
+
+(defun borg-new-words (args)
+  "Write the words of a directive that `borg new' starts with ARGS."
+  (interactive (list (transient-args 'borg-new)))
+  (pop-to-buffer (get-buffer-create "*borg-directive*"))
+  (borg-words-mode)
+  (setq borg--new-args args))
+
+(defvar-keymap borg-words-mode-map
+  "C-c C-c" #'borg-words-send
+  "C-c C-k" #'borg-words-cancel)
+
+(define-derived-mode borg-words-mode text-mode "Borg-Words"
+  "Mode for writing the words a directive starts with.
+
+\\{borg-words-mode-map}"
+  :interactive nil
+  (setq header-line-format
+        (substitute-command-keys
+         (concat " Your words for the drone.  \\<borg-words-mode-map>"
+                 "\\[borg-words-send] starts the directive, \\[borg-words-cancel] cancels."))))
+
+(defun borg-words-send ()
+  "Start the directive whose words this buffer holds."
+  (interactive)
+  (let ((words (string-trim (buffer-string)))
+        (buffer (current-buffer))
+        (args (mapcar (lambda (arg)
+                        (if (string-prefix-p "--dir=" arg)
+                            (concat "--dir=" (expand-file-name (substring arg 6)))
+                          arg))
+                      borg--new-args)))
+    (cond ((string-empty-p words)
+           (user-error "A directive starts with your words"))
+          (borg--sending
+           (user-error "The directive is being started")))
+    (setq borg--sending t)
+    (message "borg: starting a drone…")
+    (borg--call-json
+     `("new" ,@args "--json" "-")
+     (lambda (ok answer)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (setq borg--sending nil)
+           (when ok
+             (borg-words-cancel))))
+       (if (not ok)
+           (message "borg: %s" answer)
+         (let-alist answer
+           (message "borg: %s started for %s" .drone .directive)
+           (funcall borg-show-block-function .rex_session .rex_block))))
+     words)))
+
+(defun borg-words-cancel ()
+  "Drop the words in this buffer."
+  (interactive)
+  (if-let* ((window (get-buffer-window (current-buffer))))
+      (quit-window t window)
+    (kill-buffer (current-buffer))))
+
+;;; Presence
 
 (defconst borg--presence-beat 30
   "Seconds between presence reports while you stay in one terminal.

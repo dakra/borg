@@ -175,6 +175,9 @@ func TestACommitWaitsForTheQueen(t *testing.T) {
 	if l.Directives[0].Items != 1 {
 		t.Errorf("the listing counts %d items", l.Directives[0].Items)
 	}
+	if drone := l.Directives[0].Drones[0]; top.RexSession == "" || drone.RexSession != top.RexSession || drone.RexBlock != top.RexBlock {
+		t.Errorf("the drone started in %q %q, and is listed in %q %q", top.RexSession, top.RexBlock, drone.RexSession, drone.RexBlock)
+	}
 
 	// Only the Queen answers, and not from a drone's terminal.
 	if code := c.call(top.RexBlock, "POST", "/v1/answer", api.AnswerRequest{ID: acted.Item, Verdict: "accept"}, nil); code != http.StatusForbidden {
@@ -300,6 +303,7 @@ func TestAnAcceptedDraftThatChangedIsShownAgain(t *testing.T) {
 	main := filepath.Join(c.work, "main.txt")
 	write(t, main, "two\n")
 	acted := c.act(top.RexBlock, api.ActRequest{Action: "commit", Message: "Second", Files: []string{main}})
+	seen := c.item(acted.Item)
 
 	write(t, main, "two\nand a line she has not seen\n")
 	if _, code := c.answer(acted.Item, "accept", ""); code != http.StatusConflict {
@@ -315,7 +319,24 @@ func TestAnAcceptedDraftThatChangedIsShownAgain(t *testing.T) {
 	if mail := c.endTurn(top.RexBlock); mail != "" {
 		t.Errorf("the drone was told %q", mail)
 	}
-	c.accept(acted.Item)
+
+	// An accept that says which draft she looked at is carried out for
+	// that draft only.
+	if item.Seal == "" || item.Seal == seen.Seal {
+		t.Fatalf("the seals of two drafts are %q and %q", seen.Seal, item.Seal)
+	}
+	if code := c.call("block:queen", "POST", "/v1/answer", api.AnswerRequest{ID: acted.Item, Verdict: "accept", Seen: seen.Seal}, nil); code != http.StatusConflict {
+		t.Fatalf("accepting with the seal of an older draft answered %d", code)
+	}
+	if log := gitIn(t, c.work, "log", "--format=%s"); log != "first" {
+		t.Fatalf("a draft she had not looked at was committed:\n%s", log)
+	}
+	if listed := c.items(); len(listed) != 1 || listed[0].Seal != "" || listed[0].Draft != "" {
+		t.Errorf("the list of items carries drafts: %+v", listed)
+	}
+	var out api.Text
+	c.must("block:queen", "POST", "/v1/answer", api.AnswerRequest{ID: acted.Item, Verdict: "accept", Seen: item.Seal}, &out)
+	c.srv.background.Wait()
 	if log := gitIn(t, c.work, "log", "--format=%s"); log != "Second\nfirst" {
 		t.Errorf("the log is:\n%s", log)
 	}

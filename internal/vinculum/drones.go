@@ -111,7 +111,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
-	return api.Started{Directive: d.ID, Drone: drone.Designation, RexBlock: drone.RexBlock}, nil
+	return api.Started{Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock}, nil
 }
 
 // sessionFor picks the Rex session a directive's drone opens in. The drone
@@ -377,7 +377,7 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 	if err != nil {
 		return api.Started{}, err
 	}
-	return api.Started{Directive: d.ID, Drone: fresh.Designation, RexBlock: fresh.RexBlock}, nil
+	return api.Started{Directive: d.ID, Drone: fresh.Designation, RexSession: fresh.RexSession, RexBlock: fresh.RexBlock}, nil
 }
 
 // droneHandover runs with s.bodies held.
@@ -418,9 +418,10 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	}
 	s.retireAfter(old, s.RetireTimeout)
 	return api.Started{
-		Directive: d.ID,
-		Drone:     fresh.Designation,
-		RexBlock:  fresh.RexBlock,
+		Directive:  d.ID,
+		Drone:      fresh.Designation,
+		RexSession: fresh.RexSession,
+		RexBlock:   fresh.RexBlock,
 		Text: fresh.Designation + " takes this directive over from the record. " +
 			"Say so in one line, then stop: do no more work here. This terminal closes after your reply.",
 	}, nil

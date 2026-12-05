@@ -322,14 +322,15 @@ func printItem(e *env, i api.Item) {
 func cmdAnswer(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
+	seen := o.str("seen")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: borg answer N [accept|refuse] [TEXT]")
+		return errors.New("usage: borg answer N [accept|refuse] [--seen SEAL] [TEXT]")
 	}
-	req := api.AnswerRequest{}
+	req := api.AnswerRequest{Seen: *seen}
 	if req.ID, err = itemNumber(rest[0]); err != nil {
 		return err
 	}
@@ -435,6 +436,18 @@ func cmdCube(e *env, args []string) error {
 	}
 	switch args[0] {
 	case "ls":
+		if slices.Contains(args[1:], "--json") {
+			type cube struct {
+				Name    string `json:"name"`
+				Home    string `json:"home"`
+				Default bool   `json:"default"`
+			}
+			list := []cube{}
+			for _, name := range reg.Names() {
+				list = append(list, cube{Name: name, Home: reg.Cubes[name].Home, Default: name == reg.Default})
+			}
+			return printJSON(e, map[string]any{"cubes": list})
+		}
 		for _, name := range reg.Names() {
 			mark := " "
 			if name == reg.Default {

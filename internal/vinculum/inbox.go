@@ -152,6 +152,9 @@ func (s *Server) listedItem(i store.Item, full bool) api.Item {
 	}
 	if full {
 		out.Draft = i.Draft
+		if i.Kind == store.ItemApproval {
+			out.Seal = seal(i.Draft)
+		}
 	}
 	return out
 }
@@ -202,7 +205,7 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 		case !now.ClosedAt.IsZero():
 			s.release(item.ID)
 			return api.Text{}, errorf(http.StatusConflict, "item %d is closed: %s", item.ID, now.Verdict)
-		case accept && now.Action != item.Action:
+		case accept && (now.Action != item.Action || req.Seen != "" && req.Seen != seal(now.Draft)):
 			s.release(item.ID)
 			return api.Text{}, errorf(http.StatusConflict,
 				"what item %d would do has changed since it was shown, so nothing was done. Look at it again: borg inbox %d", item.ID, item.ID)

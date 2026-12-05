@@ -184,9 +184,10 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		return fail(err)
 	}
 	return api.Started{
-		Directive: child.ID,
-		Drone:     drone.Designation,
-		RexBlock:  drone.RexBlock,
+		Directive:  child.ID,
+		Drone:      drone.Designation,
+		RexSession: drone.RexSession,
+		RexBlock:   drone.RexBlock,
 		Text: fmt.Sprintf("%s works on it as the directive %s, in %s. Its report arrives as mail: "+
 			"go on with other work, or end your turn and you are woken.", drone.Designation, child.ID, child.Dir),
 	}, nil

@@ -46,9 +46,10 @@ type NewRequest struct {
 
 // Started names a directive and the drone that was started for it.
 type Started struct {
-	Directive string `json:"directive"`
-	Drone     string `json:"drone"`
-	RexBlock  string `json:"rex_block"`
+	Directive  string `json:"directive"`
+	Drone      string `json:"drone"`
+	RexSession string `json:"rex_session"`
+	RexBlock   string `json:"rex_block"`
 	// Text, when set, is for the caller to read: what a drone does next
 	// after handing over.
 	Text string `json:"text,omitempty"`
@@ -154,8 +155,11 @@ type Item struct {
 	Drone     string `json:"drone,omitempty"`
 	Title     string `json:"title"`
 	Body      string `json:"body,omitempty"`
-	// Draft is the exact thing an approval is for. A list leaves it out.
+	// Draft is the exact thing an approval is for, and Seal stands for
+	// it: an accept that carries the seal is carried out only while the
+	// item still shows that draft. A list leaves both out.
 	Draft string `json:"draft,omitempty"`
+	Seal  string `json:"seal,omitempty"`
 	// Outside is what content from outside the machine the session had
 	// read when it raised the item.
 	Outside string    `json:"outside,omitempty"`
@@ -170,6 +174,9 @@ type AnswerRequest struct {
 	ID      int64  `json:"id"`
 	Verdict string `json:"verdict,omitempty"` // accept or refuse; empty for an answer in words
 	Text    string `json:"text,omitempty"`
+	// Seen is the seal of the draft she looked at, for accepting an
+	// approval; empty when the client does not say.
+	Seen string `json:"seen,omitempty"`
 }
 
 // SettleRequest closes a question that the Queen answered in the drone's
