@@ -16,7 +16,7 @@ func cubeGuide(cube, dir string) string {
 4. Ask me once what drones in these areas may do without asking me, such as commit or run the tests. Put a `+"`--grant`"+` in a proposal only for what I agreed to.
 5. Tell me that the proposals wait in my inbox and how I answer them: `+"`borg inbox`"+` lists them, `+"`borg inbox N`"+` shows one in full, and `+"`borg answer N M… accept`"+` accepts several at once. In Emacs, `+"`M-x borg-inbox`"+` shows them. Then end your turn: you are told what I answered.
 6. For each area that exists then, enter what you found out about it that will hold, one fact to an entry, with `+"`borg learn`"+`.
-7. Last, tell me in a few lines what is there now and how I go on: `+"`borg new`"+` from inside a project starts a drone of its area, and from anywhere else one that starts here; `+"`borg area add`"+` in a project proposes an area for it. Name what is not set up, and that the README describes it: the models drones run on, in `+"`subscriptions.toml`"+`, and drones on other machines. Then report.`, cube, dir)
+7. Last, tell me in a few lines what is there now and how I go on: `+"`borg new`"+` from inside a project starts a drone of its area, and from anywhere else one that starts here; `+"`borg area add`"+` in a project proposes an area for it. Name what this did not set up, and that the README describes it: what my drones run on, which `+"`borg setup`"+` writes and checks, and drones on other machines. Then report.`, cube, dir)
 }
 
 // areaGuide returns the words for the drone that proposes an area for dir.

@@ -39,6 +39,12 @@ func newWorld(t *testing.T) *world {
 	if testing.Short() {
 		t.Skip("builds and runs the borg binary")
 	}
+	// The commands run in the binary that is built below. Naming them here
+	// links them into the test as well, so that a result is not taken from
+	// the test cache after one of them changed.
+	if len(commands) == 0 {
+		t.Fatal("borg has no commands")
+	}
 	// A socket path has a short limit, and t.TempDir() is long.
 	root, err := os.MkdirTemp("", "borg")
 	if err != nil {

@@ -192,3 +192,19 @@ func TestAgyToolHook(t *testing.T) {
 		t.Errorf("the hook line printed %q, %v", out, err)
 	}
 }
+
+func TestAHarnessHasACommandThatSaysWhetherItIsSignedIn(t *testing.T) {
+	all := Adapters("/cube/harness", "/bin/fakeharness")
+	// Names holds every harness but the fake one.
+	if named := slices.Sorted(slices.Values(Names)); !slices.Equal(named, []string{"agy", "claude", "codex", "pi"}) || len(Names) != len(all)-1 {
+		t.Errorf("the harnesses are named %q, and the adapters are %v", Names, all)
+	}
+	for name, command := range map[string][]string{
+		"claude": {"claude", "auth", "status"}, "codex": {"codex", "login", "status"},
+		"pi": {"pi", "auth", "check", "--model", "m"}, "agy": nil, "fake": nil,
+	} {
+		if got := all[name].SignedIn("m"); !slices.Equal(got, command) {
+			t.Errorf("%s says whether it is signed in with %q, want %q", name, got, command)
+		}
+	}
+}

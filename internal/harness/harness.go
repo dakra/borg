@@ -27,6 +27,10 @@ func EffortOn(a Adapter, model, effort string) string {
 	return effort
 }
 
+// Names lists the harnesses borg can start, the one first that drones run in
+// where nothing names another.
+var Names = []string{"claude", "codex", "agy", "pi"}
+
 // Start describes the session an adapter builds a start line for.
 type Start struct {
 	Model     string // empty for the harness's default
@@ -99,6 +103,11 @@ type Adapter interface {
 	// config directory, where an account's sign-in lives; "" for a harness
 	// that has no such variable.
 	ConfigEnv() string
+	// SignedIn returns the command that says whether the harness is signed
+	// in for a model, by exiting with 0, or nil for a harness that has no
+	// such command. It asks about the account in the directory that
+	// ConfigEnv names.
+	SignedIn(model string) []string
 	// Argv returns the command that starts a session: on the model and at
 	// the effort that Start names, without permission prompts, without
 	// connectors unless Start.Connectors asks for them, and with hooks that

@@ -83,16 +83,30 @@ var known = map[string]map[string]string{
 	"pi/google":        {"s": "gemini-4-hydrogen", "m": "gemini-4-neon", "l": "gemini-4-neon", "xl": "gemini-4-carbon"},
 }
 
+// Vendors returns the vendors whose models are known for a harness, sorted.
+func Vendors(harness string) []string {
+	var of []string
+	for pair := range known {
+		if name, vendor, _ := strings.Cut(pair, "/"); name == harness {
+			of = append(of, vendor)
+		}
+	}
+	slices.Sort(of)
+	return of
+}
+
 // OwnAccount returns the subscription that stands for a harness's own
 // account, with the models that are known for it, and whether any are.
-func OwnAccount(harness string) (Subscription, bool) {
-	sub := Subscription{Harness: harness}
+// vendor is empty for the one whose models the harness runs when none is
+// named.
+func OwnAccount(harness, vendor string) (Subscription, bool) {
+	sub := Subscription{Harness: harness, Vendor: vendor}
 	return sub, sub.check() == nil
 }
 
 // builtIn is what drones run on where neither file says.
 func builtIn() Subscriptions {
-	own, _ := OwnAccount("claude")
+	own, _ := OwnAccount("claude", "")
 	own.Name = "claude"
 	return Subscriptions{Size: "l", Effort: "high", Request: At{Size: "l", Effort: "high"}, List: []Subscription{own}}
 }
@@ -104,12 +118,11 @@ func (h *Home) Subscriptions(shared string) (Subscriptions, error) {
 }
 
 // ReadSubscriptions reads what drones run on from a cube's file, then from
-// the shared one, then from what is built in. A file that does not exist,
-// or whose path is empty, leaves everything open.
+// the shared one, then from what is built in.
 func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 	var s Subscriptions
 	for _, path := range []string{cube, shared} {
-		file, err := readSubscriptions(path)
+		file, err := ReadSubscriptionsFile(path)
 		if err != nil {
 			return s, err
 		}
@@ -119,8 +132,10 @@ func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 	return s, nil
 }
 
-// readSubscriptions reads one file.
-func readSubscriptions(path string) (Subscriptions, error) {
+// ReadSubscriptionsFile reads one file as it is written: what it leaves
+// open is empty. A file that does not exist, or whose path is empty, leaves
+// everything open.
+func ReadSubscriptionsFile(path string) (Subscriptions, error) {
 	var s Subscriptions
 	if path == "" {
 		return s, nil

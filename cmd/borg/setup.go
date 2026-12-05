@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,9 +49,11 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	if lacks := notReady(runsOn); len(lacks) > 0 {
 		return errors.New("this machine is not ready for a cube:\n  " + strings.Join(lacks, "\n  "))
 	}
-	var q *asker
-	if f, ok := e.stdin.(*os.File); ok && !*yes && onTerminal(f) {
-		q = &asker{in: bufio.NewReader(f), out: e.stdout}
+	q := e.asker()
+	if *yes {
+		q = nil
+	}
+	if q != nil {
 		fmt.Fprint(q.out, "This makes a cube: one independent set of directives, areas and drones.\nEnter takes the answer in brackets.\n\n")
 	}
 	plan, err := settleCube(reg, given, q)
@@ -86,25 +87,32 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	return fmt.Errorf("the cube is made, but the drone that helps you set it up did not start: %w", err)
 }
 
-// notReady lists what a cube needs and this machine lacks: Rex and its
-// server, git, a harness, and the harness named guide, when one is named.
-func notReady(guide string) []string {
-	var lacks []string
+// rexAndGit says what is wrong with Rex and with git on this machine, each
+// in a sentence, and "" where nothing is.
+func rexAndGit() (rexLack, gitLack string) {
 	r := &rex.Rex{}
 	if err := r.Check(); err != nil {
-		lacks = append(lacks, "rex is not on your PATH: drones run in Rex terminals")
+		rexLack = "rex is not on your PATH: drones run in Rex terminals"
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), queenWait)
 		defer cancel()
 		if _, err := r.Sessions(ctx); err != nil {
-			lacks = append(lacks, fmt.Sprintf("Rex does not answer: %v", err))
+			rexLack = fmt.Sprintf("Rex does not answer: %v", err)
 		}
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		lacks = append(lacks, "git is not on your PATH")
+		gitLack = "git is not on your PATH"
 	}
+	return rexLack, gitLack
+}
+
+// notReady lists what a cube needs and this machine lacks: Rex and its
+// server, git, a harness, and the harness named guide, when one is named.
+func notReady(guide string) []string {
+	rexLack, gitLack := rexAndGit()
+	lacks := slices.DeleteFunc([]string{rexLack, gitLack}, func(lack string) bool { return lack == "" })
 	// A harness is started by its name.
-	names := slices.Sorted(maps.Keys(harness.Adapters("", "")))
+	names := harness.Names
 	found := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
 		_, err := exec.LookPath(name)
 		return err != nil
@@ -137,6 +145,15 @@ type asker struct {
 	out io.Writer
 }
 
+// asker returns the one that asks the Queen, the same for all of a
+// command, or nil where stdin is no terminal.
+func (e *env) asker() *asker {
+	if f, ok := e.stdin.(*os.File); ok && e.q == nil && onTerminal(f) {
+		e.q = &asker{in: bufio.NewReader(f), out: e.stdout}
+	}
+	return e.q
+}
+
 // ask prints a question with the answer that Enter gives, and returns what
 // she typed, or that answer.
 func (q *asker) ask(question, def string) (string, error) {
@@ -151,6 +168,25 @@ func (q *asker) ask(question, def string) (string, error) {
 		return "", errors.New("stopped before the last answer: nothing was made")
 	}
 	return cmp.Or(strings.TrimSpace(line), def), nil
+}
+
+// settle returns one answer as check takes it: the one she gives when
+// asked, asked again with the reason while check refuses it. Without her
+// to ask, q is nil, and the answer is def.
+func (q *asker) settle(question, def string, check func(string) (string, error)) (string, error) {
+	if q == nil {
+		return check(def)
+	}
+	for {
+		answer, err := q.ask(question, def)
+		if err != nil {
+			return "", err
+		}
+		if answer, err = check(answer); err == nil {
+			return answer, nil
+		}
+		fmt.Fprintf(q.out, "  %v\n", err)
+	}
 }
 
 // cubePlan is the cube that `borg cube init` makes.
@@ -169,19 +205,10 @@ func settleCube(reg *cubes.Registry, given cubePlan, q *asker) (cubePlan, error)
 	// when asked, else def. check returns an answer as it is taken, or why
 	// it cannot be.
 	settle := func(question, named, def string, check func(string) (string, error)) (string, error) {
-		if named != "" || q == nil {
-			return check(cmp.Or(named, def))
+		if named != "" {
+			return check(named)
 		}
-		for {
-			answer, err := q.ask(question, def)
-			if err != nil {
-				return "", err
-			}
-			if answer, err = check(answer); err == nil {
-				return answer, nil
-			}
-			fmt.Fprintf(q.out, "  %v\n", err)
-		}
+		return q.settle(question, def, check)
 	}
 	var plan cubePlan
 	cwd, err := filepath.Abs(".")

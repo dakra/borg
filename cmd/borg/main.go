@@ -11,6 +11,15 @@ import (
 const usage = `borg lets one person work through many coding-agent sessions at once.
 
 For the Queen:
+  borg setup [--yes]           look at what this machine has for drones: Rex,
+                               git, and the harnesses that are installed and
+                               signed in. The first time it asks which of them
+                               your drones run in, and at what size and effort,
+                               and writes subscriptions.toml in borg's config
+                               directory; --yes takes its own answers. After
+                               that it checks the file, and the lists of your
+                               cubes, against the machine. With no cube yet, it
+                               asks whether to make one
   borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
            [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]
            [--worktree] [--grant GRANT]… [WORDS]
@@ -123,6 +132,8 @@ type env struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
+	// q is what asker returned.
+	q *asker
 }
 
 var commands = map[string]func(e *env, args []string) error{
@@ -130,6 +141,7 @@ var commands = map[string]func(e *env, args []string) error{
 	"ls":           cmdLs,
 	"watch":        cmdWatch,
 	"cube":         cmdCube,
+	"setup":        cmdSetup,
 	"vinculum":     cmdVinculum,
 	"budget":       cmdBudget,
 	"subscription": cmdSubscription,

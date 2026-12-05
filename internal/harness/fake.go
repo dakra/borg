@@ -8,6 +8,8 @@ type Fake struct {
 	Bin string // the fakeharness binary
 }
 
+func (Fake) SignedIn(string) []string { return nil }
+
 func (f Fake) Argv(s Start) []string {
 	argv := []string{f.Bin, "--session", s.SessionID}
 	if s.CloneOf != "" {

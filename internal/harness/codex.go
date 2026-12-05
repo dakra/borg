@@ -16,6 +16,8 @@ type Codex struct{ Claude }
 func (Codex) NewSessionID() string { return "" }
 func (Codex) ConfigEnv() string    { return "CODEX_HOME" }
 
+func (Codex) SignedIn(string) []string { return []string{"codex", "login", "status"} }
+
 func (Codex) Argv(s Start) []string {
 	argv := []string{"codex"}
 	if s.CloneOf != "" {

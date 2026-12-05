@@ -10,6 +10,8 @@ func (Claude) NewSessionID() string { return uuid() }
 func (Claude) CanClone() bool       { return true }
 func (Claude) ConfigEnv() string    { return "CLAUDE_CONFIG_DIR" }
 
+func (Claude) SignedIn(string) []string { return []string{"claude", "auth", "status"} }
+
 // claudeHooks maps Claude Code's hook names to borg's events.
 var claudeHooks = map[string]string{
 	"SessionStart":     EventStart,

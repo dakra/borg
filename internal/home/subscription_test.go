@@ -40,6 +40,23 @@ func TestSubscriptions(t *testing.T) {
 		}
 	}
 
+	// A harness's own account has the models that are known for it, by
+	// vendor where it runs those of several.
+	for name, vendors := range map[string]string{"claude": "anthropic", "pi": "anthropic google openai", "vim": ""} {
+		if got := strings.Join(Vendors(name), " "); got != vendors {
+			t.Errorf("the vendors of %s are %q, want %q", name, got, vendors)
+		}
+	}
+	if sub, ok := OwnAccount("pi", "openai"); !ok || sub.Vendor != "openai" || sub.Models["l"] != "gpt-6.2-sol" {
+		t.Errorf("pi's own account with the models of OpenAI is %+v, %v", sub, ok)
+	}
+	if sub, ok := OwnAccount("codex", ""); !ok || sub.Vendor != "openai" || sub.Models["s"] != "gpt-6-luna" {
+		t.Errorf("Codex's own account is %+v, %v", sub, ok)
+	}
+	if _, ok := OwnAccount("pi", ""); ok {
+		t.Error("pi has an own account without a vendor")
+	}
+
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +130,16 @@ harness = "codex"
 	}
 	if s.Size != "xl" || s.Effort != "low" || s.Request != (At{Size: "s", Effort: "medium"}) {
 		t.Errorf("the cube's file over the shared one gives %+v", s)
+	}
+	// One file by itself is read as it is written.
+	if s, err := ReadSubscriptionsFile(own); err != nil || s.Size != "" || s.Effort != "low" || s.Request != (At{Size: "s"}) || len(s.List) != 0 {
+		t.Errorf("the cube's file by itself is %+v, %v", s, err)
+	}
+	if s, err := ReadSubscriptionsFile(shared); err != nil || len(s.List) != 1 || s.List[0].Models["l"] != "gpt-6.2-sol" {
+		t.Errorf("the shared file by itself is %+v, %v", s, err)
+	}
+	if s, err := ReadSubscriptionsFile(filepath.Join(dir, "none.toml")); err != nil || s.Size != "" || len(s.List) != 0 {
+		t.Errorf("a file that is not there is %+v, %v", s, err)
 	}
 	if len(s.List) != 1 || s.List[0].Name != "plus" || s.List[0].Vendor != "openai" || s.List[0].Models["l"] != "gpt-6.2-sol" || s.Harness() != "codex" {
 		t.Errorf("the shared list is %+v", s.List)

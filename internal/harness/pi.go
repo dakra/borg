@@ -21,6 +21,12 @@ func (Pi) NewSessionID() string { return uuid() }
 func (Pi) CanClone() bool       { return true }
 func (Pi) ConfigEnv() string    { return "PI_CODING_AGENT_DIR" }
 
+// pi signs in to each provider by itself, and is asked about the one that
+// serves the model.
+func (Pi) SignedIn(model string) []string {
+	return []string{"pi", "auth", "check", "--model", model}
+}
+
 const piExtension = `// Written by borg, which passes pi's events to its vinculum.
 import { spawnSync } from "node:child_process";
 

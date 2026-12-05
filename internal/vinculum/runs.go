@@ -126,7 +126,7 @@ func (s *Server) pick(subs home.Subscriptions, harnessName, size, avoid string) 
 	if _, ok := s.Adapters[harnessName]; !ok {
 		return run{}, errorf(http.StatusBadRequest, "unknown harness %q", harnessName)
 	}
-	own, _ := home.OwnAccount(harnessName)
+	own, _ := home.OwnAccount(harnessName, "")
 	switch model := own.Models[size]; {
 	case model == "":
 		return run{}, none

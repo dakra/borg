@@ -21,6 +21,25 @@ make install    # go install ./cmd/borg
 
 `make build` writes `bin/borg` instead.
 
+## Setting up
+
+```sh
+cd ~/src
+borg setup
+```
+
+`borg setup` looks at what this machine has for drones: Rex, git, and which of the harnesses are installed and signed in. Then it asks three things, each with an answer that Enter takes, and writes the answers to `~/.config/borg/subscriptions.toml`:
+
+- the harnesses your drones run in, the preferred one first: those that are installed and not signed out;
+- the size and effort of a directive you start: `l high`;
+- the size and effort of a drone that a drone asks for: `l high`, or the directive's where that is lower.
+
+"Models" below says what a size and an effort are. pi runs the models of several vendors, so it is asked about first, and is listed only when you name the vendor you use it for. `--yes` takes the answers without asking.
+
+When you have no cube and nothing is missing, it asks whether to make one, and goes on as `borg cube init` does below.
+
+Once the file is there, `borg setup` leaves it as it is and checks it against the machine: each subscription's harness, its config directory and its sign-in, also in the lists of your cubes. It fails when one of these is missing, or Rex or git. For a harness that is installed, not signed out and not listed it shows the lines to add. agy has no command that says whether it is signed in.
+
 ## A first cube
 
 A cube is one independent set of directives, areas and drones. The first cube you make is the default one.
@@ -98,12 +117,12 @@ With areas for your projects, a drone started in the cube's directory is one to 
 
 A drone runs on a model of a size, at an effort. The efforts are `low`, `medium`, `high`, `xhigh` and `max`, and the sizes are:
 
-| Size | Claude Code | Codex | agy |
-|---|---|---|---|
-| `xl` | fable | gpt-6.2-astra | gemini-4-carbon |
-| `l` | opus | gpt-6.2-sol | gemini-4-neon |
-| `m` | sonnet | gpt-6.1-terra | gemini-4-neon |
-| `s` | haiku | gpt-6-luna | gemini-4-hydrogen |
+|Size|Claude Code|Codex        |agy              |
+|----|-----------|-------------|-----------------|
+|`xl`|fable      |gpt-6.2-astra|gemini-4-carbon  |
+|`l` |opus       |gpt-6.2-sol  |gemini-4-neon    |
+|`m` |sonnet     |gpt-6.1-terra|gemini-4-neon    |
+|`s` |haiku      |gpt-6-luna   |gemini-4-hydrogen|
 
 ```sh
 borg new --size xl --effort xhigh "…"   # the largest model
@@ -111,7 +130,7 @@ borg new --harness codex "…"            # Codex, at the size and effort of any
 borg new --model sonnet "…"             # one model, by its name
 ```
 
-A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. A `subscriptions.toml` says otherwise, and lists your accounts:
+A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. A `subscriptions.toml` says otherwise, and lists your accounts. `borg setup` writes the one in `~/.config/borg`, and you change it by hand:
 
 ```toml
 size = "xl"                   # a directive you start

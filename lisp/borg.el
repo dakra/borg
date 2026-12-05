@@ -115,9 +115,12 @@ INPUT is a string for its standard input."
        (kill-buffer err)
        (funcall callback nil (error-message-string signal))))
     (when process
-      (when input
-        (process-send-string process input))
-      (process-send-eof process))))
+      ;; A program that has ended takes no input.  Its sentinel says how
+      ;; it ended.
+      (ignore-errors
+        (when input
+          (process-send-string process input))
+        (process-send-eof process)))))
 
 (defun borg--call-json (args callback &optional input)
   "Start the borg program with ARGS, which make it print JSON, and return.
@@ -518,7 +521,7 @@ keep the mark, and keep what each window shows above its point."
   "Insert what a buffer shows while nothing is known of the cubes."
   (insert (cond ((not borg--cubes-read) "Reading the cubes…")
                 ((not borg--cubes)
-                 "There is no cube yet.  `borg cube init' in a shell makes one."))
+                 "There is no cube yet.  `borg setup' in a shell makes one."))
           "\n"))
 
 (defvar-keymap borg-section-mode-map

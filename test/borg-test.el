@@ -386,6 +386,21 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (should (string-match-p "^\\+two$" (buffer-string)))
         (should-not (borg-test--calls "answer"))))))
 
+(ert-deftest borg-test-a-program-that-has-ended-is-sent-nothing ()
+  (borg-test--with-borg
+    (let ((send-eof (symbol-function 'process-send-eof))
+          said)
+      ;; The program ends before the end of its input is sent.
+      (cl-letf (((symbol-function 'process-send-eof)
+                 (lambda (process)
+                   (while (process-live-p process)
+                     (accept-process-output process 0.02))
+                   (funcall send-eof process))))
+        (borg--call '("cube" "ls" "--json") (lambda (&rest result) (setq said result))))
+      (borg-test--until said)
+      (should (car said))
+      (should (string-match-p "\"work\"" (cadr said))))))
+
 (ert-deftest borg-test-words-go-by-standard-input ()
   (borg-test--with-borg
     (borg-test--inbox

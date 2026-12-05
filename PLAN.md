@@ -54,6 +54,11 @@ Nothing is shared between cubes.
 - The vinculum runs on the machine the Queen sits at. A `borg` call waits and retries while the vinculum cannot be reached.
 - The Queen's commands name a cube or use the default one. Her config directory, `~/.config/borg` unless `BORG_CONFIG_DIR` or `XDG_CONFIG_HOME` says otherwise, holds `cubes.toml`, which lists the cubes, their homes and the default one, and can hold a `subscriptions.toml` for what a cube's own leaves open.
 - A cube can have a directory of its own, `dir` in `cube.toml`, set with `borg cube set-dir`. A directive that names no other place starts there, so she can talk to the cube from anywhere.
+- `borg setup` looks at what the machine has for drones: `rex` and an answer from its server, `git`, and each harness, by its name on `PATH` and by the harness's own command that says whether it is signed in.
+  - Where her config directory has no `subscriptions.toml`, it writes one. On a terminal it asks for the harnesses her drones run in, the preferred one first, and for the size and effort of a directive she starts and of a drone that a drone asks for, each with an answer that Enter takes: the harnesses that are installed and not signed out, and what is built in, with no more for a drone that a drone asks for than for a directive. `--yes`, or input that is no terminal, takes those answers. Each harness is listed with its own account. One that runs the models of several vendors is asked about first, and is listed only with the vendor she names.
+  - Where the file exists, it changes nothing. It says of each subscription whether its harness is installed, its config directory there and its account signed in, and does the same for each cube that has a list of its own. For a harness that is installed, not signed out and not listed it shows the lines to add. Where the file has no list, those begin with the lines of the built-in subscription, whose place a list in the file takes.
+  - It fails where Rex or git is missing, or a subscription is listed whose harness is not installed, whose config directory is not there or whose account is signed out.
+  - With no cube yet and nothing missing, it asks on a terminal whether to make one, and goes on as `borg cube init`.
 - `borg cube init` makes a cube for the directory she is in.
   - It first looks for what a cube needs, and makes nothing without it: `rex` and an answer from its server, `git`, a harness, and the harness its drone runs in.
   - On a terminal it asks for the directory the cube's drones start in, the cube's name and its home, each with an answer that Enter takes: the current directory, that directory's name, and a directory of that name under `$XDG_DATA_HOME/borg`, which is `~/.local/share/borg` unless set. `--yes`, or input that is no terminal, takes those answers. What `--dir`, `--home` or the name on the command line gives is not asked for.
@@ -136,7 +141,7 @@ Work is addressed to the size of a model and to the effort it reasons at. The si
 | `m` | `sonnet` | `gpt-6.1-terra` | `gemini-4-neon` | `claude-sonnet-5.5`, and the two to the left |
 | `s` | `haiku` | `gpt-6-luna` | `gemini-4-hydrogen` | `claude-haiku-5.5`, and the two to the left |
 
-`subscriptions.toml` says what a drone runs on that names nothing, and lists the subscriptions. The Queen writes it by hand:
+`subscriptions.toml` says what a drone runs on that names nothing, and lists the subscriptions. `borg setup` writes the one in the Queen's config directory, once. She changes it, and writes a cube's own, by hand:
 
 ```toml
 size = "xl"                  # of a directive she starts; "l" where no file says
@@ -242,13 +247,14 @@ The start line of each is in `spike/drive.sh`.
 | Transcript path | in each hook's input | in each hook's input | from the extension's session manager | in each hook's input |
 | Clone | `--resume ID --fork-session` | `codex fork ID` | `--fork ID` | none |
 | No permission prompts | flag | flag | has none | flag |
+| Says whether it is signed in, by exiting with 0 | `claude auth status`, also for an account on Amazon Bedrock | `codex login status` | `pi auth check --model MODEL`, for the provider that has the model | no command |
 | Folder trust | follows the repository: not asked in a worktree of a trusted repository, wherever it lies, nor in a directory of one; asked in any other repository, also with prompts off, and the drone reports `blocked` until the Queen answers in its terminal | asked; given for one session with `-c projects={…}` | `--no-approve` skips it | not asked with `trustedWorkspaces` in `--settings` |
 | Reports status to Rex | yes | yes | yes | yes |
 | Wake, twenty in a row | 20 | 20 | 20 | 20 |
 | Environment reaches the shell tool and the hooks | yes | yes | yes | yes |
 | No connectors | `--strict-mcp-config`; plugin tools remain | its built-in apps and web tools remain | `--no-mcp` | untested; none were configured |
 
-An adapter provides: the start line (model, effort, directory, first prompt, name, no prompts, no connectors, folder trust), the hook configuration for one session, the clone command, where the session id and transcript are, and the variable that names the harness's config directory. "Subscriptions" says which model is of which size.
+An adapter provides: the start line (model, effort, directory, first prompt, name, no prompts, no connectors, folder trust), the hook configuration for one session, the clone command, where the session id and transcript are, the variable that names the harness's config directory, and the command that says whether it is signed in. "Subscriptions" says which model is of which size.
 
 Hooks are given to a drone at start where the harness allows it.
 Otherwise they sit in a file under `harness/` in the cube's home, and the drone starts with that directory added to its workspace. For agy that is `harness/agy/.agents/hooks.json`.
@@ -367,6 +373,7 @@ Names are provisional.
 | `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
 | `borg watch` | The stream of changes |
 | `borg area add [DIR]` | Start a drone in a directory that proposes an area for it |
+| `borg setup` | What the machine has for drones, and whether the harnesses are signed in. It writes `subscriptions.toml` in her config directory where there is none, and checks it and the lists of her cubes where there is one. With no cube yet, it asks whether to make one |
 | `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube init` makes a cube for the current directory and starts a drone that helps set it up. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away |
 | `borg link` | The far end of a link. The vinculum starts it on another machine |
 
@@ -598,8 +605,11 @@ Several cubes side by side, shown together in the inbox.
 - An accepted change to an area writes its header anew, so comments in the header are lost.
 - A drone at work learns of a new or changed area with its next brief.
 - In Emacs the area of a new directive is looked up among the default cube's areas, also when another cube is chosen in the menu.
-- `borg cube init` finds a harness by its name on `PATH`. It cannot tell whether the harness is signed in.
-- The drone that guides a new cube sets up areas. `subscriptions.toml` and reach are written by hand.
+- `borg cube init` finds a harness by its name on `PATH` and does not ask whether it is signed in. `borg setup` asks, and agy has no command that says.
+- `borg setup` asks a harness about the models of the subscription. pi with a vendor's models under other names than the ones above shows as not signed in for them.
+- `borg setup` takes a harness for signed out when its command exits with another status than 0. A harness too old to have the command shows as signed out.
+- `borg setup` lists each harness with its own account. A second account, a cube's own list and reach are written by hand, and so is every change to a file that exists.
+- The drone that guides a new cube sets up areas.
 - The size a consolidation left an area at is not stored. After the vinculum restarts, an area that stayed over its cap is consolidated again with a drone's next entry.
 - `borg search` reads the transcripts on every call, for up to 20 seconds. It reads the file a drone's harness named as its transcript, wherever that is.
 - Entries of one day are shown in the order of their names, not of their time.

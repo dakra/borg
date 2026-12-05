@@ -18,6 +18,8 @@ func (Agy) NewSessionID() string { return "" }
 func (Agy) CanClone() bool       { return false }
 func (Agy) ConfigEnv() string    { return "" }
 
+func (Agy) SignedIn(string) []string { return nil }
+
 // agyHooks maps agy's hook names to borg's events.
 var agyHooks = map[string]string{
 	"SessionStart":  EventStart,
