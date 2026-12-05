@@ -69,8 +69,9 @@ type action struct {
 const actArea = "area"
 
 // notAreas are names an area cannot take: drones without an area carry
-// the first, and `borg ask` reads the others as who is asked.
-var notAreas = []string{"drone", "queen", "asker", vinculumName}
+// the first, `borg ask` reads the next ones as who is asked, and
+// `borg area add` is a command.
+var notAreas = []string{"drone", "queen", "asker", vinculumName, "add"}
 
 // area returns the area an action proposes.
 func (a action) area() home.Area {

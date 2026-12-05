@@ -84,7 +84,12 @@ func cmdNew(e *env, args []string) error {
 	if err := c.call(context.Background(), "POST", "/v1/new", req, &started); err != nil {
 		return err
 	}
-	if *asJSON {
+	return printStarted(e, started, *asJSON)
+}
+
+// printStarted says which drone started for which directive, and where.
+func printStarted(e *env, started api.Started, asJSON bool) error {
+	if asJSON {
 		return printJSON(e, started)
 	}
 	where := started.Dir
@@ -430,7 +435,8 @@ func printItem(e *env, i api.Item, ref string) {
 }
 
 // cmdAnswer is the Queen's answer to an inbox item: `accept` or `refuse` for
-// an approval or a result, words for a question.
+// an approval or a result, words for a question. Several items named
+// before `accept` or `refuse` get that answer each.
 func cmdAnswer(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
@@ -440,14 +446,22 @@ func cmdAnswer(e *env, args []string) error {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: borg answer N|CUBE:N [accept|refuse] [--seen SEAL] [TEXT]")
+		return errors.New("usage: borg answer N|CUBE:N… [accept|refuse] [--seen SEAL] [TEXT]")
+	}
+	isVerdict := func(arg string) bool { return arg == "accept" || arg == "refuse" }
+	items := 1
+	if at := slices.IndexFunc(rest, isVerdict); at > 1 && !slices.ContainsFunc(rest[:at], func(arg string) bool {
+		_, _, err := itemRef(arg, *cube)
+		return err != nil
+	}) {
+		items = at
+	}
+	refs, rest := rest[:items], rest[items:]
+	if len(refs) > 1 && *seen != "" {
+		return errors.New("--seen goes with one item")
 	}
 	req := api.AnswerRequest{Seen: *seen}
-	if *cube, req.ID, err = itemRef(rest[0], *cube); err != nil {
-		return err
-	}
-	rest = rest[1:]
-	if len(rest) > 0 && (rest[0] == "accept" || rest[0] == "refuse") {
+	if len(rest) > 0 && isVerdict(rest[0]) {
 		req.Verdict, rest = rest[0], rest[1:]
 	}
 	if len(rest) > 0 {
@@ -455,15 +469,40 @@ func cmdAnswer(e *env, args []string) error {
 			return err
 		}
 	}
-	c, err := connect(*cube, queenWait)
-	if err != nil {
-		return err
+	answer := func(ref string) (string, error) {
+		in, id, err := itemRef(ref, *cube)
+		if err != nil {
+			return "", err
+		}
+		c, err := connect(in, queenWait)
+		if err != nil {
+			return "", err
+		}
+		one, t := req, api.Text{}
+		one.ID = id
+		err = c.call(context.Background(), "POST", "/v1/answer", one, &t)
+		return t.Text, err
 	}
-	var t api.Text
-	if err := c.call(context.Background(), "POST", "/v1/answer", req, &t); err != nil {
-		return err
+	if len(refs) == 1 {
+		text, err := answer(refs[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(e.stdout, text)
+		return nil
 	}
-	fmt.Fprintln(e.stdout, t.Text)
+	failed := 0
+	for _, ref := range refs {
+		if text, err := answer(ref); err != nil {
+			failed++
+			fmt.Fprintf(e.stderr, "item %s: %v\n", ref, err)
+		} else {
+			fmt.Fprintf(e.stdout, "item %s: %s\n", ref, text)
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d items were not answered", failed, len(refs))
+	}
 	return nil
 }
 
@@ -697,6 +736,8 @@ func cmdCube(e *env, args []string) error {
 			fmt.Fprintln(e.stdout, line)
 		}
 		return nil
+	case "init":
+		return cubeInit(e, reg, args[1:])
 	case "add":
 		o := newOpts()
 		start := o.str("dir", "d")
@@ -710,51 +751,12 @@ func cmdCube(e *env, args []string) error {
 			return err
 		}
 		if *start != "" {
-			if *start, err = filepath.Abs(*start); err != nil {
+			if *start, err = existingDir(*start); err != nil {
 				return err
 			}
-			if info, err := os.Stat(*start); err != nil || !info.IsDir() {
-				return fmt.Errorf("%s is not a directory", *start)
-			}
 		}
-		if len(cubes.SocketPath(dir)) > maxSocketPath {
-			return fmt.Errorf("%s is too long a path for the vinculum's socket; choose a shorter home", dir)
-		}
-		if err := reg.Add(name, dir); err != nil {
+		if err := addCube(reg, name, dir, *start); err != nil {
 			return err
-		}
-		if _, err := os.Stat(filepath.Join(dir, "cube.toml")); err == nil {
-			h, err := home.Open(dir)
-			if err != nil {
-				return err
-			}
-			if c, err := h.Cube(); err != nil {
-				return err
-			} else if c.Name != name {
-				return fmt.Errorf("%s is the home of the cube %s, not %s", dir, c.Name, name)
-			}
-			if err := reg.Save(); err != nil {
-				return err
-			}
-			// The home of a cube that exists is its vinculum's to change.
-			if *start != "" {
-				if _, err := cubeSettings(name, api.CubeRequest{Dir: start}); err != nil {
-					return err
-				}
-			}
-		} else {
-			h, err := home.Create(dir, name)
-			if err != nil {
-				return err
-			}
-			if *start != "" {
-				if err := h.SetDir(*start); err != nil {
-					return err
-				}
-			}
-			if err := reg.Save(); err != nil {
-				return err
-			}
 		}
 		fmt.Fprintf(e.stdout, "cube %s at %s\n", name, dir)
 		return nil
@@ -795,6 +797,47 @@ func cmdCube(e *env, args []string) error {
 		return reg.Save()
 	}
 	return fmt.Errorf("unknown cube command %q", args[0])
+}
+
+// addCube puts a cube in the Queen's list: one whose home exists, or a new
+// one, whose home it makes. start, when not empty, becomes the directory
+// the cube's directives start in.
+func addCube(reg *cubes.Registry, name, dir, start string) error {
+	if len(cubes.SocketPath(dir)) > maxSocketPath {
+		return fmt.Errorf("%s is too long a path for the vinculum's socket; choose a shorter home", dir)
+	}
+	if err := reg.Add(name, dir); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cube.toml")); err != nil {
+		h, err := home.Create(dir, name)
+		if err != nil {
+			return err
+		}
+		if start != "" {
+			if err := h.SetDir(start); err != nil {
+				return err
+			}
+		}
+		return reg.Save()
+	}
+	h, err := home.Open(dir)
+	if err != nil {
+		return err
+	}
+	if c, err := h.Cube(); err != nil {
+		return err
+	} else if c.Name != name {
+		return fmt.Errorf("%s is the home of the cube %s, not %s", dir, c.Name, name)
+	}
+	if err := reg.Save(); err != nil {
+		return err
+	}
+	// The home of a cube that exists is its vinculum's to change.
+	if start != "" {
+		_, err = cubeSettings(name, api.CubeRequest{Dir: &start})
+	}
+	return err
 }
 
 // cubeSettings changes a cube's settings through its vinculum, and returns

@@ -54,6 +54,10 @@ Nothing is shared between cubes.
 - The vinculum runs on the machine the Queen sits at. A `borg` call waits and retries while the vinculum cannot be reached.
 - The Queen's commands name a cube or use the default one. A small file in her config directory lists the cubes and their homes.
 - A cube can have a directory of its own, `dir` in `cube.toml`, set with `borg cube set-dir`. A directive that names no other place starts there, so she can talk to the cube from anywhere.
+- `borg cube init` makes a cube for the directory she is in.
+  - It first looks for what a cube needs, and makes nothing without it: `rex` and an answer from its server, `git`, a harness, and the harness its drone runs in.
+  - On a terminal it asks for the directory the cube's drones start in, the cube's name and its home, each with an answer that Enter takes: the current directory, that directory's name, and a directory of that name under `$XDG_DATA_HOME/borg`, which is `~/.local/share/borg` unless set. `--yes`, or input that is no terminal, takes those answers. What `--dir`, `--home` or the name on the command line gives is not asked for.
+  - Then it starts a directive in the cube's directory whose first words ask the drone to guide her: to look at what is there, ask which projects become areas, propose them, ask once about grants, tell her how to answer the proposals, and enter what it learned. `--no-guide` starts none.
 - Only the vinculum touches a cube's home. Every session, local or remote, reads and writes through `borg`.
 
 ### A cube's home
@@ -119,6 +123,7 @@ Three more header fields exist: `pinned`, set only by the Queen, `outside`, set 
   - A proposal names the description, the projects, the standing grants and the rules. Of an area that exists it replaces what it names, and the rest of the file stays.
   - Grants that a proposal gives are named in the item's title and apart from the file.
   - The brief of a drone she talks to says when to offer one: when she asks for an area, or when work belongs to a directory that no area covers and will come up again.
+  - `borg area add [DIR]` starts a directive in a directory whose first words ask the drone to propose an area for it, without asking her first. A directory that is a project of an area already is refused. No area can be named `add`.
 
 ### Subscriptions
 
@@ -334,12 +339,13 @@ Names are provisional.
 | `borg usage [DIRECTIVE]` | The bodies that were started and how long they ran, by subscription and by directive |
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
 | `borg inbox [N]` | What needs her in every cube, or item N in full, with its diff or draft. An item of another cube than the default one is named `CUBE:N`. `--all` includes closed items; `--cube` and `--json` keep to one cube. Each cube's vinculum is started for it |
-| `borg answer N` | Her answer to item N, or `CUBE:N`: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. `--seen SEAL` accepts an approval only while it shows the draft with that seal |
+| `borg answer N…` | Her answer to item N, or `CUBE:N`: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. Several items named before `accept` or `refuse` get that answer each, and one that cannot be answered does not keep the others from it. `--seen SEAL` accepts one approval only while it shows the draft with that seal |
 | `borg close DIRECTIVE` | Close a directive and everything requested under it |
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
 | `borg watch` | The stream of changes |
-| `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away |
+| `borg area add [DIR]` | Start a drone in a directory that proposes an area for it |
+| `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube init` makes a cube for the current directory and starts a drone that helps set it up. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away |
 | `borg link` | The far end of a link. The vinculum starts it on another machine |
 
 Commands for the Queen are refused when they come from a drone's terminal.
@@ -390,7 +396,7 @@ Two limits can be made real without isolation, each optional: a read-only accoun
 
 - Every call is asynchronous. The vinculum never calls `emacsclient`.
 - **`borg-mode`:** reads the cubes from `borg cube ls --json` and follows each with one `borg watch --json` process, which starts that cube's vinculum when it does not run; while the mode is on, a vinculum that was stopped starts again within 15 seconds. Events lead to a new reading of `borg ls --json` and `borg inbox --json`, one reading of a cube at a time. `borg-inbox`, `borg-overview` and `borg-new` turn it on.
-- **Inbox buffer:** sections by cube, then directive. An item expands in place to the question, the options, the recommendation, what waits on it, and the draft or diff. Keys answer, approve, refuse with a comment, show the diff in `diff-mode`, or jump to the drone. A step is approved only while the buffer shows what it would do, and the accept names that draft by its seal.
+- **Inbox buffer:** sections by cube, then directive. An item expands in place to the question, the options, the recommendation, what waits on it, and the draft or diff. Keys answer, approve, refuse with a comment, show the diff in `diff-mode`, or jump to the drone. A step is approved only while the buffer shows what it would do, and the accept names that draft by its seal. With a region, the accept key first opens the steps the region touches that do not show it, and pressed again accepts them all after one question, each by its own seal.
 - Her words reach `borg answer` and `borg new` on standard input, so none of them is taken for a verdict or an option.
 - **Overview buffer:** directives with their drones (status, area, model) and the machine of those that are on another one, and the areas. From here she jumps into a terminal or starts a directive.
 - **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question or a step to approve that arrives after the inbox was first read.
@@ -399,6 +405,7 @@ Two limits can be made real without isolation, each optional: a read-only accoun
   - Called from a project of an area of the default cube, the menu starts with that project and area.
   - Elsewhere it starts empty when that cube has a directory, and the directive starts there. For a cube without one it starts with the current project or directory.
   - With a prefix argument it asks for the cube's directory, wherever she is.
+- **An area for a directory:** `borg-area-add` reads a directory, the current project unless she names another, and calls `borg area add` for it. With a prefix argument it reads the cube as well.
 - **Presence:** `borg-presence-mode` tells the vinculum which drone's terminal is selected: on each change of window, buffer or focus, and every 30 seconds while it stays the same. After five minutes without input she counts as away.
 - A draft is approved or refused with a comment, never edited in place.
 
@@ -563,6 +570,8 @@ Several cubes side by side, shown together in the inbox.
 - An accepted change to an area writes its header anew, so comments in the header are lost.
 - A drone at work learns of a new or changed area with its next brief.
 - In Emacs the area of a new directive is looked up among the default cube's areas, also when another cube is chosen in the menu.
+- `borg cube init` finds a harness by its name on `PATH`. It cannot tell whether the harness is signed in.
+- The drone that guides a new cube sets up areas. `subscriptions.toml` and reach are written by hand.
 - The size a consolidation left an area at is not stored. After the vinculum restarts, an area that stayed over its cap is consolidated again with a drone's next entry.
 - `borg search` reads the transcripts on every call, for up to 20 seconds. It reads the file a drone's harness named as its transcript, wherever that is.
 - Entries of one day are shown in the order of their names, not of their time.

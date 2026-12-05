@@ -15,9 +15,9 @@ import (
 	"github.com/dakra/borg/internal/store"
 )
 
-// defaultHarness runs the drones of a cube without subscriptions whose
+// DefaultHarness runs the drones of a cube without subscriptions whose
 // harness is not named.
-const defaultHarness = "claude"
+const DefaultHarness = "claude"
 
 // run is what a body runs on.
 type run struct {
@@ -182,7 +182,7 @@ func (s *Server) runFor(d home.Directive) (run, error) {
 		return run{}, errorf(http.StatusConflict,
 			"%s is at the level %s, and this cube has no subscriptions.toml any more. No other model is used in its place: put the list back", d.ID, d.Level)
 	}
-	return run{Harness: defaultHarness, Model: d.Model}, nil
+	return run{Harness: DefaultHarness, Model: d.Model}, nil
 }
 
 // runForArea returns what a body of an area runs on that is started for a

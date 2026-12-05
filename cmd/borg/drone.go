@@ -69,6 +69,9 @@ func cmdNote(e *env, args []string) error {
 }
 
 func cmdArea(e *env, args []string) error {
+	if len(args) > 0 && args[0] == "add" {
+		return areaAdd(e, args[1:])
+	}
 	o := newOpts()
 	cube := o.str("cube")
 	rest, err := o.parse(args)

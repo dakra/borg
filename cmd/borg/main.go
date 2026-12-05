@@ -30,10 +30,11 @@ For the Queen:
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in
                                full. An item of another cube than the default
                                one is named CUBE:N
-  borg answer N [accept|refuse] [TEXT]
+  borg answer N… [accept|refuse] [TEXT]
                                answer an item: words for a question, accept or
-                               refuse for an approval or a result. With --seen SEAL
-                               an approval is accepted only while it shows the
+                               refuse for an approval or a result, also for
+                               several items at once. With --seen SEAL an
+                               approval is accepted only while it shows the
                                draft that borg inbox N --json gave that seal
   borg close DIRECTIVE         close a directive: its drones end and its
                                worktrees are removed
@@ -50,10 +51,17 @@ For the Queen:
                                say that a subscription's quota ran out, or is back
   borg usage [DIRECTIVE]       the bodies that were started and how long they
                                ran, by subscription and by directive
+  borg area add [DIR]          start a drone in a directory, the current one
+                               without DIR, which proposes an area for it
   borg pin AREA ENTRY          pin an entry of an area: it comes first and does
                                not expire; --remove takes the pin away
   borg presence BLOCK|--none   say which drone's terminal you are in
   borg watch                   the stream of changes
+  borg cube init [NAME] [--dir DIR] [--home HOME] [--yes] [--no-guide]
+                               make a cube for the current directory, and start
+                               a drone there that helps you set it up. It asks
+                               for the name, the directory and where the cube's
+                               records go; --yes takes its own answers
   borg cube add NAME HOME [--dir DIR]
                                create a cube, or register an existing home
   borg cube set-dir NAME DIR | --none

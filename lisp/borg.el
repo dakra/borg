@@ -13,7 +13,8 @@
 ;; lasting steps to approve with exactly what they would do, and the
 ;; results of your directives.  `borg-overview' shows the directives with
 ;; their drones, and the areas.  From both you jump to a drone's terminal,
-;; and `borg-new' starts a directive.
+;; and `borg-new' starts a directive.  `borg-area-add' starts a drone that
+;; proposes an area for a directory.
 ;;
 ;; `borg-mode' keeps these buffers current, shows in the mode line how
 ;; many items wait for you, and notifies you when a directive is parked on
@@ -457,7 +458,7 @@ Without its section, stay on the line."
 (defun borg--render (buffer)
   "Insert the content of BUFFER again.
 Keep point where it is, in the buffer and in each window that shows it,
-and keep what each window shows above its point."
+keep the mark, and keep what each window shows above its point."
   (with-current-buffer buffer
     (when borg--insert
       (let* ((inhibit-read-only t)
@@ -468,12 +469,17 @@ and keep what each window shows above its point."
                                  (cons (borg--place)
                                        (count-lines (window-start window) (pos-bol)))))
                              windows))
-             (place (borg--place)))
+             (place (borg--place))
+             (mark (and (mark t)
+                        (save-excursion (goto-char (mark t)) (borg--place)))))
         (erase-buffer)
         (funcall borg--insert)
         ;; Sections that were closed are closed again.
         (let ((magit-section-cache-visibility nil))
           (magit-section-show magit-root-section))
+        (when mark
+          (borg--goto mark)
+          (set-marker (mark-marker) (point)))
         (borg--goto place)
         (cl-mapc (lambda (window place)
                    (save-excursion
@@ -510,7 +516,7 @@ and keep what each window shows above its point."
   "Insert what a buffer shows while nothing is known of the cubes."
   (insert (cond ((not borg--cubes-read) "Reading the cubes…")
                 ((not borg--cubes)
-                 "There is no cube yet.  `borg cube add NAME HOME' makes one."))
+                 "There is no cube yet.  `borg cube init' in a shell makes one."))
           "\n"))
 
 (defvar-keymap borg-section-mode-map
@@ -737,13 +743,82 @@ carries an accept out only while the item still shows that draft."
                   (borg--read cube))
                 words)))
 
+(defun borg--approvals-in-region ()
+  "Return the sections of the steps to approve that the region touches."
+  (let ((end (region-end))
+        sections)
+    (save-excursion
+      (goto-char (region-beginning))
+      (while (< (point) end)
+        (when-let* ((section (borg--section-at 'borg-item-section))
+                    ((equal (alist-get 'kind (cdr (oref section value))) "approval"))
+                    ((not (memq section sections))))
+          (push section sections))
+        (forward-line 1)))
+    (nreverse sections)))
+
+(defun borg--accept-region ()
+  "Accept the steps to approve that the region touches.
+Open those that do not show what they would do, and accept none.  When
+all of them show it, accept them after one question."
+  (let* ((sections (or (borg--approvals-in-region)
+                       (user-error "No step to approve in the region")))
+         (drafts (mapcar (lambda (section)
+                           (pcase-let ((`(,cube . ,item) (oref section value)))
+                             (list cube item (borg--draft cube (alist-get 'id item))
+                                   section)))
+                         sections))
+         (unseen (seq-filter (pcase-lambda (`(,_ ,_ ,draft ,section))
+                               (or (oref section hidden) (not (eq (car draft) 'draft))))
+                             drafts)))
+    (cond (unseen
+           ;; A section that opens inserts its body where the next one
+           ;; starts, which may be an end of the region.
+           (let ((point (borg--place))
+                 (mark (save-excursion (goto-char (mark)) (borg--place))))
+             (pcase-dolist (`(,cube ,item ,draft ,section) unseen)
+               (when (eq (car draft) 'failed)
+                 (borg--drop-draft cube (alist-get 'id item)))
+               (magit-section-show section))
+             (borg--render (current-buffer))
+             (borg--goto mark)
+             (set-marker (mark-marker) (point))
+             (borg--goto point))
+           ;; The region stays for the accept that follows.
+           (setq deactivate-mark nil)
+           (message "Look at what they would do, then accept them"))
+          ((y-or-n-p (if (cdr drafts)
+                         (format "Accept these %d steps? " (length drafts))
+                       (format "Accept: %s? " (alist-get 'title (nth 1 (car drafts))))))
+           (let ((changed 0))
+             (pcase-dolist (`(,cube ,item ,draft ,_) drafts)
+               ;; Events are handled while a prompt is open.
+               (if (eq draft (borg--draft cube (alist-get 'id item)))
+                   (borg--answer cube item "accept" nil (nth 2 draft))
+                 (cl-incf changed)))
+             (deactivate-mark)
+             (unless (zerop changed)
+               (message "What %d of them would do has changed.  Look at them again"
+                        changed)))))))
+
 (defun borg-accept (&optional comment)
   "Accept the step to approve, or the result, at point.
 A step is accepted only while this buffer shows what it would do, and
 borg carries out only that.  Accepting a result closes its directive.
 With a prefix argument COMMENT, read a comment for the drone.  A notice
-is closed."
+is closed.
+
+With an active region, accept the steps to approve that it touches.
+The first call opens those that do not show what they would do, and the
+next one accepts them all after one question."
   (interactive "P")
+  (if (use-region-p)
+      (borg--accept-region)
+    (borg--accept-at-point comment)))
+
+(defun borg--accept-at-point (comment)
+  "Accept the step to approve, or the result, at point.
+With COMMENT, read a comment for the drone."
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
     (let-alist item
       (pcase .kind
@@ -1149,13 +1224,43 @@ argument the menu asks for the cube's directory, wherever you are."
            (setq borg--sending nil)
            (when ok
              (borg-words-cancel))))
-       (if (not ok)
-           (message "borg: %s" answer)
-         (let-alist answer
-           (message "borg: %s started for %s in %s" .drone .directive
-                    (if .host (concat .dir " on " .host) (abbreviate-file-name .dir)))
-           (funcall borg-show-block-function .rex_session .rex_block .host))))
+       (if ok
+           (borg--started answer)
+         (message "borg: %s" answer)))
      words)))
+
+(defun borg--started (answer)
+  "Say which drone started, as borg printed it in ANSWER, and show its terminal."
+  (let-alist answer
+    (message "borg: %s started for %s in %s" .drone .directive
+             (if .host (concat .dir " on " .host) (abbreviate-file-name .dir)))
+    (funcall borg-show-block-function .rex_session .rex_block .host)))
+
+;;;###autoload
+(defun borg-area-add (dir &optional cube)
+  "Start a drone in DIR that proposes an area for it.
+DIR is read, with the directory of the current project to take.  With a
+prefix argument, read the CUBE the area is for; else it is the default
+cube.  What the drone proposes waits in the inbox."
+  (interactive
+   (list (read-directory-name "Area for the directory: "
+                              (if-let* ((project (project-current)))
+                                  (project-root project)
+                                default-directory)
+                              nil t)
+         (and current-prefix-arg (borg--read-cube "Cube: " nil nil))))
+  ;; borg runs on this machine.
+  (when (file-remote-p dir)
+    (user-error "An area on another machine is written in its area.md"))
+  (unless borg-mode
+    (borg-mode 1))
+  (message "borg: starting a drone…")
+  (borg--call-json `("area" "add" ,(expand-file-name dir) "--json"
+                     ,@(and cube (not (string-empty-p cube)) (list "--cube" cube)))
+                   (lambda (ok answer)
+                     (if ok
+                         (borg--started answer)
+                       (message "borg: %s" answer)))))
 
 (defun borg-words-cancel ()
   "Drop the words in this buffer."

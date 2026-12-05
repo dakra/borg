@@ -72,7 +72,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	case named && req.Level != "":
 		return api.Started{}, errorf(http.StatusBadRequest, "name a level, or a harness and a model, and not both")
 	case named && req.Harness == "":
-		req.Harness = defaultHarness
+		req.Harness = DefaultHarness
 	case !named:
 		subs, err := s.subscriptions()
 		switch {
@@ -83,7 +83,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		case !subs.Any() && req.Level != "":
 			return api.Started{}, noLevels()
 		case !subs.Any():
-			req.Harness = defaultHarness
+			req.Harness = DefaultHarness
 		}
 	}
 	runs, err := s.runFor(home.Directive{Harness: req.Harness, Model: req.Model, Level: req.Level})

@@ -48,6 +48,19 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".config", "borg"), nil
 }
 
+// DataDir returns the directory under which a cube's home is made when the
+// Queen names none: borg under $XDG_DATA_HOME, or under ~/.local/share.
+func DataDir() (string, error) {
+	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
+		return filepath.Join(dir, "borg"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "share", "borg"), nil
+}
+
 // Load reads the registry. A missing file is an empty registry.
 func Load() (*Registry, error) {
 	dir, err := Dir()
@@ -78,13 +91,21 @@ func (r *Registry) Save() error {
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// Add registers a cube. The first cube becomes the default.
-func (r *Registry) Add(name, home string) error {
+// Check reports whether a new cube can take the name.
+func (r *Registry) Check(name string) error {
 	if !validName.MatchString(name) {
 		return fmt.Errorf("cube name %q: use lower-case letters, digits and hyphens", name)
 	}
 	if _, ok := r.Cubes[name]; ok {
 		return fmt.Errorf("cube %s is already registered", name)
+	}
+	return nil
+}
+
+// Add registers a cube. The first cube becomes the default.
+func (r *Registry) Add(name, home string) error {
+	if err := r.Check(name); err != nil {
+		return err
 	}
 	r.Cubes[name] = Cube{Home: home}
 	if r.Default == "" {
@@ -99,7 +120,7 @@ func (r *Registry) Resolve(name string) (string, Cube, error) {
 		name = r.Default
 	}
 	if name == "" {
-		return "", Cube{}, errors.New("no cube yet: create one with `borg cube add NAME HOME`")
+		return "", Cube{}, errors.New("no cube yet: make one with `borg cube init`")
 	}
 	c, ok := r.Cubes[name]
 	if !ok {

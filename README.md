@@ -21,24 +21,40 @@ make install    # go install ./cmd/borg
 
 `make build` writes `bin/borg` instead.
 
-## A first directive
+## A first cube
 
-A cube is one independent set of directives, areas and drones, kept in a directory of its own, its home. The first cube you add is the default one.
+A cube is one independent set of directives, areas and drones. The first cube you make is the default one.
 
 ```sh
-borg cube add play ~/borg/play --dir ~/src
+cd ~/src
+borg cube init
+```
+
+`borg cube init` checks that Rex, git and a harness are there, and says what is missing. Then it asks three things, each with an answer that Enter takes:
+
+- the directory the cube's drones start in: the one you are in;
+- the cube's name: that directory's name, `src` here;
+- the directory for the cube's records, its home, which borg keeps: `~/.local/share/borg/src`.
+
+It makes the cube and starts a drone in that directory which helps you set it up: it looks at what is there, asks which projects become areas, and proposes them. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-src` when you are in none.
+
+`--yes` takes the answers without asking, and `--no-guide` starts no drone. `borg cube add NAME HOME [--dir DIR]` makes a cube without any of this, or registers a home that exists.
+
+## A first directive
+
+```sh
 cd ~/src/project
 borg new --dir . "Find out why the login test is flaky."
 ```
 
-`borg new` starts a drone. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-play` when you are in none. You talk to the drone there. With `--worktree` it works in a git worktree of its own.
+`borg new` starts a drone. Its terminal opens as a tab in the Rex session you are in, or in the cube's session when you are in none. You talk to the drone there. With `--worktree` it works in a git worktree of its own.
 
 Where it starts:
 
 1. in the directory you name with `--dir`;
 2. else in the first project of the area you name with `--area`;
 3. else, when you are inside a project of an area, in that project;
-4. else in the cube's directory, `~/src` above, which `borg cube set-dir play DIR` changes;
+4. else in the cube's directory, `~/src` above, which `borg cube set-dir src DIR` changes;
 5. else where you are.
 
 `--cube-dir` asks for the cube's directory wherever you are. A directive that starts in a project of an area is that area's.
@@ -48,6 +64,7 @@ borg ls                 # the directives, their drones, and the areas
 borg inbox              # what needs you, in all your cubes
 borg inbox 1            # one item in full, with its diff or draft
 borg answer 1 accept    # or refuse, or words for a question
+borg answer 2 3 accept  # several at once
 borg close DIRECTIVE    # end its drones and remove its worktrees
 ```
 
@@ -59,7 +76,7 @@ Claude Code asks whether it trusts a repository it has not seen. Such a drone sh
 
 ## Areas
 
-An area is a part of your work that drones address by name, such as a project or a service. Ask your drone for one: "add an area for this project", or "add an area for every project in ~/src". It looks at the directory and proposes the area. The proposal waits in your inbox with the exact file, and is written when you accept. An area is changed the same way, and you are shown the diff.
+An area is a part of your work that drones address by name, such as a project or a service. `borg area add` in a project starts a drone there that looks at it and proposes its area. You can also ask a drone you talk to: "add an area for every project in ~/src". A proposal waits in your inbox with the exact file, and is written when you accept. An area is changed the same way, and you are shown the diff.
 
 The file is `areas/NAME/area.md` in the cube's home:
 
@@ -110,9 +127,10 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 (require 'borg)
 ```
 
-- `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal.
+- `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. With a region, `a` first opens the steps in it, and pressed again accepts them all.
 - `borg-overview` shows the directives with their drones, and the areas.
 - `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are.
+- `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
 
 The mode line shows how many items wait.

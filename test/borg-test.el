@@ -25,7 +25,7 @@ case \"$1\" in
       --cube) fail \"$3\"; fail \"inbox-$3\"; cat \"$dir/inbox-$3.json\" ;;
       *) fail \"item-$2\"; cat \"$dir/item-$2.json\" ;;
     esac ;;
-  answer|new) fail \"$1\"; cat \"$dir/$1.out\" ;;
+  answer|new|area) fail \"$1\"; cat \"$dir/$1.out\" ;;
 esac
 "
   "A shell script that stands in for the borg program.")
@@ -254,6 +254,63 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (borg-accept))
       (borg-test--until (borg-test--calls "answer"))
       (should (equal (borg-test--calls "answer") '("answer 12 accept --seen=seal-1 --cube work"))))))
+
+(ert-deftest borg-test-the-steps-in-a-region-are-accepted-together ()
+  (borg-test--with-borg
+    (let ((items (list (borg-test--item 12 "approval" "area alpha: The API"
+                                        '(directive . "d1") '(drone . "drone-1"))
+                       (borg-test--item 13 "question" "Which port?"
+                                        '(directive . "d1") '(drone . "drone-1"))
+                       (borg-test--item 14 "approval" "area beta: The client"
+                                        '(directive . "d1") '(drone . "drone-1"))
+                       (borg-test--item 15 "approval" "area gamma: The docs"
+                                        '(directive . "d1") '(drone . "drone-1"))))
+          (transient-mark-mode t))
+      (apply #'borg-test--inbox items)
+      (dolist (item items)
+        (let-alist item
+          (borg-test--write (format "item-%d.json" .id)
+                            `((cube . "work")
+                              (items . [(,@item (draft . ,(format "Create the area %d.\n" .id))
+                                                (seal . ,(format "seal-%d" .id)))])))))
+      (borg-test--write "answer.out" "Done.")
+      (borg-inbox)
+      (borg-test--until (= (borg--waiting) 4))
+      (with-current-buffer "*borg-inbox*"
+        ;; The region touches the first three items.
+        (borg-test--goto "12 approval")
+        (set-mark (point))
+        (borg-test--goto "15 approval")
+        (activate-mark)
+        (should (use-region-p))
+        ;; They are opened first, and not accepted.
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked too early"))))
+          (borg-accept)
+          (borg-accept))
+        (borg-test--until (string-match-p "Create the area 14" (buffer-string)))
+        (borg-test--until (string-match-p "Create the area 12" (buffer-string)))
+        (should-not (string-match-p "Create the area 15" (buffer-string)))
+        (should-not (borg-test--calls "answer"))
+        ;; The region is as it was, in the buffer that was drawn again.
+        (should (use-region-p))
+        (should (= (region-beginning) (save-excursion (borg-test--goto "12 approval") (point))))
+        (should (= (region-end) (save-excursion (borg-test--goto "15 approval") (point))))
+        ;; One question, and each is accepted as the draft that was shown.
+        (let (asked)
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) t)))
+            (borg-accept))
+          (should (equal asked '("Accept these 2 steps? "))))
+        (borg-test--until (= (length (borg-test--calls "answer")) 2))
+        (should (equal (sort (borg-test--calls "answer") #'string<)
+                       '("answer 12 accept --seen=seal-12 --cube work"
+                         "answer 14 accept --seen=seal-14 --cube work")))
+        (should-not (use-region-p))
+        ;; A region without a step to approve accepts nothing.
+        (borg-test--goto "13 question")
+        (set-mark (point))
+        (forward-line 1)
+        (activate-mark)
+        (should-error (borg-accept) :type 'user-error)))))
 
 (ert-deftest borg-test-a-draft-that-changes-is-not-accepted-unseen ()
   (borg-test--with-borg
@@ -640,6 +697,21 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (should (equal (car (last (borg-test--calls "new")))
                      "new --dir=/srv/~app --host=far --json -"))
       (should (equal (car shown) '("session:10" "block:10" "far"))))))
+
+(ert-deftest borg-test-a-drone-is-asked-for-an-area ()
+  (borg-test--with-borg
+    (borg-test--write "area.out" '((directive . "d9") (drone . "drone-9") (dir . "/src/app")
+                                   (rex_session . "session:9") (rex_block . "block:9")))
+    (ert-with-message-capture said
+      (borg-area-add "/src/app/")
+      (borg-test--until shown)
+      (should (string-match-p "borg: drone-9 started for d9 in /src/app" said)))
+    (should (equal shown '(("session:9" "block:9" nil))))
+    (borg-area-add "/src/web" "play")
+    (borg-test--until (cdr shown))
+    (should (equal (borg-test--calls "area")
+                   '("area add /src/app/ --json" "area add /src/web --json --cube play")))
+    (should-error (borg-area-add "/ssh:far:/srv/app") :type 'user-error)))
 
 (ert-deftest borg-test-the-menu-starts-where-the-directive-belongs ()
   (borg-test--with-borg
