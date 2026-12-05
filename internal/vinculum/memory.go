@@ -415,7 +415,10 @@ func (s *Server) consolidate(ctx context.Context, asker store.Drone, area string
 	if len(a.Projects) > 0 {
 		b.Dir = a.Projects[0]
 	}
-	b.Harness, b.Model = runsOn(a, d.Harness, d.Model)
+	if b.run, err = s.runForArea(a, asker, d); err != nil {
+		s.logf("consolidate the area %s: %v", area, err)
+		return
+	}
 	drone, err := s.startQuestionBody(ctx, asker, b)
 	if err != nil {
 		s.logf("consolidate the area %s: %v", area, err)

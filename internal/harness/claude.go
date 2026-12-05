@@ -8,6 +8,7 @@ type Claude struct{}
 func (Claude) Prepare() error       { return nil }
 func (Claude) NewSessionID() string { return uuid() }
 func (Claude) CanClone() bool       { return true }
+func (Claude) ConfigEnv() string    { return "CLAUDE_CONFIG_DIR" }
 
 // claudeHooks maps Claude Code's hook names to borg's events.
 var claudeHooks = map[string]string{

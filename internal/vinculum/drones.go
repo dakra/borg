@@ -2,6 +2,7 @@ package vinculum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -35,18 +36,38 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		if area, err = s.Home.Area(req.Area); err != nil {
 			return api.Started{}, errorf(http.StatusNotFound, "there is no area %q", req.Area)
 		}
-		if req.Harness == "" {
+		if req.Harness == "" && req.Level == "" {
 			req.Harness = area.Harness
 			if req.Model == "" {
 				req.Model = area.Model
 			}
 		}
 	}
-	if req.Harness == "" {
-		req.Harness = "claude"
+	// A harness or a model that is named is what the drone runs on. Else
+	// it is picked by its level, where the cube has levels.
+	switch named := req.Harness != "" || req.Model != ""; {
+	case named && req.Level != "":
+		return api.Started{}, errorf(http.StatusBadRequest, "name a level, or a harness and a model, and not both")
+	case named && req.Harness == "":
+		req.Harness = defaultHarness
+	case !named:
+		subs, err := s.subscriptions()
+		switch {
+		case err != nil:
+			return api.Started{}, err
+		case subs.Any() && req.Level == "":
+			req.Level = subs.Default
+		case !subs.Any() && req.Level != "":
+			return api.Started{}, noLevels()
+		case !subs.Any():
+			req.Harness = defaultHarness
+		}
 	}
-	if _, ok := s.Adapters[req.Harness]; !ok {
-		return api.Started{}, errorf(http.StatusBadRequest, "unknown harness %q", req.Harness)
+	runs, err := s.runFor(home.Directive{Harness: req.Harness, Model: req.Model, Level: req.Level})
+	if err != nil {
+		return api.Started{}, err
+	} else if _, ok := s.Adapters[runs.Harness]; !ok {
+		return api.Started{}, errorf(http.StatusBadRequest, "unknown harness %q", runs.Harness)
 	}
 	words := strings.TrimSpace(req.Words)
 	name := req.Name
@@ -83,6 +104,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Dir:     req.Dir,
 		Harness: req.Harness,
 		Model:   req.Model,
+		Level:   req.Level,
 		Grants:  granted,
 		Created: s.now(),
 	}, words)
@@ -107,7 +129,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		d = updated
 	}
 
-	drone, err := s.startDirectiveBody(ctx, d, "", c.block)
+	drone, err := s.startDirectiveBody(ctx, d, runs, "", c.block)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
@@ -182,11 +204,10 @@ func (s *Server) dropEmptySessions(ctx context.Context) error {
 
 // body describes a harness session to start.
 type body struct {
-	Directive   string // the directive it holds; for a question, the asker's
-	Prefix      string // of its designation: its area, or "drone"
-	Dir         string
-	Harness     string
-	Model       string
+	Directive string // the directive it holds; for a question, the asker's
+	Prefix    string // of its designation: its area, or "drone"
+	Dir       string
+	run
 	Session     string // the Rex session its tab opens in
 	Shell       string // a shell tab to close in that session once the body's tab is open
 	Predecessor string // the drone it takes the directive over from
@@ -199,8 +220,9 @@ type body struct {
 	CloneOf  *store.Drone // the drone whose conversation it starts from
 }
 
-// startDirectiveBody starts the drone that holds a directive.
-func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, predecessor, callerBlock string) (store.Drone, error) {
+// startDirectiveBody starts the drone that holds a directive, on what was
+// picked for it.
+func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, runs run, predecessor, callerBlock string) (store.Drone, error) {
 	session, shell, err := s.sessionFor(ctx, d, callerBlock)
 	if err != nil {
 		return store.Drone{}, err
@@ -210,7 +232,7 @@ func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, prede
 		prefix = "drone"
 	}
 	return s.startBody(ctx, body{
-		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Harness: d.Harness, Model: d.Model,
+		Directive: d.ID, Prefix: prefix, Dir: d.Dir, run: runs,
 		Session: session, Shell: shell, Predecessor: predecessor,
 		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
@@ -233,16 +255,19 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 	if err := adapter.Prepare(); err != nil {
 		return store.Drone{}, fmt.Errorf("prepare %s: %w", b.Harness, err)
 	}
-	start := harness.Start{Model: b.Model, SessionID: adapter.NewSessionID(), Dir: b.Dir, Prompt: FirstPrompt}
+	start := harness.Start{Model: b.Model, SessionID: adapter.NewSessionID(), Dir: b.Dir, Trust: trusted(b.Dir), Prompt: FirstPrompt}
 	row := store.Drone{
-		Directive:   b.Directive,
-		Harness:     b.Harness,
-		Model:       b.Model,
-		Dir:         b.Dir,
-		SessionID:   start.SessionID,
-		Predecessor: b.Predecessor,
-		Question:    b.Question,
-		StartedAt:   s.now(),
+		Directive:    b.Directive,
+		Harness:      b.Harness,
+		Model:        b.Model,
+		Subscription: b.Subscription,
+		Level:        b.Level,
+		Config:       b.Config,
+		Dir:          b.Dir,
+		SessionID:    start.SessionID,
+		Predecessor:  b.Predecessor,
+		Question:     b.Question,
+		StartedAt:    s.now(),
 	}
 	if b.CloneOf != nil {
 		// A clone has read what the session it starts from has read.
@@ -264,6 +289,11 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		env[githook.DirsEnv] = strings.Join(append([]string{b.Dir}, b.Protect...), string(os.PathListSeparator))
 	}
 	maps.Copy(env, s.DroneEnv)
+	// The account of the body's subscription is the one signed in under
+	// its config directory.
+	if name := adapter.ConfigEnv(); name != "" && b.Config != "" {
+		env[name] = b.Config
+	}
 	if area, err := s.Home.Area(b.Prefix); err == nil {
 		start.Connectors = area.Reach.Connectors
 		limit(env, area.Reach)
@@ -361,6 +391,11 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	return true
 }
 
+// atLevel makes a directive one whose bodies are picked at a level.
+func (s *Server) atLevel(d home.Directive, level string) (home.Directive, error) {
+	return s.Home.UpdateDirective(d.ID, "level "+level, func(d *home.Directive) { d.Harness, d.Model, d.Level = "", "", level })
+}
+
 // handover gives a directive a fresh body. A drone hands over its own
 // directive and retires after its turn. The Queen names a directive; a body
 // it still has is closed at once when she asks for that, and is in her way
@@ -408,13 +443,32 @@ func (s *Server) handover(ctx context.Context, c caller, req api.HandoverRequest
 			"%s still runs for %s: ask it to hand over, or pass --replace to close its terminal",
 			running[len(running)-1].Designation, d.ID)
 	}
+	// The body that is there stays until another one can be had.
+	var runs run
+	if req.Level != "" {
+		subs, err := s.subscriptions()
+		switch {
+		case err != nil:
+			return api.Started{}, err
+		case !subs.Any():
+			return api.Started{}, noLevels()
+		}
+		if runs, err = s.pick(subs, req.Level, d.Avoid); err != nil {
+			return api.Started{}, err
+		}
+		if d, err = s.atLevel(d, req.Level); err != nil {
+			return api.Started{}, err
+		}
+	} else if runs, err = s.runFor(d); err != nil {
+		return api.Started{}, err
+	}
 	for _, old := range running {
 		if err := s.Rex.Close(ctx, old.RexSession, old.RexBlock); err != nil {
 			return api.Started{}, err
 		}
 		s.end(old, "the Queen handed the directive over")
 	}
-	fresh, err := s.startDirectiveBody(ctx, d, predecessor, c.block)
+	fresh, err := s.startDirectiveBody(ctx, d, runs, predecessor, c.block)
 	if err != nil {
 		return api.Started{}, err
 	}
@@ -440,14 +494,49 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 	if d.State == home.StateClosed {
 		return api.Started{}, errorf(http.StatusConflict, "%s is closed", d.ID)
 	}
+	what := "a body to hand over to"
+	if req.Level != "" {
+		subs, err := s.subscriptions()
+		switch {
+		case err != nil:
+			return api.Started{}, err
+		case !subs.Any():
+			return api.Started{}, noLevels()
+		}
+		if d.Harness != "" {
+			return api.Started{}, errorf(http.StatusConflict,
+				"what the drones of %s run on was named outright: a body at a level is the Queen's to give, with `borg handover %s --level %s`",
+				d.ID, d.ID, req.Level)
+		}
+		top, _, err := s.top(d)
+		if err != nil {
+			return api.Started{}, err
+		}
+		if d.Level, err = s.levelFor(subs, top, req.Level); err != nil {
+			return api.Started{}, err
+		}
+		d.Harness, d.Model = "", ""
+		what = "a body at the level " + d.Level + " to hand over to"
+	}
+	runs, err := s.runFor(d)
+	if none := (*noBody)(nil); errors.As(err, &none) {
+		return api.Started{}, s.outOfBodies(old, none, what)
+	} else if err != nil {
+		return api.Started{}, err
+	}
 	if text := strings.TrimSpace(req.Text); text != "" {
 		if err := s.Home.AppendRecord(d.ID, old.Designation, "hand over", text, s.now()); err != nil {
 			return api.Started{}, err
 		}
 	}
+	if req.Level != "" {
+		if d, err = s.atLevel(d, d.Level); err != nil {
+			return api.Started{}, err
+		}
+	}
 	prefix, _, _ := cutLast(old.Designation, "-")
 	fresh, err := s.startBody(ctx, body{
-		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Harness: d.Harness, Model: d.Model,
+		Directive: d.ID, Prefix: prefix, Dir: d.Dir, run: runs,
 		Session: old.RexSession, Predecessor: old.Designation,
 		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
@@ -578,7 +667,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 		for _, d := range children[parent] {
 			entry := api.Directive{
 				ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Parent: d.Parent, Depth: depth,
-				Area: d.Area, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Created: d.Created,
+				Area: d.Area, Level: d.Level, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Created: d.Created,
 				Grants: d.Grants, Drones: []api.Drone{},
 			}
 			if waiting, err := s.Store.Waiting(d.ID); err == nil {
@@ -615,6 +704,8 @@ func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
 		Designation:  dr.Designation,
 		Harness:      dr.Harness,
 		Model:        dr.Model,
+		Subscription: dr.Subscription,
+		Level:        dr.Level,
 		Question:     dr.Question,
 		CloneOf:      dr.CloneOf,
 		Outside:      dr.Outside,

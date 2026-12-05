@@ -2,6 +2,7 @@ package vinculum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -138,12 +139,7 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 	if err := s.roomFor(top); err != nil {
 		return api.Started{}, err
 	}
-	harnessName, model := runsOn(area, parent.Harness, parent.Model)
-	if _, ok := s.Adapters[harnessName]; !ok {
-		return api.Started{}, errorf(http.StatusBadRequest, "the area %s names the unknown harness %q", area.Name, harnessName)
-	}
-
-	child, err := s.Home.CreateDirective(home.Directive{
+	child := home.Directive{
 		Name:      name,
 		State:     home.StateOpen,
 		Asker:     asker.Designation,
@@ -151,11 +147,13 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		Area:      area.Name,
 		Workspace: req.Workspace,
 		Dir:       base,
-		Harness:   harnessName,
-		Model:     model,
 		Created:   s.now(),
-	}, text)
+	}
+	runs, err := s.runsFor(&child, req, area, asker, parent, top)
 	if err != nil {
+		return api.Started{}, err
+	}
+	if child, err = s.Home.CreateDirective(child, text); err != nil {
 		return api.Started{}, err
 	}
 	s.publish("directive.created", child.ID, "", "")
@@ -179,7 +177,7 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		}
 	}
 
-	drone, err := s.startDirectiveBody(ctx, child, "", "")
+	drone, err := s.startDirectiveBody(ctx, child, runs, "", "")
 	if err != nil {
 		return fail(err)
 	}
@@ -191,6 +189,67 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		Text: fmt.Sprintf("%s works on it as the directive %s, in %s. Its report arrives as mail: "+
 			"go on with other work, or end your turn and you are woken.", drone.Designation, child.ID, child.Dir),
 	}, nil
+}
+
+// runsFor decides what the drone of a requested directive runs on, sets it
+// in the directive's header and returns the body that was picked: what the
+// area names, a model at the level the request names, or what its asker's
+// directive names. It answers with an error when no body can be had for it
+// now.
+func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, parent, top home.Directive) (run, error) {
+	subs, err := s.subscriptions()
+	if err != nil {
+		return run{}, err
+	}
+	switch {
+	case area.Harness != "" || area.Model != "":
+		if req.Level != "" {
+			return run{}, errorf(http.StatusBadRequest, "the area %s names what its drones run on: ask without --level", area.Name)
+		}
+		child.Harness, child.Model = runsOn(area, asker.Harness, asker.Model)
+		if own := vendorOf(subs, asker); req.Review && own != "" && home.VendorOf(child.Harness) == own {
+			return run{}, errorf(http.StatusConflict,
+				"the drones of the area %s run on %s, which is %s's like the model you run on. Where a review by that vendor will do, ask without --review",
+				area.Name, child.Harness, own)
+		}
+	case req.Level == "" && !req.Review && parent.Harness != "":
+		child.Harness, child.Model = parent.Harness, parent.Model
+	case !subs.Any():
+		if req.Level != "" {
+			return run{}, noLevels()
+		}
+		if req.Review {
+			return run{}, errorf(http.StatusBadRequest, "this cube has no subscriptions.toml, so a review runs on what you run on: ask without --review")
+		}
+		child.Harness, child.Model = parent.Harness, parent.Model
+	default:
+		if child.Level, err = s.levelFor(subs, top, req.Level); err != nil {
+			return run{}, err
+		}
+		if req.Review {
+			if child.Avoid = vendorOf(subs, asker); child.Avoid == "" {
+				return run{}, errorf(http.StatusConflict,
+					"who makes the model you run on is not known for %s, so no other vendor can be picked: ask without --review", asker.Harness)
+			}
+		}
+	}
+	runs, err := s.runFor(*child)
+	if none := (*noBody)(nil); errors.As(err, &none) {
+		// With only the vendor in the way the drone decides; the Queen
+		// is asked when the level has nothing left at all.
+		if child.Avoid != "" {
+			if _, err := s.pick(subs, child.Level, ""); err == nil {
+				return run{}, errorf(http.StatusConflict, "%v. Where a review by %s's own model will do, ask again without --review", none, child.Avoid)
+			}
+		}
+		return run{}, s.outOfBodies(asker, none, "a drone of the area "+area.Name+" "+none.where())
+	} else if err != nil {
+		return run{}, err
+	}
+	if _, ok := s.Adapters[runs.Harness]; !ok {
+		return run{}, errorf(http.StatusBadRequest, "the area %s names the unknown harness %q", area.Name, runs.Harness)
+	}
+	return runs, nil
 }
 
 // runsOn returns the harness and model an area's drones run on: the area's
@@ -290,7 +349,18 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 	if req.Depth < 0 || req.Bodies < 0 {
 		return api.Text{}, errorf(http.StatusBadRequest, "a limit cannot be negative")
 	}
-	if req.Depth > 0 || req.Bodies > 0 {
+	subs, subsErr := s.subscriptions()
+	if req.Level != "" {
+		switch _, ok := subs.Rank(req.Level); {
+		case subsErr != nil:
+			return api.Text{}, subsErr
+		case !subs.Any():
+			return api.Text{}, noLevels()
+		case !ok:
+			return api.Text{}, notALevel(subs, req.Level)
+		}
+	}
+	if req.Depth > 0 || req.Bodies > 0 || req.Level != "" {
 		d, err = s.Home.UpdateDirective(d.ID, "budget", func(d *home.Directive) {
 			own := home.Budget{}
 			if d.Budget != nil {
@@ -302,6 +372,9 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 			if req.Bodies > 0 {
 				own.Bodies = req.Bodies
 			}
+			if req.Level != "" {
+				own.Level = req.Level
+			}
 			d.Budget = &own
 		})
 		if err != nil {
@@ -309,7 +382,11 @@ func (s *Server) budget(ctx context.Context, c caller, req api.BudgetRequest) (a
 		}
 	}
 	b := s.budgetOf(d)
-	return api.Text{Text: fmt.Sprintf("%s: requests %d deep, %d drones at once", d.ID, b.Depth, b.Bodies)}, nil
+	out := fmt.Sprintf("%s: requests %d deep, %d drones at once", d.ID, b.Depth, b.Bodies)
+	if subsErr == nil && subs.Any() {
+		out += ", levels up to " + s.ceiling(subs, d)
+	}
+	return api.Text{Text: out}, nil
 }
 
 // area prints one area's rules and what it knows, or the list of areas when

@@ -30,11 +30,15 @@ type Status struct {
 
 // NewRequest starts a directive with a drone.
 type NewRequest struct {
-	Name    string `json:"name,omitempty"`    // derived from Words when empty
-	Words   string `json:"words,omitempty"`   // the Queen's first words
-	Dir     string `json:"dir"`               // where the drone works
-	Harness string `json:"harness,omitempty"` // "claude" when empty
+	Name  string `json:"name,omitempty"`  // derived from Words when empty
+	Words string `json:"words,omitempty"` // the Queen's first words
+	Dir   string `json:"dir"`             // where the drone works
+	// Harness and Model name what the drone runs on. Without them it runs
+	// on a model of the level Level, or of the cube's default level; in a
+	// cube without subscriptions, on "claude".
+	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
+	Level   string `json:"level,omitempty"`
 	Area    string `json:"area,omitempty"` // the area the drone belongs to
 	// Workspace is "worktree" for a drone that works in a worktree of its
 	// own, taken from Dir; empty for one that works in Dir itself.
@@ -74,6 +78,9 @@ type HandoverRequest struct {
 	// Replace lets the Queen hand over a directive whose drone still
 	// runs: that drone's terminal is closed.
 	Replace bool `json:"replace,omitempty"`
+	// Level is the level the fresh body is picked at, when the work is
+	// above the directive's own.
+	Level string `json:"level,omitempty"`
 }
 
 // RequestRequest asks an area for work: a directive of its own under the
@@ -87,6 +94,10 @@ type RequestRequest struct {
 	// Dir overrides where the drone works, or what its worktree is taken
 	// from.
 	Dir string `json:"dir,omitempty"`
+	// Level is the level the drone is picked at.
+	Level string `json:"level,omitempty"`
+	// Review asks for a drone of another vendor than the caller's.
+	Review bool `json:"review,omitempty"`
 }
 
 // AskRequest puts a quick question to an area, a drone, or "asker".
@@ -266,6 +277,63 @@ type BudgetRequest struct {
 	Directive string `json:"directive"`
 	Depth     int    `json:"depth,omitempty"`
 	Bodies    int    `json:"bodies,omitempty"`
+	Level     string `json:"level,omitempty"`
+}
+
+// SubscriptionRequest asks for the cube's subscriptions, or with a name and
+// a state marks one.
+type SubscriptionRequest struct {
+	Name string `json:"name,omitempty"`
+	// State is "exhausted" for a subscription whose quota ran out, or
+	// "available" for one whose quota is back.
+	State string `json:"state,omitempty"`
+	// For is how long an exhausted subscription stays marked, such as 5h
+	// or 2d; empty for until it is marked available.
+	For string `json:"for,omitempty"`
+}
+
+// Subscriptions is the cube's subscription list with the state of each.
+type Subscriptions struct {
+	Levels  []string       `json:"levels"` // the weakest first
+	Default string         `json:"default"`
+	List    []Subscription `json:"subscriptions"` // in the order they are used
+	// Text, when set, is for the caller to read: what a change means.
+	Text string `json:"text,omitempty"`
+}
+
+// Subscription is one subscription and its state.
+type Subscription struct {
+	Name      string            `json:"name"`
+	Harness   string            `json:"harness"`
+	Vendor    string            `json:"vendor"`
+	Config    string            `json:"config,omitempty"`
+	Models    map[string]string `json:"models"`
+	Exhausted bool              `json:"exhausted"`
+	Until     time.Time         `json:"until,omitzero"` // when its quota is back, if that is known
+	// Problem says why no body can come from the subscription as it is
+	// written.
+	Problem string `json:"problem,omitempty"`
+	Live    int    `json:"live"` // drones that run on it now
+}
+
+// UsageRequest asks what was used: by the whole cube, or under one
+// directive the Queen started.
+type UsageRequest struct {
+	Directive string `json:"directive,omitempty"`
+}
+
+// Usage is what was used, by subscription and by directive.
+type Usage struct {
+	Subscriptions []Used `json:"subscriptions"`
+	Directives    []Used `json:"directives"`
+}
+
+// Used is what ran for one subscription or one directive.
+type Used struct {
+	Name    string  `json:"name"`
+	Started int     `json:"started"` // bodies that were started
+	Live    int     `json:"live"`    // of those, the ones that run now
+	Hours   float64 `json:"hours"`   // the time its bodies have run, added up
 }
 
 // HookRequest is a harness hook's input, passed on as it came.
@@ -302,6 +370,7 @@ type Directive struct {
 	Parent    string    `json:"parent,omitempty"`
 	Depth     int       `json:"depth"` // 1 for a directive the Queen started
 	Area      string    `json:"area,omitempty"`
+	Level     string    `json:"level,omitempty"`
 	Workspace string    `json:"workspace,omitempty"`
 	Branch    string    `json:"branch,omitempty"`
 	Dir       string    `json:"dir"`
@@ -317,6 +386,10 @@ type Drone struct {
 	Designation string `json:"designation"`
 	Harness     string `json:"harness"`
 	Model       string `json:"model,omitempty"`
+	// Subscription and Level are set for a drone that was picked by its
+	// level from the cube's subscriptions.
+	Subscription string `json:"subscription,omitempty"`
+	Level        string `json:"level,omitempty"`
 	// Question is set for a body that answers one question for the
 	// directive's drone; CloneOf names the drone it is a clone of.
 	Question int64  `json:"question,omitempty"`

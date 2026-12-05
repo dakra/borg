@@ -123,10 +123,18 @@ func TestCloneAndFakeArgv(t *testing.T) {
 		t.Errorf("a clone's argv = %q", argv)
 	}
 
-	all := Adapters("/cube/harness/agy", "/bin/fakeharness")
+	all := Adapters("/cube/harness", "/bin/fakeharness")
 	fake, ok := all["fake"]
-	if !ok || len(Adapters("/cube/harness/agy", "")) != len(all)-1 {
+	if !ok || len(Adapters("/cube/harness", "")) != len(all)-1 {
 		t.Fatalf("Adapters with a fake harness = %v", all)
+	}
+	if all["agy"] != (Agy{Root: "/cube/harness/agy"}) || all["pi"] != (Pi{Root: "/cube/harness/pi"}) {
+		t.Errorf("the adapters keep their files in %v and %v", all["agy"], all["pi"])
+	}
+	for name, env := range map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "pi": "PI_CODING_AGENT_DIR", "agy": "", "fake": "CLAUDE_CONFIG_DIR"} {
+		if got := all[name].ConfigEnv(); got != env {
+			t.Errorf("the config directory of %s is named by %q, want %q", name, got, env)
+		}
 	}
 	if got := fake.Argv(Start{SessionID: "s", Prompt: "go", CloneOf: "old"}); !slices.Equal(got, []string{"/bin/fakeharness", "--session", "s", "--clone-of", "old", "go"}) {
 		t.Errorf("the fake's argv = %q", got)

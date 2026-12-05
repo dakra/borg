@@ -1,6 +1,6 @@
 # Borg: build plan
 
-Status: plan. Stages 0 to 5 are done; nothing else described here is built.
+Status: plan. Stages 0 to 6 are done; nothing else described here is built.
 [VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
 
 ## Stack
@@ -56,7 +56,7 @@ Nothing is shared between cubes.
 ```
 <cube home>/
   cube.toml              name, default budget
-  subscriptions.toml     harness, config directory, models and their levels
+  subscriptions.toml     the levels, and each subscription's harness, config directory and models
   areas/
     infrastructure/
       area.md            one-line description, projects covered, rules
@@ -80,7 +80,7 @@ The vinculum commits the home after each change and never pushes it.
 `area.md` has a TOML header and a prose body.
 
 - **Header:** the one-line description, the project directories the area covers, its standing grants (`grants`), the size cap of its entries in tokens (`cap`), and what its drones can reach: under `[reach]`, `ssh = false` and `github = false` take the Queen's SSH agent and her GitHub token away, and `connectors = true` switches the harness's connectors on.
-  Until levels exist, `harness` and `model` name what the area's drones run on; without them a drone runs on what its asker runs on. `worktrees` names the directory its worktrees go in.
+  `harness` and `model` name what the area's drones run on, in place of a level; an area that names only a model runs it on its asker's harness. `worktrees` names the directory its worktrees go in.
 - **Body:** what suits the project, such as which workspace to use and why, how to set up a worktree, and which operations must run one at a time.
 
 ### Entry
@@ -111,11 +111,43 @@ Two more header fields exist: `pinned`, set only by the Queen, and `outside`, se
 - Each area has a size cap, 2,000 tokens unless its header sets `cap`. When a drone's entry leaves the area over the cap, the vinculum starts a body to consolidate it: it takes out what no longer holds and replaces entries by one that names them as its source. Only that body replaces entries, and one body at a time consolidates an area. The next one starts when the area is over its cap and has grown by a quarter of the cap since that body was done, or since it was at its smallest after that.
 - A drone proposes a new area with `borg act area`. It waits in the Queen's inbox with the `area.md` it would write, whatever is granted.
 
+### Subscriptions
+
+`subscriptions.toml` in the cube's home lists the levels and the subscriptions, and the Queen writes it by hand:
+
+```toml
+levels = ["low", "medium", "high"]   # the weakest first; these three when left out
+default = "medium"                   # the middle one when left out; of two in the middle, the weaker
+
+[[subscription]]
+name = "max"
+harness = "claude"
+config = "~/.claude-work"            # the harness's config directory for this account
+models = { low = "haiku", medium = "sonnet", high = "opus" }
+
+[[subscription]]
+name = "copilot"
+harness = "pi"
+vendor = "openai"                    # needed where the harness runs the models of several vendors
+models = { medium = "github-copilot/gpt-6" }
+```
+
+- A directive names a level, or a harness and a model outright. A cube without the file has no levels: its drones run on what is named, or on `claude`.
+- A body at a level comes from the first subscription in the list that has a model for the level and is not marked as exhausted. It starts with the subscription's config directory in the variable its harness reads: `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`.
+- A body whose harness was named runs on the account of the first subscription of that harness that is not marked as exhausted, and gets none while all of them are. Where the list has no subscription of the harness, it runs on the harness's own account. The budget's level does not bound it: an area that names its harness or model is the Queen's standing word.
+- A list that cannot be read stops every start, and a directive at a level gets no body once the list is gone.
+- A directive of the Queen's without a level gets the default one. A request without a level gets the default one, or the highest its top directive's budget allows when that is lower. Under a directive whose harness was named, a request without a level runs on the same harness and model.
+- A request for a review names the vendor of its asker's model as the one to avoid, and its body comes from a subscription of another vendor. When only the vendor stands in the way, the asker is told, and decides whether a review by the same vendor will do.
+- No other level is ever used in place of the one asked for. When no body is left, a request or a hand over is refused and a question waits in the Queen's inbox, which parks the asking directive. Her answer reaches the drone as mail, and it asks again. When she marks a subscription as available, or the time of its mark is over, the question closes and the drone is told to ask again.
+- Each hand over picks anew, so the next body of a directive comes from another subscription once its own is exhausted. A clone runs on what its drone runs on, with the config directory that drone was started with.
+- A drone hands work that is above its level to a stronger body with `borg handover --level`, up to what the budget allows. Where the harness was named, a level is the Queen's to give.
+
 ### Directive
 
 A directive is a directory. A child directive has its own directory and names its parent.
 
-- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, level, workspace, the branch of its worktree and the directory that was taken from, grants, budget.
+- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, what its drones run on, workspace, the branch of its worktree and the directory that was taken from, grants, budget.
+  What its drones run on is a `level`, or a `harness` and `model` that were named outright. `avoid` names the vendor a review's drones do not run on.
   The grant `commit` is the commit setting: with it the vinculum commits at once, without it the Queen checks first.
   Parked is shown, not stored: an open directive is parked while a question or an approval of it waits in the inbox.
 - **`directive.md` body:** the Queen's words, verbatim, with times, appended as she says them.
@@ -169,7 +201,7 @@ The start line of each is in `spike/drive.sh`.
 | End of turn, can continue it | `Stop` | `Stop` | `agent_before_settle` | `Stop` |
 | Before a tool call, can refuse | `PreToolUse` | `PreToolUse` | `tool_call` | `PreToolUse` |
 | Session start, can add text | `SessionStart` | `SessionStart` | `session_start` | `SessionStart` |
-| After a compact, can add text | `SessionStart` with source `compact` | `PostCompact` runs; adding text there is untested | `session_compact` | no hook; `PreInvocation` sees `/compact` as the last input |
+| After a compact, can add text | `SessionStart` with source `compact` | `PostCompact` runs; adding text there is untested, so the drone is told by mail | `session_compact` | no hook; `PreInvocation` sees `/compact` as the last input |
 | Session id | chosen with `--session-id` | assigned, in each hook's input | chosen with `--session-id` | assigned, in each hook's input |
 | Transcript path | in each hook's input | in each hook's input | from the extension's session manager | in each hook's input |
 | Clone | `--resume ID --fork-session` | `codex fork ID` | `--fork ID` | none |
@@ -180,7 +212,7 @@ The start line of each is in `spike/drive.sh`.
 | Environment reaches the shell tool and the hooks | yes | yes | yes | yes |
 | No connectors | `--strict-mcp-config`; plugin tools remain | its built-in apps and web tools remain | `--no-mcp` | untested; none were configured |
 
-An adapter provides: the start line (model, directory, first prompt, name, no prompts, no connectors, folder trust), the hook configuration for one session, the clone command, where the session id and transcript are, and the model names for each level.
+An adapter provides: the start line (model, directory, first prompt, name, no prompts, no connectors, folder trust), the hook configuration for one session, the clone command, where the session id and transcript are, and the variable that names the harness's config directory. The model for each level comes from `subscriptions.toml`.
 
 Hooks are given to a drone at start where the harness allows it.
 Otherwise they sit in a file under `harness/` in the cube's home, and the drone starts with that directory added to its workspace. For agy that is `harness/agy/.agents/hooks.json`.
@@ -192,7 +224,7 @@ Otherwise they sit in a file under `harness/` in the cube's home, and the drone 
 | Prompt submitted | Records the Queen's words, attaches waiting mail, reports the drone as working |
 | End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle |
 | Before a tool call | Marks the session when it reads outside content; refuses a short list of calls |
-| Session start and after a compact | Tells the body what borg is, that what `borg brief` and `borg mail` print comes from its asker, and to run `borg brief` |
+| Session start and after a compact | Tells the body what borg is, that what `borg brief` and `borg mail` print comes from its asker, and to run `borg brief`. A Codex drone gets this as mail after a compact, at the end of its turn at the latest |
 
 ### The brief
 
@@ -246,14 +278,14 @@ Names are provisional.
 | `borg ask TARGET` | A quick question to an area, a drone or the asker. Waits for the answer up to a limit; past it, the answer arrives as mail. `queen` puts it in her inbox |
 | `borg settle N` | Close its own question N in the inbox, once the Queen answered it in the terminal |
 | `borg reply [--to N]` | The answer to a question: question N, or the only one open |
-| `borg request AREA --workspace W` | Real work: a child directive, with level, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory; `--dir` names another |
+| `borg request AREA --workspace W` | Real work: a child directive, with level, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory; `--dir` names another. `--level` names the level, and `--review` asks for a drone of another vendor than the asker's |
 | `borg mail` | Fetch what is waiting |
 | `borg report` | The result to the asker, with the evidence that the request is met |
 | `borg note` | Add a decision or the state of the work to the directive's record |
 | `borg learn AREA --checked FILE` | Add an entry to an area, with what it was checked against: a file, or words. `--expires` names its last day. Also for the Queen, whose entry needs no `--checked` |
 | `borg expire AREA ENTRY --why TEXT` | Take an entry out that no longer holds. Also for the Queen |
 | `borg search WORD…` | Look for words in mail, records and transcripts; `--area` keeps to one area. Also for the Queen |
-| `borg handover` | Ask for a fresh body, after writing what matters into the record. The drone's terminal closes after its last reply |
+| `borg handover` | Ask for a fresh body, after writing what matters into the record. The drone's terminal closes after its last reply. `--level` asks for a body at a higher level, for work that is above the drone's |
 | `borg act commit -m MESSAGE FILE…` | Commit files of its own in a tree it shares |
 | `borg act land [DIRECTIVE]` | Merge the branch of its own top directive, or of a directive it requested, into the tree that was taken from |
 | `borg act push`, `borg act pr --title TITLE` | Push the branch it works on; open a pull request for it |
@@ -264,10 +296,12 @@ Names are provisional.
 
 | For the Queen | |
 |---|---|
-| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant` |
+| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`. The drone runs at `--level`, or on the `--harness` and `--model` that are named |
 | `borg ls` | Directives as a tree, with their drones, waiting mail, inbox items and grants, and the areas. `--all` includes closed directives |
-| `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs |
-| `borg budget DIRECTIVE` | Show a directive's budget, or raise it with `--depth` and `--bodies` |
+| `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs, and `--level` picks the body at another level |
+| `borg budget DIRECTIVE` | Show a directive's budget, or raise it with `--depth`, `--bodies` and `--level` |
+| `borg subscription` | The subscriptions and their state. `borg subscription NAME exhausted` says that one's quota ran out, for good or `--for` a time, and `available` that it is back |
+| `borg usage [DIRECTIVE]` | The bodies that were started and how long they ran, by subscription and by directive |
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
 | `borg inbox [N]` | What needs her, or item N in full, with its diff or draft. `--all` includes closed items |
 | `borg answer N` | Her answer: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. `--seen SEAL` accepts an approval only while it shows the draft with that seal |
@@ -306,7 +340,7 @@ They do not hold against a drone that works to get around them; that takes isola
 - **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write.
 - **A marked session holds no grants.** Its requests always reach the Queen, and the item says what the session had read.
 - **The result** of a directive she started waits in the inbox. Accepting it closes the directive; her words send it back to the drone.
-- **Budgets hold by construction,** because the vinculum starts every body. The default is depth 3, six bodies at once per top directive, and no level above the top drone's. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget and the Queen raises it per directive with `borg budget`.
+- **Budgets hold by construction,** because the vinculum starts every body. The default is depth 3, six bodies at once per top directive, and no level above the top drone's. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget and the Queen raises it per directive with `borg budget`. A top directive whose harness was named outright counts as the default level.
 - **A question** a drone asked is closed by that drone once the Queen answers it in conversation. **An approval** is closed only by her, through the inbox.
 
 Two limits can be made real without isolation, each optional: a read-only account on a machine, named in the area's rules, and a read-only GitHub token for drones.
@@ -342,7 +376,7 @@ On the phone that is a shell tab in the Rex app.
 ## Stages
 
 Each stage ends in something usable.
-Stages 0 to 5 are built with the existing skills.
+Stages 0 to 6 are built with the existing skills.
 Borg runs its own builders from then on, when the Queen is there to answer its inbox.
 
 ### 0. Spike
@@ -435,6 +469,8 @@ Review by another vendor by default.
 
 **Done when** a request for a level gets a body from the list; with one subscription marked exhausted the next body comes from another vendor at the same level; with none left the directive parks; and a review goes to a vendor other than the builder's.
 
+**State:** done.
+
 ### 7. Reach
 
 Remote drones: the vinculum's socket forwarded with `rex forward new -R`, the binary copied with `rex cp`, worktrees on the remote machine.
@@ -455,20 +491,25 @@ Several cubes side by side, shown together in the inbox.
 - A worktree inside the repository finds the main checkout's untracked files above it, such as installed dependencies.
 - A drone changes the machine outside its workspace when its task seems to need it, such as installing a package to run tests.
 - Codex started with `-c` overrides runs without its shared background server. Whether `codex queue` reaches such a session is untested.
-- How usage is read from each harness.
+- How usage is read from each harness. `borg usage` counts bodies and the time they ran, not tokens.
+- The vinculum does not see by itself that a quota ran out. The Queen marks the subscription, and hands over the directives whose drones run on it.
+- Drones propose changes to the levels in words, to the Queen. Nothing records how a model did at a level.
+- An area that names only a model runs it on its asker's harness, which in a cube with several vendors may be one that does not have that model.
+- A subscription without a config directory uses what the harness finds in the Queen's own environment.
+- agy has no config directory that can be set, so a cube has one agy account.
+- What Codex and pi report for tools other than the shell was not observed. A session there is marked for outside content by its shell commands, and by tool names that hold `web`, `url`, `browser` or `http`.
 - Marking a session that fetches outside content through a shell command depends on recognising the command, and is incomplete.
 - A report or an answer from a marked session does not mark the session that reads it.
 - `borg-show-block` attaches to a Rex session through functions that are internal to rexel. rexel has no public function that shows a block by its session and block ID.
 - The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
 - The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.
-- A directive the Queen started closes only on her word. Review before closing comes with stage 6.
+- A directive the Queen started closes only on her word. A drone is told to have what it built reviewed before it reports. Nothing checks that it did.
 - A drone is told to enter what it learned before it reports. Nothing checks that it did.
 - Work that is to be thrown away is removed by hand, with git, before `borg close` goes through.
 - A pull request is opened in the repository the branch's remote names, not in the one it was forked from.
 - `borg ls` reads every directive, closed ones too.
 - A drone's identity rests on `REX_BLOCK`, which a drone could falsify.
-- The names and number of levels.
 - An entry without code names what it was checked against in words, and nothing verifies those.
 - The staleness check compares with the main checkout of the file's repository. An entry checked in a worktree shows as unverified until its branch lands there.
 - An area's `ssh = false` and `github = false` cover the agent and the token. An SSH key that needs no agent, and git's own credential helper, still work.

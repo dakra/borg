@@ -35,6 +35,7 @@ func cmdNew(e *env, args []string) error {
 	model := o.str("model", "m")
 	harness := o.str("harness")
 	area := o.str("area", "a")
+	level := o.str("level", "l")
 	worktree := o.flag("worktree", "w")
 	grants := o.list("grant", "g")
 	asJSON := o.flag("json")
@@ -60,7 +61,7 @@ func cmdNew(e *env, args []string) error {
 		return err
 	}
 	var started api.Started
-	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model, Area: *area, Grants: *grants}
+	req := api.NewRequest{Name: *name, Words: words, Dir: abs, Harness: *harness, Model: *model, Level: *level, Area: *area, Grants: *grants}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
 	}
@@ -134,6 +135,12 @@ func cmdLs(e *env, args []string) error {
 			if model == "" {
 				model = "default"
 			}
+			switch {
+			case dr.Level != "":
+				model += fmt.Sprintf(" (%s, %s)", dr.Level, dr.Subscription)
+			case dr.Subscription != "":
+				model += fmt.Sprintf(" (%s)", dr.Subscription)
+			}
 			what := dr.Activity
 			switch {
 			case dr.CloneOf != "":
@@ -161,14 +168,15 @@ func cmdBudget(e *env, args []string) error {
 	cube := o.str("cube")
 	depth := o.str("depth")
 	bodies := o.str("bodies")
+	level := o.str("level")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) != 1 {
-		return errors.New("usage: borg budget DIRECTIVE [--depth N] [--bodies N]")
+		return errors.New("usage: borg budget DIRECTIVE [--depth N] [--bodies N] [--level LEVEL]")
 	}
-	req := api.BudgetRequest{Directive: rest[0]}
+	req := api.BudgetRequest{Directive: rest[0], Level: *level}
 	for flag, into := range map[*string]*int{depth: &req.Depth, bodies: &req.Bodies} {
 		if *flag == "" {
 			continue
@@ -375,6 +383,107 @@ func cmdPin(e *env, args []string) error {
 		return err
 	}
 	fmt.Fprintln(e.stdout, t.Text)
+	return nil
+}
+
+// cmdSubscription shows the cube's subscriptions, or marks one as exhausted
+// or as available again.
+func cmdSubscription(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	span := o.str("for")
+	asJSON := o.flag("json")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	req := api.SubscriptionRequest{For: *span}
+	switch len(rest) {
+	case 0:
+	case 2:
+		req.Name, req.State = rest[0], rest[1]
+	default:
+		return errors.New("usage: borg subscription [NAME exhausted [--for 5h] | NAME available]")
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var subs api.Subscriptions
+	if err := c.call(context.Background(), "POST", "/v1/subscription", req, &subs); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(e, subs)
+	}
+	if subs.Text != "" {
+		fmt.Fprint(e.stdout, subs.Text)
+		return nil
+	}
+	if len(subs.List) == 0 {
+		fmt.Fprintln(e.stdout, "This cube has no subscriptions.toml: a drone runs on the harness and model that are named when it starts.")
+		return nil
+	}
+	fmt.Fprintf(e.stdout, "levels, the weakest first: %s; default %s\n", strings.Join(subs.Levels, ", "), subs.Default)
+	for _, sub := range subs.List {
+		state := "available"
+		switch {
+		case sub.Problem != "":
+			state = "not usable: it " + sub.Problem
+		case sub.Exhausted && sub.Until.IsZero():
+			state = "exhausted"
+		case sub.Exhausted:
+			state = "exhausted until " + sub.Until.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(e.stdout, "\n%s  %s, %s  %s  drones now: %d\n", sub.Name, sub.Harness, sub.Vendor, state, sub.Live)
+		for _, level := range subs.Levels {
+			if model := sub.Models[level]; model != "" {
+				fmt.Fprintf(e.stdout, "  %-10s %s\n", level, model)
+			}
+		}
+	}
+	return nil
+}
+
+// cmdUsage shows the bodies that were started and how long they ran.
+func cmdUsage(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	asJSON := o.flag("json")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 1 {
+		return errors.New("usage: borg usage [DIRECTIVE]")
+	}
+	req := api.UsageRequest{}
+	if len(rest) == 1 {
+		req.Directive = rest[0]
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var u api.Usage
+	if err := c.call(context.Background(), "POST", "/v1/usage", req, &u); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(e, u)
+	}
+	for _, part := range []struct {
+		title string
+		rows  []api.Used
+	}{{"by subscription", u.Subscriptions}, {"by directive", u.Directives}} {
+		fmt.Fprintf(e.stdout, "%s\n", part.title)
+		if len(part.rows) == 0 {
+			fmt.Fprintln(e.stdout, "  nothing ran")
+		}
+		for _, row := range part.rows {
+			fmt.Fprintf(e.stdout, "  %-40s %3d started, %d running, %.1f hours\n", row.Name, row.Started, row.Live, row.Hours)
+		}
+	}
 	return nil
 }
 

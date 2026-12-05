@@ -184,12 +184,14 @@ func cmdRequest(e *env, args []string) error {
 	workspace := o.str("workspace", "w")
 	name := o.str("name", "n")
 	dir := o.str("dir", "d")
+	level := o.str("level", "l")
+	review := o.flag("review")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT")
+		return errors.New("usage: borg request AREA --workspace worktree|shared|none [--level LEVEL] [--review] [--name NAME] [--dir DIR] TEXT")
 	}
 	text, err := textFrom(rest[1:], e.stdin)
 	if err != nil {
@@ -205,7 +207,7 @@ func cmdRequest(e *env, args []string) error {
 		return err
 	}
 	var started api.Started
-	req := api.RequestRequest{Area: rest[0], Name: *name, Text: text, Workspace: *workspace, Dir: *dir}
+	req := api.RequestRequest{Area: rest[0], Name: *name, Text: text, Workspace: *workspace, Dir: *dir, Level: *level, Review: *review}
 	if err := c.call(context.Background(), "POST", "/v1/request", req, &started); err != nil {
 		return err
 	}
@@ -307,11 +309,12 @@ func cmdHandover(e *env, args []string) error {
 	cube := o.str("cube")
 	asJSON := o.flag("json")
 	replace := o.flag("replace")
+	level := o.str("level", "l")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
-	req := api.HandoverRequest{Replace: *replace}
+	req := api.HandoverRequest{Replace: *replace, Level: *level}
 	wait := queenWait
 	if inDrone() {
 		wait = droneWait
@@ -322,7 +325,7 @@ func cmdHandover(e *env, args []string) error {
 		}
 	} else {
 		if len(rest) != 1 {
-			return errors.New("usage: borg handover [--replace] DIRECTIVE")
+			return errors.New("usage: borg handover [--replace] [--level LEVEL] DIRECTIVE")
 		}
 		req.Directive = rest[0]
 	}

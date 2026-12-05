@@ -106,6 +106,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"An entry marked UNVERIFIED cites a file that has changed: check it before you rely on it, " +
 			"and take a wrong one out with `borg expire AREA ENTRY --why TEXT`.\n")
 	}
+	b.WriteString(s.levelsBrief(drone, d, len(areas) > 0))
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
 	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
 	if fromQueen {
@@ -379,6 +380,12 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 	switch h.Event {
 	case harness.EventStart:
 		answer.Add = standing(drone.Designation, h.Source)
+	case harness.EventCompact:
+		// The hook takes no text, so the drone is told by mail, at the
+		// end of its turn at the latest.
+		if drone.Question == 0 {
+			s.tell(drone.Directive, 0, standing(drone.Designation, "compact"))
+		}
 	case harness.EventPrompt:
 		answer.Add = s.prompted(drone, h.Prompt)
 	case harness.EventStop:

@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -51,7 +52,7 @@ func TestDesignationsAreNeverReused(t *testing.T) {
 
 func TestDroneLifecycle(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "state.db"))
-	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Model: "haiku", Dir: "/w", SessionID: "sid", Predecessor: "drone-0", StartedAt: at})
+	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Model: "haiku", Subscription: "max", Level: "low", Config: "/accounts/max", Dir: "/w", SessionID: "sid", Predecessor: "drone-0", StartedAt: at})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,5 +351,67 @@ func TestMark(t *testing.T) {
 	}
 	if got, _ := s.Drone(clone.Designation); got.Outside == "" {
 		t.Error("the clone lost its mark")
+	}
+}
+
+func TestExhausted(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	if got, err := s.Exhausted(now); err != nil || len(got) != 0 {
+		t.Fatalf("Exhausted of a new store = %v, %v", got, err)
+	}
+	for name, until := range map[string]time.Time{"max": {}, "codex": now.Add(5 * time.Hour), "past": now.Add(-time.Minute)} {
+		if err := s.SetExhausted(name, until); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Exhausted(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if until, ok := got["max"]; len(got) != 2 || !ok || !until.IsZero() || !got["codex"].Equal(now.Add(5*time.Hour)) {
+		t.Errorf("Exhausted = %v", got)
+	}
+	// A mark with a time ends by itself, and a later mark replaces an
+	// earlier one.
+	if got, _ := s.Exhausted(now.Add(6 * time.Hour)); len(got) != 1 {
+		t.Errorf("six hours on, Exhausted = %v", got)
+	}
+	if err := s.SetExhausted("max", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Exhausted(now.Add(2 * time.Hour)); len(got) != 1 || got["codex"].IsZero() {
+		t.Errorf("after a second mark, Exhausted = %v", got)
+	}
+	if err := s.SetAvailable("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAvailable("never-marked"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Exhausted(now); len(got) != 1 || got["max"].IsZero() {
+		t.Errorf("after codex is available again, Exhausted = %v", got)
+	}
+
+	// A mark whose time has come is taken off once; one without a time
+	// stays.
+	if err := s.SetExhausted("codex", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := s.Lapsed(now.Add(30 * time.Minute)); err != nil || !slices.Equal(back, []string{"past"}) {
+		t.Errorf("before the time of max, Lapsed = %v, %v", back, err)
+	}
+	if back, err := s.Lapsed(now.Add(time.Hour)); err != nil || !slices.Equal(back, []string{"max"}) {
+		t.Errorf("at its time, Lapsed = %v, %v", back, err)
+	}
+	if back, _ := s.Lapsed(now.Add(time.Hour)); len(back) != 0 {
+		t.Errorf("a second time, Lapsed = %v", back)
+	}
+	if got, _ := s.Exhausted(now); len(got) != 1 || !got["codex"].IsZero() {
+		t.Errorf("after max lapsed, Exhausted = %v", got)
 	}
 }

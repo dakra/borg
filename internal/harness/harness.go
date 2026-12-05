@@ -6,6 +6,7 @@ package harness
 import (
 	"crypto/rand"
 	"fmt"
+	"path/filepath"
 )
 
 // Start describes the session an adapter builds a start line for.
@@ -14,7 +15,10 @@ type Start struct {
 	SessionID string // from NewSessionID
 	Name      string // shown by the harness; the drone's designation
 	Dir       string // the directory the session works in
-	Prompt    string // the first prompt
+	// Trust lists the directories a harness that asks whether it may work
+	// in a folder is told to trust: Dir and the roots of its repository.
+	Trust  []string
+	Prompt string // the first prompt
 	// CloneOf is the session whose conversation the new one starts from;
 	// empty for a fresh session.
 	CloneOf string
@@ -33,6 +37,9 @@ const (
 	EventPrompt = "prompt" // a prompt was submitted
 	EventStop   = "stop"   // a turn ended
 	EventTool   = "tool"   // a tool is about to be called
+	// EventCompact is a compact reported by a harness whose hook for it
+	// can add no text. The others report a compact as a start.
+	EventCompact = "compact"
 )
 
 // Hook is what a harness told one of its hooks.
@@ -69,6 +76,10 @@ type Adapter interface {
 	NewSessionID() string
 	// CanClone reports whether Argv honours Start.CloneOf.
 	CanClone() bool
+	// ConfigEnv names the environment variable that holds the harness's
+	// config directory, where an account's sign-in lives; "" for a harness
+	// that has no such variable.
+	ConfigEnv() string
 	// Argv returns the command that starts a session: without permission
 	// prompts, without connectors unless Start.Connectors asks for them,
 	// and with hooks that call `borg hook`.
@@ -82,11 +93,17 @@ type Adapter interface {
 	Reply(event string, a Answer) string
 }
 
-// Adapters lists the harnesses borg can start, by name. agyRoot is the
-// directory for agy's hooks file. fake, when not empty, is the path of the
-// stand-in harness that tests run.
-func Adapters(agyRoot, fake string) map[string]Adapter {
-	all := map[string]Adapter{"claude": Claude{}, "agy": Agy{Root: agyRoot}}
+// Adapters lists the harnesses borg can start, by name. root is the
+// directory for the files a harness takes its hooks from, each in a
+// directory named after its harness. fake, when not empty, is the path of
+// the stand-in harness that tests run.
+func Adapters(root, fake string) map[string]Adapter {
+	all := map[string]Adapter{
+		"claude": Claude{},
+		"codex":  Codex{},
+		"pi":     Pi{Root: filepath.Join(root, "pi")},
+		"agy":    Agy{Root: filepath.Join(root, "agy")},
+	}
 	if fake != "" {
 		all["fake"] = Fake{Bin: fake}
 	}

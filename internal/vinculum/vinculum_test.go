@@ -256,7 +256,7 @@ func newCube(t *testing.T) *cube {
 	if _, err := home.Create(dir, "test"); err != nil {
 		t.Fatal(err)
 	}
-	c := &cube{t: t, dir: dir, work: t.TempDir(), agy: t.TempDir(), rex: &fakeRex{}}
+	c := &cube{t: t, dir: dir, work: t.TempDir(), agy: filepath.Join(t.TempDir(), "agy"), rex: &fakeRex{}}
 	c.start()
 	return c
 }
@@ -281,7 +281,7 @@ func (c *cube) open() {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	adapters := harness.Adapters(c.agy, "")
+	adapters := harness.Adapters(filepath.Dir(c.agy), "")
 	c.srv = &Server{
 		Cube:          "test",
 		Home:          h,

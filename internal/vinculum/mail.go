@@ -409,8 +409,7 @@ func (s *Server) addressee(ctx context.Context, asker store.Drone, target string
 		Directive: asker.Directive,
 		Prefix:    prefix,
 		Dir:       holder.Dir,
-		Harness:   holder.Harness,
-		Model:     holder.Model,
+		run:       runOf(holder),
 		CloneOf:   &holder,
 	}
 	return to, nil
@@ -430,7 +429,9 @@ func (s *Server) areaAddressee(asker store.Drone, name string) (addressee, error
 	if len(area.Projects) > 0 && !within(asker.Dir, area.Projects) {
 		b.Dir = area.Projects[0]
 	}
-	b.Harness, b.Model = runsOn(area, d.Harness, d.Model)
+	if b.run, err = s.runForArea(area, asker, d); err != nil {
+		return addressee{}, err
+	}
 	return addressee{body: b}, nil
 }
 

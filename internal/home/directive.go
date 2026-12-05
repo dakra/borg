@@ -51,10 +51,17 @@ type Directive struct {
 	Branch    string `toml:"branch,omitempty"` // of its worktree
 	// From is the directory the worktree was taken from: its branch lands
 	// on what is checked out there.
-	From    string `toml:"from,omitempty"`
-	Dir     string `toml:"dir"` // where its drones work
-	Harness string `toml:"harness"`
+	From string `toml:"from,omitempty"`
+	Dir  string `toml:"dir"` // where its drones work
+	// Harness and Model name what the directive's drones run on, when
+	// that was named outright. Without a harness they run on a model of
+	// the level Level, picked from the cube's subscriptions.
+	Harness string `toml:"harness,omitempty"`
 	Model   string `toml:"model,omitempty"`
+	Level   string `toml:"level,omitempty"`
+	// Avoid is the vendor a directive's drones do not run on: that of the
+	// drone whose work they review.
+	Avoid string `toml:"avoid,omitempty"`
 	// Grants are the lasting actions the vinculum performs without asking
 	// the Queen, for a directive she started and all requested under it:
 	// commit, land, push, pr, or run: and one exact command line.

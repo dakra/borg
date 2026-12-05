@@ -11,10 +11,12 @@ import (
 const usage = `borg lets one person work through many coding-agent sessions at once.
 
 For the Queen:
-  borg new [--name NAME] [--area AREA] [--dir DIR] [--harness HARNESS] [--model MODEL]
-           [--worktree] [--grant GRANT]… [WORDS]
+  borg new [--name NAME] [--area AREA] [--dir DIR] [--level LEVEL | --harness HARNESS
+           --model MODEL] [--worktree] [--grant GRANT]… [WORDS]
                                start a directive with a drone, in DIR as it is or
-                               in a worktree of its own taken from DIR
+                               in a worktree of its own taken from DIR. The drone
+                               runs on a model of the level, picked from
+                               subscriptions.toml, or on what is named
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you, or one item in full
@@ -29,9 +31,15 @@ For the Queen:
                                show or change what is done without asking you:
                                commit, land, push, pr, "run:COMMAND LINE"
   borg handover DIRECTIVE      give a directive a fresh body; --replace closes
-                               the terminal of a drone that still runs
-  borg budget DIRECTIVE [--depth N] [--bodies N]
+                               the terminal of a drone that still runs, and
+                               --level LEVEL picks the body at another level
+  borg budget DIRECTIVE [--depth N] [--bodies N] [--level LEVEL]
                                show or raise what a directive may start
+  borg subscription            the subscriptions drones run on, and their state
+  borg subscription NAME exhausted [--for 5h] | available
+                               say that a subscription's quota ran out, or is back
+  borg usage [DIRECTIVE]       the bodies that were started and how long they
+                               ran, by subscription and by directive
   borg pin AREA ENTRY          pin an entry of an area: it comes first and does
                                not expire; --remove takes the pin away
   borg presence BLOCK|--none   say which drone's terminal you are in
@@ -44,15 +52,19 @@ For the Queen:
 For a drone:
   borg brief                   who it is, its directive and the record
   borg note [-k KIND] TEXT     add to the directive's record
-  borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
-                               hand work to an area
+  borg request AREA --workspace worktree|shared|none [--level LEVEL] [--review]
+           [--name NAME] [--dir DIR] TEXT
+                               hand work to an area, to a drone at the level;
+                               --review picks one of another vendor
   borg ask TARGET TEXT         a quick question to an area, a drone or "asker";
                                "queen" puts it in the Queen's inbox
   borg settle N                close a question the Queen answered in the terminal
   borg reply [--to N] TEXT     answer a question
   borg report TEXT             the directive's result, for its asker
   borg mail                    fetch waiting mail
-  borg handover [TEXT]         hand the directive to a fresh body
+  borg handover [--level LEVEL] [TEXT]
+                               hand the directive to a fresh body, at another
+                               level when the work is above the drone's
   borg act commit|land|push|pr|run|area …
                                ask for a lasting step: done at once under a
                                grant, else put in the Queen's inbox. A new
@@ -80,35 +92,37 @@ type env struct {
 }
 
 var commands = map[string]func(e *env, args []string) error{
-	"new":        cmdNew,
-	"ls":         cmdLs,
-	"watch":      cmdWatch,
-	"cube":       cmdCube,
-	"vinculum":   cmdVinculum,
-	"budget":     cmdBudget,
-	"grant":      cmdGrant,
-	"inbox":      cmdInbox,
-	"answer":     cmdAnswer,
-	"close":      cmdClose,
-	"act":        cmdAct,
-	"settle":     cmdSettle,
-	"git-hook":   cmdGitHook,
-	"presence":   cmdPresence,
-	"area":       cmdArea,
-	"learn":      cmdLearn,
-	"expire":     cmdExpire,
-	"pin":        cmdPin,
-	"search":     cmdSearch,
-	"brief":      cmdBrief,
-	"note":       cmdNote,
-	"request":    cmdRequest,
-	"ask":        cmdAsk,
-	"reply":      cmdReply,
-	"report":     cmdReport,
-	"mail":       cmdMail,
-	"handover":   cmdHandover,
-	"hook":       cmdHook,
-	"drone-exec": cmdDroneExec,
+	"new":          cmdNew,
+	"ls":           cmdLs,
+	"watch":        cmdWatch,
+	"cube":         cmdCube,
+	"vinculum":     cmdVinculum,
+	"budget":       cmdBudget,
+	"subscription": cmdSubscription,
+	"usage":        cmdUsage,
+	"grant":        cmdGrant,
+	"inbox":        cmdInbox,
+	"answer":       cmdAnswer,
+	"close":        cmdClose,
+	"act":          cmdAct,
+	"settle":       cmdSettle,
+	"git-hook":     cmdGitHook,
+	"presence":     cmdPresence,
+	"area":         cmdArea,
+	"learn":        cmdLearn,
+	"expire":       cmdExpire,
+	"pin":          cmdPin,
+	"search":       cmdSearch,
+	"brief":        cmdBrief,
+	"note":         cmdNote,
+	"request":      cmdRequest,
+	"ask":          cmdAsk,
+	"reply":        cmdReply,
+	"report":       cmdReport,
+	"mail":         cmdMail,
+	"handover":     cmdHandover,
+	"hook":         cmdHook,
+	"drone-exec":   cmdDroneExec,
 }
 
 func main() {

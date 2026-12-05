@@ -162,7 +162,7 @@ func runVinculum(e *env, cube string) error {
 		Home:           h,
 		Store:          st,
 		Rex:            terminals,
-		Adapters:       harness.Adapters(h.Path("harness", "agy"), os.Getenv(fakeHarnessEnv)),
+		Adapters:       harness.Adapters(h.Path("harness"), os.Getenv(fakeHarnessEnv)),
 		BorgBin:        self,
 		Socket:         socket,
 		GitHooks:       hooks,

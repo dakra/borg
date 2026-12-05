@@ -1,9 +1,7 @@
 package harness
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 )
 
@@ -17,6 +15,7 @@ type Agy struct {
 
 func (Agy) NewSessionID() string { return "" }
 func (Agy) CanClone() bool       { return false }
+func (Agy) ConfigEnv() string    { return "" }
 
 // agyHooks maps agy's hook names to borg's events.
 var agyHooks = map[string]string{
@@ -64,20 +63,7 @@ func (a Agy) Prepare() error {
 	if err != nil {
 		return err
 	}
-	want = append(want, '\n')
-	dir := filepath.Join(a.Root, ".agents")
-	path := filepath.Join(dir, "hooks.json")
-	if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, want) {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, want, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeFile(filepath.Join(a.Root, ".agents", "hooks.json"), append(want, '\n'))
 }
 
 func (a Agy) Argv(s Start) []string {

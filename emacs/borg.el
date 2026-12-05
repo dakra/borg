@@ -902,7 +902,8 @@ ALL are the directives to look for its requests in."
                                 (_ 'shadow)))
                   (and (equal state "blocked") .status_detail
                        (concat ": " .status_detail))
-                  (borg--shadow "  " .harness (if .model (concat " " .model) ""))
+                  (borg--shadow "  " .harness (if .model (concat " " .model) "")
+                                (if .level (concat " (" .level ")") ""))
                   (cond (.clone_of (borg--shadow "  a clone of " .clone_of ", answers a question"))
                         (.question (borg--shadow "  answers a question")))
                   (and .outside
@@ -1018,6 +1019,7 @@ A space is typed as such: a command that is granted has them."
    ("-n" "Name" "--name=")
    ("-g" "Done without asking you" "--grant="
     :multi-value repeat :reader borg--read-grants)
+   ("-l" "Level, in place of a harness and a model" "--level=")
    ("-H" "Harness" "--harness=")
    ("-m" "Model" "--model=")
    ("-c" "Cube, when not the default one" "--cube=" :reader borg--read-cube)]

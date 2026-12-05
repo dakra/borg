@@ -100,7 +100,7 @@ MORE are further fields."
      (dir . "/src/app/.borg/worktrees/d1-api") (workspace . "worktree")
      (drones . ,(vector (borg-test--drone "alpha-2" "blocked" "session:2" "block:2"
                                           '(status_detail . "Allow the tool?")
-                                          '(model . "opus")
+                                          '(model . "opus") '(level . "high")
                                           '(outside . "curl example.com")))))
    '((id . "d0") (state . "closed") (depth . 1) (dir . "/src/old") (drones . [])))
   "What the cube work lists as its directives.")
@@ -470,7 +470,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (let ((text (buffer-string)))
         (should (string-match-p "^work  2 in your inbox\n" text))
         (should (string-match-p "^  d1  parked  /src/app  granted: commit\n    drone-1  idle  claude\n" text))
-        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus  read outside content\n" text))
+        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus (high)  read outside content\n" text))
         (should-not (string-match-p "d0" text))
         (should (string-match-p "^  Areas\n    alpha  The API\n" text)))
 

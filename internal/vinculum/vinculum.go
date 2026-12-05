@@ -230,9 +230,12 @@ func handle[Req, Res any](s *Server, who int, fn func(ctx context.Context, c cal
 func writeError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	var he *httpError
+	var none *noBody
 	switch {
 	case errors.As(err, &he):
 		code = he.code
+	case errors.As(err, &none):
+		code = http.StatusConflict
 	case errors.Is(err, home.ErrNotFound), errors.Is(err, store.ErrNoDrone):
 		code = http.StatusNotFound
 	case errors.Is(err, home.ErrBadName):
@@ -267,6 +270,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/mail", handle(s, droneOnly, s.mail))
 	mux.HandleFunc("POST /v1/presence", handle(s, queenOnly, s.presence))
 	mux.HandleFunc("POST /v1/budget", handle(s, queenOnly, s.budget))
+	mux.HandleFunc("POST /v1/subscription", handle(s, queenOnly, s.subscription))
+	mux.HandleFunc("POST /v1/usage", handle(s, queenOnly, s.usage))
 	mux.HandleFunc("POST /v1/grant", handle(s, queenOnly, s.grant))
 	mux.HandleFunc("POST /v1/act", handle(s, droneOnly, s.act))
 	mux.HandleFunc("POST /v1/settle", handle(s, droneOnly, s.settle))
@@ -279,7 +284,8 @@ func (s *Server) Handler() http.Handler {
 // Serve answers requests on the listener until ctx is cancelled or a stop is
 // requested. Alongside, it brings the drones it remembers in line with Rex,
 // once at the start and then every ReconcileEvery, puts those that wait for
-// a person in the inbox, and offers waiting mail every DeliverEvery.
+// a person in the inbox, takes the mark off the subscriptions whose quota is
+// back, and offers waiting mail every DeliverEvery.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
@@ -302,6 +308,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 				s.logf("reconcile: %v", err)
 			}
 			s.watchBlocked(ctx)
+			s.lapse()
 		}
 		check()
 		if s.ReconcileEvery <= 0 {
