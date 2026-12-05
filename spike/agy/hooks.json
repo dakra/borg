@@ -1,0 +1,10 @@
+{
+  "borg": {
+    "SessionStart": [{"type": "command", "command": "borg hook agy start"}],
+    "PreInvocation": [{"type": "command", "command": "borg hook agy prompt"}],
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "borg hook agy pretool"}]}
+    ],
+    "Stop": [{"type": "command", "command": "borg hook agy stop"}]
+  }
+}

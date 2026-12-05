@@ -1,6 +1,6 @@
 # Borg: build plan
 
-Status: plan. Nothing described here is built.
+Status: plan. Stage 0 is done; nothing else described here is built.
 [VISION.md](VISION.md) says what borg is. This file says how it is built and in what order.
 
 ## Stack
@@ -124,6 +124,8 @@ The Rex tab's label carries the designation.
 - Its sub-drones open in a Rex session of their own for that top directive, so they get no Emacs buffer until she jumps to one.
 - A tab opens without taking focus.
 - A `borg` call identifies its drone by `REX_BLOCK`.
+- Each harness reports its state to Rex: `working`, `done`, `idle`, `blocked` or `error`. A drone is at rest in `done` or `idle`. A `blocked` drone waits for a person, such as at Codex's folder trust dialog.
+- One `rex events --all` stream carries the state changes of every Rex session.
 
 ### Environment
 
@@ -135,19 +137,29 @@ The Rex tab's label carries the designation.
 
 ### The four harnesses
 
-Read from each harness's help output.
-Only Claude Code's status report has been observed.
+Observed in the stage 0 spike with Claude Code 2.1.337, Codex 0.174.0, pi 1.8.0 and agy 1.5.24.
+The start line of each is in `spike/drive.sh`.
 
 | | Claude Code | Codex | pi | agy |
 |---|---|---|---|---|
 | First prompt at start | argument | argument | argument | `--prompt-interactive` |
-| Hooks for one session | `--settings` | not found; a profile or `hooks.json` in its config directory | an extension, `--extension` | `--settings` |
-| Session id chosen by borg | `--session-id` | no | `--session-id` | no |
-| Clone | `--resume --fork-session` | `codex fork` | `--fork` | none |
+| Hooks for one session | `--settings` | `-c hooks.EVENT=[…]` | `--extension` | no: `.agents/hooks.json` in the working directory, or `hooks.json` in `~/.gemini/config/` |
+| Prompt submitted | `UserPromptSubmit` | `UserPromptSubmit` | `before_agent_start` | `PreInvocation`, the first of a turn |
+| End of turn, can continue it | `Stop` | `Stop` | `agent_before_settle` | `Stop` |
+| Before a tool call, can refuse | `PreToolUse` | `PreToolUse` | `tool_call` | `PreToolUse` |
+| Session start, can add text | `SessionStart` | `SessionStart` | `session_start` | `SessionStart` |
+| After a compact, can add text | `SessionStart` with source `compact` | `PostCompact` runs; adding text there is untested | `session_compact` | no hook; `PreInvocation` sees `/compact` as the last input |
+| Session id | chosen with `--session-id` | assigned, in each hook's input | chosen with `--session-id` | assigned, in each hook's input |
+| Transcript path | in each hook's input | in each hook's input | from the extension's session manager | in each hook's input |
+| Clone | `--resume ID --fork-session` | `codex fork ID` | `--fork ID` | none |
 | No permission prompts | flag | flag | has none | flag |
-| Reports status to Rex | yes | untested | untested | untested |
+| Folder trust | not asked below a trusted directory | asked; given for one session with `-c projects={…}` | `--no-approve` skips it | not asked with `trustedWorkspaces` in `--settings` |
+| Reports status to Rex | yes | yes | yes | yes |
+| Wake, twenty in a row | 20 | 20 | 20 | 20 |
+| Environment reaches the shell tool and the hooks | yes | yes | yes | yes |
+| No connectors | `--strict-mcp-config`; plugin tools remain | its built-in apps and web tools remain | `--no-mcp` | untested; none were configured |
 
-An adapter provides: the start line (model, directory, first prompt, name, no prompts, no connectors), the hook configuration for one session, how status is known, the clone command, where the transcript is, and the model names for each level.
+An adapter provides: the start line (model, directory, first prompt, name, no prompts, no connectors, folder trust), the hook configuration for one session, the clone command, where the session id and transcript are, and the model names for each level.
 
 Hooks are given to a drone at start where the harness allows it.
 Otherwise they are installed into the config directory the subscription names, and do nothing outside a drone.
@@ -159,11 +171,12 @@ Otherwise they are installed into the config directory the subscription names, a
 | Prompt submitted | Records the Queen's words, attaches waiting mail, reports the drone as working |
 | End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle |
 | Before a tool call | Marks the session when it reads outside content; refuses a short list of calls |
-| Session start and after a compact | Tells the drone to run `borg brief` |
+| Session start and after a compact | Tells the body what borg is, that what `borg brief` and `borg mail` print comes from its asker, and to run `borg brief` |
 
 ### The brief
 
 Every body starts with the same one-line prompt: run `borg brief` and follow it.
+The session-start hook has by then told the body what borg is; without that, a body may take the brief for untrusted tool output and decline it.
 The brief is the vinculum's answer: how to use borg, one line per area, the directive's record, the assignment, and the shared-tree rules where they apply.
 The same command serves a fresh body, a hand over and a drone after a compact.
 
@@ -172,11 +185,11 @@ The same command serves a fresh body, a hand over and a drone after a compact.
 Mail waits in the vinculum and reaches a drone in one of three ways.
 
 - **Busy drone:** the end-of-turn hook hands the mail over. Nothing is typed.
-- **Idle drone:** the vinculum pastes one fixed wake line through Rex and presses Enter. The content is fetched, never pasted.
+- **Idle drone:** the vinculum pastes one fixed wake line through Rex and presses Enter. The prompt hook attaches the mail to that line.
 - **Idle drone the Queen is typing in:** nothing is typed. The mail is attached to her next prompt, or delivered when she leaves.
 
-Delivery is confirmed by the fetch.
-A wake that is not followed by a fetch is retried, then becomes an inbox item.
+Delivery is confirmed by the hook that handed the mail over. `borg mail` fetches what a hook could not attach.
+A wake that delivers nothing is retried, then becomes an inbox item.
 
 The vinculum knows its own wake line, so anything else submitted in a drone's terminal is recorded as the Queen's words.
 
@@ -264,6 +277,8 @@ Stages 0 to 2 are built with the existing skills.
 From stage 3 on, borg runs its own builders.
 
 ### 0. Spike
+
+**State:** done. The scripts are in `spike/`, and the results are in the table under "The four harnesses".
 
 A throwaway script stands in for `borg`. No Go.
 Each harness is checked for:
@@ -356,9 +371,10 @@ Several cubes side by side, shown together in the inbox.
 
 ## Open
 
-- Everything in "The four harnesses" except one cell is unobserved until stage 0.
+- Switching connectors off on Codex and agy, and plugin tools on Claude Code.
+- agy takes hooks only from a file, so a drone in a project's own tree needs them in the global config directory.
+- Codex started with `-c` overrides runs without its shared background server. Whether `codex queue` reaches such a session is untested.
 - How usage is read from each harness.
-- Whether one `rex events` stream follows the status of drones across several Rex sessions.
 - Marking a session that fetches outside content through a shell command depends on recognising the command, and is incomplete.
 - A drone's identity rests on `REX_BLOCK`, which a drone could falsify.
 - The names and number of levels.

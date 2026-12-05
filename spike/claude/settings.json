@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "borg hook claude start"}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "borg hook claude prompt"}]}
+    ],
+    "PreToolUse": [
+      {"hooks": [{"type": "command", "command": "borg hook claude pretool"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "borg hook claude stop"}]}
+    ]
+  }
+}

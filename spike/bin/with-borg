@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run a command with the spike's stand-in `borg` first on PATH.
+PATH="$(cd "$(dirname "$0")" && pwd):$PATH"
+export PATH
+exec "$@"

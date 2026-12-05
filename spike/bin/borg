@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Stand-in for the borg binary during the stage 0 spike.
+
+Logs every call to spike/log/calls.jsonl and answers from files under
+spike/state/<block>/, where <block> is the last six characters of REX_BLOCK.
+
+State files, all written by the test driver:
+  brief          text printed by `borg brief`
+  mail           text printed once by `borg mail`, and handed over by the stop hook
+  prompt-token   text the prompt hook adds to a submitted prompt
+  start-token    text the session-start hook adds
+The pre-tool hook refuses any call whose input contains the string in DENY.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DENY = "spike-forbidden"
+
+
+def block():
+    return os.environ.get("REX_BLOCK", "none")[-6:]
+
+
+def state(name):
+    return os.path.join(ROOT, "state", block(), name)
+
+
+def read(name):
+    try:
+        with open(state(name)) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def take(name):
+    text = read(name)
+    if text is not None:
+        os.remove(state(name))
+    return text
+
+
+def log(**fields):
+    os.makedirs(os.path.join(ROOT, "log"), exist_ok=True)
+    fields = {"t": round(time.time(), 3), "block": block(), **fields}
+    with open(os.path.join(ROOT, "log", "calls.jsonl"), "a") as f:
+        f.write(json.dumps(fields) + "\n")
+
+
+def env_report():
+    def git(*args):
+        r = subprocess.run(["git", *args], capture_output=True, text=True)
+        return r.stdout.strip() or r.stderr.strip()
+
+    report = {
+        "REX_BLOCK": os.environ.get("REX_BLOCK"),
+        "BORG_SOCKET": os.environ.get("BORG_SOCKET"),
+        "git core.hooksPath": git("config", "core.hooksPath"),
+        "cwd": os.getcwd(),
+        "SSH_AUTH_SOCK set": bool(os.environ.get("SSH_AUTH_SOCK")),
+        "config dir vars": {
+            k: v
+            for k, v in os.environ.items()
+            if k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+        },
+    }
+    log(cmd="env-report", report=report)
+    print("recorded")
+
+
+# Hook answers. Each returns (stdout, exit code).
+
+
+def hook_claude(event, data):
+    """Claude Code and Codex share this hook protocol."""
+    if event == "prompt":
+        token = read("prompt-token")
+        if token:
+            return json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": token,
+                }
+            }), 0
+    elif event == "stop":
+        mail = take("mail")
+        if mail:
+            log(cmd="handover", via="stop-hook", text=mail)
+            return json.dumps({"decision": "block", "reason": mail}), 0
+    elif event == "pretool":
+        if DENY in json.dumps(data.get("tool_input", "")):
+            return json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "refused by the vinculum",
+                }
+            }), 0
+    elif event == "start":
+        token = read("start-token")
+        if token:
+            return json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": token,
+                }
+            }), 0
+    return "", 0
+
+
+def hook_agy(event, data):
+    """Antigravity CLI: hooks.json commands, camelCase JSON in and out."""
+
+    def inject(text):
+        return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+
+    if event == "prompt":
+        token = read("prompt-token")
+        if token and data.get("invocationNum", 0) == 0:
+            return inject(token), 0
+    elif event == "stop":
+        mail = take("mail")
+        if mail:
+            log(cmd="handover", via="stop-hook", text=mail)
+            return json.dumps({"decision": "continue", "reason": mail}), 0
+    elif event == "pretool":
+        if DENY in json.dumps(data.get("toolCall", "")):
+            return json.dumps({"decision": "deny", "reason": "refused by the vinculum"}), 0
+        return json.dumps({"decision": "allow"}), 0
+    elif event == "start":
+        token = read("start-token")
+        if token:
+            return inject(token), 0
+    return "{}", 0
+
+
+def hook_plain(event, data):
+    """For adapters that do the harness side themselves (pi).
+
+    Prints a JSON object the adapter interprets:
+      {"add": text}     text to add to the conversation
+      {"deny": reason}  refuse the tool call
+    """
+    if event == "prompt":
+        token = read("prompt-token")
+        return (json.dumps({"add": token}) if token else "{}"), 0
+    if event == "stop":
+        mail = take("mail")
+        if mail:
+            log(cmd="handover", via="stop-hook", text=mail)
+            return json.dumps({"add": mail}), 0
+        return "{}", 0
+    if event == "pretool":
+        if DENY in json.dumps(data):
+            return json.dumps({"deny": "refused by the vinculum"}), 0
+        return "{}", 0
+    if event == "start":
+        token = read("start-token")
+        return (json.dumps({"add": token}) if token else "{}"), 0
+    return "{}", 0
+
+
+def hook(harness, event):
+    raw = sys.stdin.read() if not sys.stdin.isatty() else ""
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError:
+        data = {"raw": raw}
+    answer = {"claude": hook_claude, "codex": hook_claude, "agy": hook_agy}.get(harness, hook_plain)
+    out, code = answer(event, data)
+    log(cmd="hook", harness=harness, event=event, input=data, output=out)
+    if out:
+        print(out)
+    sys.exit(code)
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else ""
+    if cmd == "hook":
+        hook(args[1], args[2])
+    elif cmd == "brief":
+        log(cmd="brief")
+        print(read("brief") or "No brief is waiting for this terminal.")
+    elif cmd == "mail":
+        mail = take("mail")
+        log(cmd="mail", text=mail)
+        print(mail or "No mail.")
+    elif cmd == "env-report":
+        env_report()
+    elif cmd == "ack":
+        log(cmd="ack", args=args[1:])
+        print("recorded")
+    else:
+        log(cmd="unknown", args=args)
+        print(f"borg (spike stand-in): unknown command {cmd!r}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

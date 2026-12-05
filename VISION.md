@@ -176,5 +176,4 @@ Compact, clear, inbox and subscription keep their ordinary meanings.
 ## Open
 
 - What entries in areas without code are checked against is the weak spot in memory.
-- How a message reaches a running session on each of the four harnesses is untested.
 - No published results exist beyond about three months for memory shared by concurrent agents.
