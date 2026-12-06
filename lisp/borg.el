@@ -498,10 +498,10 @@ keep the mark, and keep what each window shows above its point."
 (defun borg--insert-text (text &optional face)
   "Insert TEXT as lines of a section's body, in FACE."
   (let ((start (point)))
-    (insert text)
+    (insert (replace-regexp-in-string "^." "      \\&" text))
     (unless (bolp)
       (insert "\n"))
-    (add-text-properties start (point) '(line-prefix "      " wrap-prefix "      "))
+    (put-text-property start (point) 'wrap-prefix "      ")
     (when face
       (put-text-property start (point) 'font-lock-face face))))
 
@@ -562,6 +562,7 @@ keep the mark, and keep what each window shows above its point."
 (defvar-keymap borg-inbox-mode-map
   :parent borg-section-mode-map
   "a" #'borg-accept
+  "A" #'borg-accept-all
   "r" #'borg-refuse
   "w" #'borg-answer
   "d" #'borg-show-draft)
@@ -576,7 +577,8 @@ the step would do.
   (setq borg--insert #'borg--insert-inbox)
   (setq header-line-format
         (substitute-command-keys
-         (concat " \\<borg-inbox-mode-map>\\[borg-accept] accept  \\[borg-refuse] refuse"
+         (concat " \\<borg-inbox-mode-map>\\[borg-accept] accept"
+                 "  \\[borg-accept-all] accept all  \\[borg-refuse] refuse"
                  "  \\[borg-answer] answer in words  \\[borg-show-draft] diff"
                  "  \\[borg-visit] terminal  \\[borg-new] new directive"))))
 
@@ -748,6 +750,13 @@ carries an accept out only while the item still shows that draft."
                   (borg--read cube))
                 words)))
 
+(defun borg--approvals-in (section)
+  "Return the sections of the steps to approve in SECTION."
+  (if (cl-typep section 'borg-item-section)
+      (and (equal (alist-get 'kind (cdr (oref section value))) "approval")
+           (list section))
+    (mapcan #'borg--approvals-in (oref section children))))
+
 (defun borg--approvals-in-region ()
   "Return the sections of the steps to approve that the region touches."
   (let ((end (region-end))
@@ -762,36 +771,41 @@ carries an accept out only while the item still shows that draft."
         (forward-line 1)))
     (nreverse sections)))
 
-(defun borg--accept-region ()
-  "Accept the steps to approve that the region touches.
+(defun borg--accept-steps (sections)
+  "Accept the steps to approve of SECTIONS.
 Open those that do not show what they would do, and accept none.  When
 all of them show it, accept them after one question."
-  (let* ((sections (or (borg--approvals-in-region)
-                       (user-error "No step to approve in the region")))
-         (drafts (mapcar (lambda (section)
+  (let* ((drafts (mapcar (lambda (section)
                            (pcase-let ((`(,cube . ,item) (oref section value)))
                              (list cube item (borg--draft cube (alist-get 'id item))
                                    section)))
                          sections))
          (unseen (seq-filter (pcase-lambda (`(,_ ,_ ,draft ,section))
-                               (or (oref section hidden) (not (eq (car draft) 'draft))))
+                               (or (magit-section-invisible-p section)
+                                   (not (eq (car draft) 'draft))))
                              drafts)))
     (cond (unseen
            ;; A section that opens inserts its body where the next one
-           ;; starts, which may be an end of the region.
+           ;; starts, which may be where point or the mark is.
            (let ((point (borg--place))
-                 (mark (save-excursion (goto-char (mark)) (borg--place))))
+                 (mark (and (mark t)
+                            (save-excursion (goto-char (mark t)) (borg--place)))))
              (pcase-dolist (`(,cube ,item ,draft ,section) unseen)
                (when (eq (car draft) 'failed)
                  (borg--drop-draft cube (alist-get 'id item)))
-               (magit-section-show section))
+               (dolist (closed (magit-section-lineage section t))
+                 (when (oref closed hidden)
+                   (magit-section-show closed))))
              (borg--render (current-buffer))
-             (borg--goto mark)
-             (set-marker (mark-marker) (point))
+             (when mark
+               (borg--goto mark)
+               (set-marker (mark-marker) (point)))
              (borg--goto point))
-           ;; The region stays for the accept that follows.
+           ;; An active region stays for the accept that follows.
            (setq deactivate-mark nil)
-           (message "Look at what they would do, then accept them"))
+           (message (if (cdr drafts)
+                        "Look at what they would do, then accept them"
+                      "Look at what it would do, then accept it")))
           ((y-or-n-p (if (cdr drafts)
                          (format "Accept these %d steps? " (length drafts))
                        (format "Accept: %s? " (alist-get 'title (nth 1 (car drafts))))))
@@ -813,13 +827,28 @@ borg carries out only that.  Accepting a result closes its directive.
 With a prefix argument COMMENT, read a comment for the drone.  A notice
 is closed.
 
-With an active region, accept the steps to approve that it touches.
+On the heading of a directive or of a cube, accept the steps to approve
+under it, and with an active region those that it touches.  The first
+call opens those that do not show what they would do, and the next one
+accepts them all after one question."
+  (interactive "P")
+  (let ((section (magit-current-section)))
+    (cond ((use-region-p)
+           (borg--accept-steps (or (borg--approvals-in-region)
+                                   (user-error "No step to approve in the region"))))
+          ((cl-typep section '(or borg-cube-section borg-directive-section))
+           (borg--accept-steps (or (borg--approvals-in section)
+                                   (user-error "No step to approve under this heading"))))
+          (t (borg--accept-at-point comment)))))
+
+(defun borg-accept-all ()
+  "Accept every step to approve in the inbox.
 The first call opens those that do not show what they would do, and the
 next one accepts them all after one question."
-  (interactive "P")
-  (if (use-region-p)
-      (borg--accept-region)
-    (borg--accept-at-point comment)))
+  (interactive)
+  (borg--accept-steps (or (and magit-root-section
+                               (borg--approvals-in magit-root-section))
+                          (user-error "No step to approve in the inbox"))))
 
 (defun borg--accept-at-point (comment)
   "Accept the step to approve, or the result, at point.

@@ -191,7 +191,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (should-not (string-match-p "I recommend Postgres" text)))
       (borg-test--goto "15 question")
       (magit-section-show (magit-current-section))
-      (should (string-match-p "d1 is parked on this\\.\n\nI recommend Postgres\\." (buffer-string))))
+      (should (string-match-p "^ +d1 is parked on this\\.\n\n +I recommend Postgres\\." (buffer-string))))
     (should (string-match-p "borg:3" borg-mode-line))
     (should (memq 'borg-mode-line global-mode-string))
     ;; What was there already raises no notification.
@@ -220,12 +220,12 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked too early"))))
         (borg-accept)
         (borg-accept))
-      (borg-test--until (string-match-p "^\\+two$" (buffer-string)))
+      (borg-test--until (string-match-p "^ +\\+two$" (buffer-string)))
       (should-not (borg-test--calls "answer"))
       (search-forward "+two")
-      (should (eq (get-text-property (pos-bol) 'font-lock-face) 'diff-added))
+      (should (eq (get-text-property (match-beginning 0) 'font-lock-face) 'diff-added))
       (search-backward "-one")
-      (should (eq (get-text-property (pos-bol) 'font-lock-face) 'diff-removed))
+      (should (eq (get-text-property (point) 'font-lock-face) 'diff-removed))
       (should (equal (alist-get 'id (cdr (borg--at 'borg-item-section))) 12))
       ;; The draft is read once, however often the buffer is drawn.
       (borg--changed)
@@ -244,7 +244,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (magit-section-hide (magit-current-section))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked while closed"))))
         (borg-accept))
-      (should (string-match-p "^\\+two$" (buffer-string)))
+      (should (string-match-p "^ +\\+two$" (buffer-string)))
 
       (cl-letf (((symbol-function 'y-or-n-p) #'ignore))
         (borg-accept))
@@ -255,24 +255,25 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (borg-test--until (borg-test--calls "answer"))
       (should (equal (borg-test--calls "answer") '("answer 12 accept --seen=seal-1 --cube work"))))))
 
+(defun borg-test--steps (&rest items)
+  "Put ITEMS in the inbox of the cube work.
+In full each carries a draft and a seal that name its ID."
+  (apply #'borg-test--inbox items)
+  (dolist (item items)
+    (let-alist item
+      (borg-test--write (format "item-%d.json" .id)
+                        `((cube . "work")
+                          (items . [(,@item (draft . ,(format "Create the area %d.\n" .id))
+                                            (seal . ,(format "seal-%d" .id)))]))))))
+
 (ert-deftest borg-test-the-steps-in-a-region-are-accepted-together ()
   (borg-test--with-borg
-    (let ((items (list (borg-test--item 12 "approval" "area alpha: The API"
-                                        '(directive . "d1") '(drone . "drone-1"))
-                       (borg-test--item 13 "question" "Which port?"
-                                        '(directive . "d1") '(drone . "drone-1"))
-                       (borg-test--item 14 "approval" "area beta: The client"
-                                        '(directive . "d1") '(drone . "drone-1"))
-                       (borg-test--item 15 "approval" "area gamma: The docs"
-                                        '(directive . "d1") '(drone . "drone-1"))))
-          (transient-mark-mode t))
-      (apply #'borg-test--inbox items)
-      (dolist (item items)
-        (let-alist item
-          (borg-test--write (format "item-%d.json" .id)
-                            `((cube . "work")
-                              (items . [(,@item (draft . ,(format "Create the area %d.\n" .id))
-                                                (seal . ,(format "seal-%d" .id)))])))))
+    (let ((transient-mark-mode t))
+      (borg-test--steps
+       (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1") '(drone . "drone-1"))
+       (borg-test--item 13 "question" "Which port?" '(directive . "d1") '(drone . "drone-1"))
+       (borg-test--item 14 "approval" "area beta: The client" '(directive . "d1") '(drone . "drone-1"))
+       (borg-test--item 15 "approval" "area gamma: The docs" '(directive . "d1") '(drone . "drone-1")))
       (borg-test--write "answer.out" "Done.")
       (borg-inbox)
       (borg-test--until (= (borg--waiting) 4))
@@ -312,6 +313,61 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (activate-mark)
         (should-error (borg-accept) :type 'user-error)))))
 
+(ert-deftest borg-test-the-steps-under-a-heading-are-accepted-together ()
+  (borg-test--with-borg
+    (borg-test--steps
+     (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1"))
+     (borg-test--item 13 "question" "Which port?" '(directive . "d1"))
+     (borg-test--item 14 "approval" "area beta: The client" '(directive . "d1"))
+     (borg-test--item 16 "approval" "area delta: The tests" '(directive . "d3"))
+     (borg-test--item 17 "approval" "area epsilon: The site" '(directive . "d3"))
+     (borg-test--item 18 "question" "Which host?" '(directive . "d0")))
+    (borg-test--write "answer.out" "Done.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 6))
+    (with-current-buffer "*borg-inbox*"
+      (cl-flet ((opens (command)
+                  (cl-letf (((symbol-function 'y-or-n-p)
+                             (lambda (&rest _) (error "Asked too early"))))
+                    (funcall command)))
+                (asks (command)
+                  (let (asked)
+                    (cl-letf (((symbol-function 'y-or-n-p)
+                               (lambda (prompt) (push prompt asked) t)))
+                      (funcall command))
+                    asked)))
+        ;; On the heading of a directive, its steps are opened first.
+        (borg-test--goto "  d1")
+        (opens #'borg-accept)
+        (opens #'borg-accept)
+        (borg-test--until (string-match-p "Create the area 12" (buffer-string)))
+        (borg-test--until (string-match-p "Create the area 14" (buffer-string)))
+        (should-not (string-match-p "Create the area 16" (buffer-string)))
+        (should (looking-at-p "  d1$"))
+        ;; Steps under a closed heading are not shown, so it is opened.
+        (magit-section-hide (magit-current-section))
+        (opens #'borg-accept)
+        (should-not (oref (magit-current-section) hidden))
+        (should-not (borg-test--calls "answer"))
+        (should (equal (asks #'borg-accept) '("Accept these 2 steps? ")))
+        (borg-test--until (= (length (borg-test--calls "answer")) 2))
+        (should (equal (sort (borg-test--calls "answer") #'string<)
+                       '("answer 12 accept --seen=seal-12 --cube work"
+                         "answer 14 accept --seen=seal-14 --cube work")))
+        ;; A heading without a step to approve accepts nothing.
+        (borg-test--goto "  d0")
+        (should-error (borg-accept) :type 'user-error)
+
+        ;; All steps of the inbox go the same way.
+        (opens #'borg-accept-all)
+        (borg-test--until (string-match-p "Create the area 16" (buffer-string)))
+        (borg-test--until (string-match-p "Create the area 17" (buffer-string)))
+        (should (looking-at-p "  d0$"))
+        (should (equal (asks #'borg-accept-all) '("Accept these 4 steps? ")))
+        (borg-test--until (= (length (borg-test--calls "answer")) 6))
+        (should (member "answer 17 accept --seen=seal-17 --cube work"
+                        (borg-test--calls "answer")))))))
+
 (ert-deftest borg-test-a-draft-that-changes-is-not-accepted-unseen ()
   (borg-test--with-borg
     (borg-test--approval)
@@ -332,7 +388,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (borg-test--until (not (borg-test--calling)))
       (should-not (borg-test--calls "answer"))
       ;; The buffer shows what it would do now, and that is what is accepted.
-      (should (string-match-p "^\\+three$" (buffer-string)))
+      (should (string-match-p "^ +\\+three$" (buffer-string)))
       (borg-test--goto "12 approval")
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
         (borg-accept))
@@ -361,7 +417,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (borg-test--until (and (process-live-p (borg--cube-watch cube))
                                (not (eq watch (borg--cube-watch cube))))))
       (borg-test--until (equal (nth 2 (borg--draft cube 12)) "seal-2"))
-      (should (string-match-p "^\\+three$" (buffer-string))))))
+      (should (string-match-p "^ +\\+three$" (buffer-string))))))
 
 (ert-deftest borg-test-a-draft-that-cannot-be-read-is-not-accepted ()
   (borg-test--with-borg
@@ -383,7 +439,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked without a draft"))))
           (borg-accept))
         (borg-test--until (eq (car (borg--draft cube 12)) 'draft))
-        (should (string-match-p "^\\+two$" (buffer-string)))
+        (should (string-match-p "^ +\\+two$" (buffer-string)))
         (should-not (borg-test--calls "answer"))))))
 
 (ert-deftest borg-test-a-program-that-has-ended-is-sent-nothing ()
@@ -584,7 +640,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
                            (borg--cube-error (car borg--cubes))
                            (borg--cube-directives (cadr borg--cubes))))
     (with-current-buffer "*borg*"
-      (should (string-match-p "^broken\nthe vinculum of cube broken did not start\n"
+      (should (string-match-p "^broken\n +the vinculum of cube broken did not start\n"
                               (buffer-string)))
       (should (string-match-p "^work\n  d1  open" (buffer-string))))
 
@@ -595,7 +651,7 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
       (borg-test--until (borg--cube-error work))
       (save-window-excursion
         (borg-inbox)
-        (should (string-match-p "^work\nthe database is locked\n" (buffer-string))))
+        (should (string-match-p "^work\n +the database is locked\n" (buffer-string))))
       (delete-file (expand-file-name "fail-inbox-work" borg-test--dir))
       (borg-refresh)
       (borg-test--until (not (borg--cube-error work))))
