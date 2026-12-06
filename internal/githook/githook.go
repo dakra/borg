@@ -38,6 +38,10 @@ const (
 	keyEnv = "BORG_GIT_KEY"
 )
 
+// ParametersEnv names the variable whose settings git reads after the ones
+// Env adds: a hooks directory named there replaces borg's.
+const ParametersEnv = "GIT_CONFIG_PARAMETERS"
+
 // Names lists the hooks git runs on the machine a command is typed on, and
 // those of a repository that is pushed to.
 var Names = []string{

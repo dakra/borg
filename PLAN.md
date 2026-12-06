@@ -219,6 +219,10 @@ The Rex tab's label carries the designation.
 ### Environment
 
 - A drone starts with the Queen's environment, minus the routes that publish.
+- Where `direnv` is on `PATH`, a drone starts with what direnv loads for its directory as well, as a shell there has it: `borg drone-exec` applies what `direnv export json` prints.
+  - A worktree in `.borg/worktrees` has what the main checkout's `.envrc` sets, which direnv finds above it.
+  - direnv changes nothing that the vinculum set in the drone's environment, nor the harness's config directory, nor the git hooks. The area's rules hold.
+  - A file that the Queen has not allowed is not loaded, and direnv says so in the drone's terminal.
 - Git hooks set through the drone's environment refuse a push, and any update to a branch that is not the drone's own. They affect drones only.
   - `borg drone-exec` points `core.hooksPath` at `githooks/` through `GIT_CONFIG_COUNT`, so no repository's configuration changes.
   - Each hook there calls `borg git-hook`, which refuses or else runs the repository's own hook of that name.
@@ -571,6 +575,7 @@ Several cubes side by side, shown together in the inbox.
 - Switching connectors off on Codex and agy, and plugin tools on Claude Code.
 - A wake typed into a terminal the Queen has left submits a line she left half-typed there.
 - A worktree inside the repository finds the main checkout's untracked files above it, such as installed dependencies.
+- A worktree outside its repository starts without what direnv loads in the main checkout, and so does every worktree of a repository that tracks its `.envrc`: direnv allows a file by its path. Where a worktree loads the main checkout's `.envrc`, the paths that file sets lie in the main checkout.
 - A drone changes the machine outside its workspace when its task seems to need it, such as installing a package to run tests.
 - Codex started with `-c` overrides runs without its shared background server. Whether `codex queue` reaches such a session is untested.
 - How usage is read from each harness. `borg usage` counts bodies and the time they ran, not tokens.

@@ -61,6 +61,10 @@ func newWorld(t *testing.T) *world {
 	if err := os.WriteFile(filepath.Join(root, "bin", "rex"), []byte(fakeRex), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A direnv that loads nothing stands before the Queen's own.
+	if err := os.WriteFile(filepath.Join(root, "bin", "direnv"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		if name != "PATH" && name != "REX_BLOCK" && !strings.HasPrefix(name, "BORG_") {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/githook"
+	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/rex"
 	"github.com/dakra/borg/internal/store"
@@ -456,7 +458,9 @@ func TestATopDirectiveInAWorktreeLandsAndCloses(t *testing.T) {
 	if d.Workspace != home.WorkspaceWorktree || d.Dir != tree || d.Branch != "borg/"+d.ID || d.From != c.work {
 		t.Fatalf("the directive is %+v", d)
 	}
-	if env := c.rex.started[0].Env; env[githook.HooksEnv] != "/cube/githooks" || env[githook.BranchEnv] != d.Branch || env[githook.DirsEnv] != tree {
+	// direnv does not name another hooks directory after borg's.
+	if env := c.rex.started[0].Env; env[githook.HooksEnv] != "/cube/githooks" || env[githook.BranchEnv] != d.Branch || env[githook.DirsEnv] != tree ||
+		!slices.Contains(strings.Split(env[harness.KeepEnv], ":"), githook.ParametersEnv) {
 		t.Errorf("the drone's git is set up with %v", env)
 	}
 	brief := c.brief(top.RexBlock)

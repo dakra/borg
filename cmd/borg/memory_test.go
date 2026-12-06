@@ -89,3 +89,43 @@ func TestADroneStartsWithoutWhatItsAreaTakesAway(t *testing.T) {
 		t.Errorf("a drone whose area takes nothing away started with %q", out)
 	}
 }
+
+func TestADroneStartsWithWhatDirenvLoadsForItsDirectory(t *testing.T) {
+	w := newWorld(t)
+	dir, bin := t.TempDir(), filepath.Dir(w.bin)
+	w.write(filepath.Join(dir, ".envrc"), "")
+	// direnv prints what changes, with null for what it takes away.
+	w.write(filepath.Join(bin, "direnv"), `#!/bin/sh
+[ "$1 $2" = "export json" ] && [ -f .envrc ] || exit 0
+echo "direnv: loading .envrc" >&2
+echo '{"LOADED": "yes", "GONE": null, "PATH": "/from/direnv:'"$PATH"'", "BORG_DRONE": null, "GH_TOKEN": "hers", "SSH_AUTH_SOCK": "/direnv.sock"}'
+`)
+	// The harness starts in dir with what the vinculum set for a drone
+	// whose area takes the SSH agent and the GitHub token away.
+	harness := func(dir string) string {
+		t.Helper()
+		cmd := w.queen("drone-exec", "sh", "-c", `echo "loaded=${LOADED-none} gone=${GONE-none} drone=$BORG_DRONE token=$GH_TOKEN ssh=${SSH_AUTH_SOCK-none} list=${BORG_KEEP-none} path=$PATH"`)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Env, "GONE=here", "BORG_DRONE=drone-9", "GH_TOKEN=withheld-by-borg", "BORG_KEEP=BORG_DRONE:GH_TOKEN", "BORG_WITHOUT=SSH_AUTH_SOCK")
+		return w.must(cmd)
+	}
+	// What the vinculum set stays, borg stays first on PATH, and the
+	// area's rules hold.
+	want := "direnv: loading .envrc\nloaded=yes gone=none drone=drone-9 token=withheld-by-borg ssh=none list=none path=" + bin + ":/from/direnv:"
+	if out := harness(dir); !strings.HasPrefix(out, want) {
+		t.Errorf("the harness started with:\n%s\nwant:\n%s", out, want)
+	}
+	if out := harness(t.TempDir()); !strings.HasPrefix(out, "loaded=none gone=here drone=drone-9 token=withheld-by-borg ssh=none list=none path="+bin+":") {
+		t.Errorf("in a directory without a file the harness started with:\n%s", out)
+	}
+
+	// A file that direnv refuses changes nothing.
+	w.write(filepath.Join(bin, "direnv"), `#!/bin/sh
+echo '{"LOADED": "yes", "GONE": null}'
+echo "direnv: error .envrc is blocked." >&2
+exit 1
+`)
+	if out := harness(dir); !strings.HasPrefix(out, "direnv: error .envrc is blocked.\nloaded=none gone=here ") {
+		t.Errorf("with a file that direnv refuses the harness started with:\n%s", out)
+	}
+}

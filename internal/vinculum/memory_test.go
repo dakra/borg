@@ -768,6 +768,10 @@ func TestAnAreasRulesChangeWhatItsDronesReach(t *testing.T) {
 		if without != "SSH_AUTH_SOCK:GITHUB_TOKEN:GITHUB_ENTERPRISE_TOKEN" || token != "withheld-by-borg" || enterprise != "withheld-by-borg" || !told {
 			t.Errorf("%s starts without %q, with the tokens %q and %q, and is told of it: %v", label, without, token, enterprise, told)
 		}
+		// direnv does not put a token in the placeholder's place.
+		if keep := strings.Split(o.Env[harness.KeepEnv], ":"); !slices.Contains(keep, "GH_TOKEN") || !slices.Contains(keep, "GH_ENTERPRISE_TOKEN") || !slices.Contains(keep, harness.WithoutEnv) {
+			t.Errorf("%s starts with %s=%q", label, harness.KeepEnv, o.Env[harness.KeepEnv])
+		}
 	}
 
 	// A body that answers a question to the area starts with the area's

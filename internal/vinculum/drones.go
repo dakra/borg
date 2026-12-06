@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -362,6 +363,17 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		start.Connectors = area.Reach.Connectors
 		limit(env, area.Reach)
 	}
+	// direnv changes none of this, nor the account of a body on its
+	// harness's own config directory, nor the hooks git runs.
+	keep := slices.Collect(maps.Keys(env))
+	if name := adapter.ConfigEnv(); name != "" && b.Config == "" {
+		keep = append(keep, name)
+	}
+	if hooks != "" {
+		keep = append(keep, githook.ParametersEnv)
+	}
+	slices.Sort(keep)
+	env[harness.KeepEnv] = strings.Join(keep, ":")
 	terminals := s.rex(b.Host)
 	block, err := terminals.Start(ctx, rex.StartOptions{
 		Session: b.Session,

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -582,7 +583,8 @@ func cmdGitHook(e *env, args []string) error {
 
 // cmdDroneExec runs a harness with this borg first on PATH, so the drone and
 // its hooks call the same binary as the vinculum that started them, with git
-// set to run borg's hooks, and without what its area's rules take away.
+// set to run borg's hooks, and without what its area's rules take away, all
+// on top of what direnv loads for the directory.
 func cmdDroneExec(e *env, args []string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -594,6 +596,8 @@ func cmdDroneExec(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	loadDirenv(e.stderr)
+	os.Unsetenv(harness.KeepEnv)
 	os.Setenv("PATH", filepath.Dir(self)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for name, value := range githook.Env(os.Environ()) {
 		os.Setenv(name, value)
@@ -607,6 +611,38 @@ func cmdDroneExec(e *env, args []string) error {
 		return err
 	}
 	return syscall.Exec(bin, args, os.Environ())
+}
+
+// loadDirenv changes the environment to what direnv gives a shell in the
+// working directory, except for the variables the vinculum names. A file
+// that direnv refuses is not loaded, and direnv's message goes to stderr.
+// Without direnv nothing changes.
+func loadDirenv(stderr io.Writer) {
+	direnv, err := exec.LookPath("direnv")
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(direnv, "export", "json")
+	cmd.Stderr = stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return
+	}
+	// A variable that direnv takes away is null.
+	var loaded map[string]*string
+	if json.Unmarshal(out, &loaded) != nil {
+		return
+	}
+	keep := strings.Split(os.Getenv(harness.KeepEnv), ":")
+	for name, value := range loaded {
+		switch {
+		case slices.Contains(keep, name):
+		case value == nil:
+			os.Unsetenv(name)
+		default:
+			os.Setenv(name, *value)
+		}
+	}
 }
 
 // cmdLink is the far end of a vinculum's link to this machine: it does here

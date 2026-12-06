@@ -412,6 +412,10 @@ func TestNewStartsADroneWithItsBrief(t *testing.T) {
 	if o.Env["BORG_SOCKET"] != "/cube/vinculum.sock" || o.Env["BORG_CUBE"] != "test" || o.Env["BORG_DRONE"] != "drone-1" || o.Env["BORG_CONFIG_DIR"] != "/config" {
 		t.Errorf("environment %v", o.Env)
 	}
+	// direnv changes neither what the vinculum set nor the drone's account.
+	if got := o.Env[harness.KeepEnv]; got != "BORG_CONFIG_DIR:BORG_CUBE:BORG_DRONE:BORG_SOCKET:CLAUDE_CONFIG_DIR" {
+		t.Errorf("%s is %q in the environment %v", harness.KeepEnv, got, o.Env)
+	}
 	if !slices.Equal(o.Argv[:4], []string{"/opt/borg/bin/borg", "drone-exec", "--", "claude"}) || o.Argv[len(o.Argv)-1] != FirstPrompt {
 		t.Errorf("argv %q", o.Argv)
 	}

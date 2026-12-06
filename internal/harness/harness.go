@@ -54,6 +54,12 @@ type Start struct {
 // `borg drone-exec` removes them, and the list, before the harness starts.
 const WithoutEnv = "BORG_WITHOUT"
 
+// KeepEnv names the environment variable that lists what direnv does not
+// change in a drone's environment: names of environment variables,
+// separated by colons. `borg drone-exec` applies what direnv loads to every
+// other variable, and removes the list before the harness starts.
+const KeepEnv = "BORG_KEEP"
+
 // Hook events, named the same for every harness.
 const (
 	EventStart  = "start"  // a session started, resumed or was compacted
