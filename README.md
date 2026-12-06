@@ -186,7 +186,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 (require 'borg)
 ```
 
-- `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox.
+- `borg-inbox` shows what waits for you. `a` accepts, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
 - `borg-overview` shows the directives with their drones, and the areas.
 - `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts and the harnesses.
 - `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
@@ -202,4 +202,4 @@ make delivery    # mail delivery in real Rex terminals, with a stand-in harness
 make reach       # drones on a second Rex server on this machine
 ```
 
-`make test` looks for the Emacs packages below `ELISP`, which is `~/.emacs.d/lib` unless set. The other two start Rex sessions of their own, named `borg-…`, and end them.
+`make test` looks for the Emacs packages below `ELISP`, which is `~/.emacs.d/lib` unless set, and for the tree-sitter grammars of Markdown in `GRAMMARS`, which is `~/.emacs.d/var/tree-sitter-grammars/darwin` unless set. Without the grammars it skips the test of Markdown in the inbox. The other two start Rex sessions of their own, named `borg-…`, and end them.

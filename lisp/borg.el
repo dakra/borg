@@ -35,6 +35,7 @@
 (require 'iso8601)
 (require 'magit-section)
 (require 'transient)
+(require 'treesit)
 (require 'alert)
 (require 'subr-x)
 (eval-when-compile
@@ -49,7 +50,11 @@
 (declare-function rexel--pop-to-block "ext:rexel" (conn bid &optional action))
 (declare-function ghostel-ensure-module "ext:ghostel")
 (declare-function project-root "project" (project))
+(declare-function markdown-ts-view-mode "markdown-ts-mode" ())
+(declare-function markdown-ts-add-final-newline "markdown-ts-mode" ())
 
+(defvar markdown-ts-view-mode-pre-init-hook)
+(defvar treesit-auto-install-grammar)
 (defvar borg-mode)
 
 (defgroup borg nil
@@ -498,7 +503,17 @@ keep the mark, and keep what each window shows above its point."
 (defun borg--insert-text (text &optional face)
   "Insert TEXT as lines of a section's body, in FACE."
   (let ((start (point)))
-    (insert (replace-regexp-in-string "^." "      \\&" text))
+    (insert (replace-regexp-in-string
+             "^.+\n?"
+             (lambda (line)
+               (concat (if (text-property-any 0 (length line) 'invisible nil line)
+                           "      "
+                         ;; A line that is hidden as a whole is hidden with
+                         ;; its indentation.
+                         (propertize "      " 'invisible
+                                     (get-text-property 0 'invisible line)))
+                       line))
+             text t t))
     (unless (bolp)
       (insert "\n"))
     (put-text-property start (point) 'wrap-prefix "      ")
@@ -654,7 +669,7 @@ the step would do.
     (when-let* ((waits (borg--waits cube item)))
       (borg--insert-text waits 'shadow))
     (when (and .body (not (string-empty-p .body)))
-      (borg--insert-text (concat "\n" .body)))
+      (borg--insert-text (concat "\n" (borg--fontify-markdown .body))))
     (when (equal .kind "approval")
       (pcase (borg--draft cube .id)
         (`(draft ,text . ,_) (borg--insert-text (concat "\n" (borg--fontify-draft text))))
@@ -701,6 +716,51 @@ the step would do.
            (borg--changed)
            (when (and then ok (not (member text '(nil ""))))
              (funcall then text))))))))
+
+(defun borg--fontify-markdown (text)
+  "Return TEXT, which is Markdown, as `markdown-ts-view-mode' shows it.
+Code blocks are in the colours of their languages.  Where the mode of
+one of those languages fails, no code block is.  Return TEXT as it is
+where Emacs lacks the mode or its grammars, and where the mode fails."
+  (or (and (fboundp 'markdown-ts-view-mode)
+           (treesit-ready-p '(markdown markdown-inline) t)
+           (or (ignore-errors (borg--markdown text t))
+               (with-demoted-errors "borg: Markdown is shown as written: %S"
+                 (borg--markdown text nil))))
+      text))
+
+(defun borg--markdown (text natively)
+  "Return TEXT as `markdown-ts-view-mode' shows it.
+With NATIVELY, a code block is in the colours of its language."
+  (with-temp-buffer
+    (insert text)
+    (let ((markdown-ts-view-mode-pre-init-hook
+           (list #'markdown-ts-add-final-newline
+                 (lambda ()
+                   (setq-local markdown-ts-fontify-code-blocks-natively natively))))
+          ;; A code block in a language without its grammar asks for none.
+          (treesit-auto-install-grammar nil))
+      (delay-mode-hooks (markdown-ts-view-mode))
+      ;; No image is read or fetched for what a drone wrote.
+      (setq-local markdown-ts-inline-images nil)
+      (font-lock-ensure))
+    (let* ((string (buffer-string))
+           (end (length string))
+           (pos 0))
+      ;; A code block has its background from an overlay.
+      (dolist (overlay (overlays-in (point-min) (point-max)))
+        (when-let* ((face (overlay-get overlay 'face)))
+          (font-lock-append-text-property
+           (1- (overlay-start overlay)) (1- (overlay-end overlay))
+           'face face string)))
+      ;; Font lock removes `face' in a buffer of sections.
+      (while (< pos end)
+        (let ((next (next-single-property-change pos 'face string end)))
+          (when-let* ((face (get-text-property pos 'face string)))
+            (put-text-property pos next 'font-lock-face face string))
+          (setq pos next)))
+      (remove-list-of-text-properties 0 end '(face) string)
+      string)))
 
 (defun borg--fontify-draft (draft)
   "Return DRAFT with the faces of a diff on the lines of its diff."

@@ -15,13 +15,16 @@ cross: build
 # what those need.
 ELISP ?= $(HOME)/.emacs.d/lib
 ELISP_PATH ?= $(addprefix -L $(ELISP)/,compat cond-let llama transient/lisp magit/lisp alert)
+# Where Emacs finds the tree-sitter grammars markdown and markdown-inline.
+# Without them the test of Markdown in the inbox is skipped.
+GRAMMARS ?= $(HOME)/.emacs.d/var/tree-sitter-grammars/darwin
 
 test:
 	go vet ./...
 	go test -race ./...
 	emacs -Q --batch $(ELISP_PATH) -L lisp --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile lisp/borg.el
 	rm -f lisp/borg.elc
-	emacs -Q --batch $(ELISP_PATH) -L lisp -L test -l borg-test -f ert-run-tests-batch-and-exit
+	emacs -Q --batch $(ELISP_PATH) -L lisp -L test --eval '(setq treesit-extra-load-path (list "$(GRAMMARS)"))' -l borg-test -f ert-run-tests-batch-and-exit
 
 # Mail delivery in real Rex terminals, with the stand-in harness.
 ROUNDS ?= 1

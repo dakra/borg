@@ -208,6 +208,63 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
     (borg-test--until (and (string-match-p "borg:3" borg-mode-line)
                            (process-live-p (borg--cube-watch (car borg--cubes)))))))
 
+(ert-deftest borg-test-what-an-item-says-is-shown-as-markdown ()
+  (skip-unless (and (fboundp 'markdown-ts-view-mode)
+                    (treesit-ready-p '(markdown markdown-inline) t)))
+  (borg-test--with-borg
+    (borg-test--inbox
+     (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1")
+                      '(body . "I recommend **Postgres**:\n\n```sql\nSELECT 1;\n```\n")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (with-current-buffer "*borg-inbox*"
+      (borg-test--goto "15 question")
+      (magit-section-show (magit-current-section))
+      ;; The buffer holds the words as the drone wrote them.
+      (search-forward "I recommend **Postgres**:")
+      (search-backward "Postgres")
+      (should (memq 'markdown-ts-bold (ensure-list (get-text-property (point) 'font-lock-face))))
+      (should (invisible-p (1- (point))))
+      ;; The line of a fence is hidden with its indentation and its end,
+      ;; and the code is not.
+      (search-forward "```sql")
+      (should (string-prefix-p "      ```sql" (buffer-substring (pos-bol) (pos-eol))))
+      (should (invisible-p (pos-bol)))
+      (should (invisible-p (pos-eol)))
+      (search-forward "SELECT")
+      (should-not (invisible-p (pos-bol)))
+      (should-not (invisible-p (point)))
+      ;; The code has the background of its block from its first character.
+      (should (memq 'markdown-ts-code-block-markup-hidden
+                    (ensure-list (get-text-property (match-beginning 0) 'font-lock-face)))))))
+
+(ert-deftest borg-test-a-code-block-whose-mode-fails-is-shown-without-its-colours ()
+  (skip-unless (and (fboundp 'markdown-ts-view-mode)
+                    (treesit-ready-p '(markdown markdown-inline) t)))
+  (require 'markdown-ts-mode)
+  (defvar markdown-ts-code-block-modes)
+  (cl-letf* ((asked nil)
+             ((symbol-function 'borg-test-broken-mode)
+              (lambda () (setq asked t) (error "No such language")))
+             (markdown-ts-code-block-modes markdown-ts-code-block-modes))
+    (let ((shown (borg--fontify-markdown "**Postgres**:\n\n```borg-test-broken\nSELECT 1;\n```\n")))
+      (should asked)
+      (should (equal (get-text-property (string-search "Postgres" shown) 'font-lock-face shown)
+                     '(markdown-ts-bold)))
+      (should (equal (get-text-property (string-search "SELECT" shown) 'font-lock-face shown)
+                     '(markdown-ts-code-block-markup-hidden))))))
+
+(ert-deftest borg-test-markdown-is-shown-as-written-without-its-grammars ()
+  (cl-letf (((symbol-function 'treesit-ready-p) #'ignore))
+    (should (equal-including-properties (borg--fontify-markdown "**Postgres**") "**Postgres**"))))
+
+(ert-deftest borg-test-markdown-is-shown-as-written-where-its-mode-fails ()
+  (cl-letf (((symbol-function 'treesit-ready-p) #'always)
+            ((symbol-function 'markdown-ts-view-mode) (lambda () (error "No parser"))))
+    (let ((debug-on-error nil)
+          (inhibit-message t))
+      (should (equal-including-properties (borg--fontify-markdown "**Postgres**") "**Postgres**")))))
+
 (ert-deftest borg-test-an-approval-opens-to-what-it-would-do ()
   (borg-test--with-borg
     (borg-test--approval)
