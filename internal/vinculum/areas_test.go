@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dakra/borg/internal/api"
+	"github.com/dakra/borg/internal/home"
 )
 
 // begin starts a directive of the Queen's as the request names it.
@@ -315,6 +317,315 @@ func TestAProposalNamesTheGrantsItGives(t *testing.T) {
 	}
 }
 
+func TestAProposalNamesTheCommandsItGives(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	repo := project(t)
+	top := c.new(api.NewRequest{Dir: repo})
+
+	acted := c.act(top.RexBlock, api.ActRequest{
+		Action: "area", Area: "billing", Description: "Invoices", Projects: []string{repo},
+		Setup: "make tree", Teardown: "make tree-gone",
+	})
+	item := c.item(acted.Item)
+	if item.Title != "area billing: Invoices [setup: make tree] [teardown: make tree-gone]" {
+		t.Errorf("the item is %q", item.Title)
+	}
+	for _, want := range []string{
+		"    setup = \"make tree\"\n    teardown = \"make tree-gone\"\n",
+		"\nWith this `make tree` is run as you in each new worktree of the area's projects, without asking you.\n",
+		"\nWith this `make tree-gone` is run as you in each worktree of the area's projects before it is removed, without asking you.\n",
+	} {
+		if !strings.Contains(item.Draft, want) {
+			t.Errorf("the draft lacks %q:\n%s", want, item.Draft)
+		}
+	}
+	c.accept(acted.Item)
+	if area, err := c.srv.Home.Area("billing"); err != nil || area.Setup != "make tree" || area.Teardown != "make tree-gone" {
+		t.Errorf("the area is %+v, %v", area, err)
+	}
+
+	// One command for an area that exists leaves the other as it is.
+	acted = c.act(top.RexBlock, api.ActRequest{Action: "area", Area: "billing", Setup: "make worktree"})
+	if item := c.item(acted.Item); item.Title != "area billing: new setup [setup: make worktree]" ||
+		!strings.Contains(item.Draft, "\n-setup = \"make tree\"\n+setup = \"make worktree\"\n teardown = \"make tree-gone\"\n") {
+		t.Errorf("the item is %q:\n%s", item.Title, item.Draft)
+	}
+	if area, _ := c.srv.Home.Area("billing"); area.Setup != "make tree" {
+		t.Errorf("a command was written before the Queen's word: %q", area.Setup)
+	}
+}
+
+func TestAnAreasSetupRunsInANewWorktree(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	script, gate := filepath.Join(t.TempDir(), "setup.sh"), filepath.Join(t.TempDir(), "gate")
+	setup := "sh " + script
+	c.area("alpha", fmt.Sprintf("description = \"The alpha service\"\nprojects = [%q]\nsetup = %q", c.work, setup), "")
+	c.area("beta", `description = "The beta client"`, "")
+	write(t, script, "until [ -e "+gate+" ]; do sleep 0.02; done\necho made ready in $(pwd)\n")
+
+	// The drone starts at once, and is told to wait while the command runs.
+	top := c.new(api.NewRequest{Workspace: "worktree"})
+	d := c.directive(top.Directive)
+	if top.Drone != "alpha-1" || d.Workspace != home.WorkspaceWorktree {
+		t.Fatalf("started %+v for %+v", top, d)
+	}
+	if brief := c.brief(top.RexBlock); !strings.Contains(brief, "Your worktree is not ready yet: the setup command of your area still runs in it.") ||
+		!strings.Contains(brief, "The vinculum runs `"+setup+"` in each new worktree of the area's projects, before its drone works there.") {
+		t.Errorf("the brief while the command runs:\n%s", brief)
+	}
+	if code, why := c.refused("block:queen", "/v1/close", api.CloseRequest{Directive: d.ID}); code != http.StatusConflict ||
+		!strings.Contains(why, "the setup command of the area alpha still runs in the worktree of "+d.ID) {
+		t.Errorf("closing while the command runs answered %d %q", code, why)
+	}
+	if mail := c.endTurn(top.RexBlock); mail != "" {
+		t.Errorf("the drone was told before the command ended:\n%s", mail)
+	}
+
+	write(t, gate, "")
+	c.srv.background.Wait()
+	came := "Ran `" + setup + "` in " + d.Dir + ": exit status 0.\n\nmade ready in " + d.Dir
+	if record := c.file("directives", d.ID, "record.md"); !strings.Contains(record, " vinculum, setup\n\nThe command of the area alpha for a new worktree. "+came) {
+		t.Errorf("the record:\n%s", record)
+	}
+	if mail := c.endTurn(top.RexBlock); !strings.Contains(mail, "Your worktree is ready") || !strings.Contains(mail, came) {
+		t.Errorf("the drone was told:\n%s", mail)
+	}
+	if brief := c.brief(top.RexBlock); strings.Contains(brief, "not ready yet") || !strings.Contains(brief, came) {
+		t.Errorf("the brief after the command:\n%s", brief)
+	}
+	var text api.Text
+	c.must(top.RexBlock, "POST", "/v1/area", api.AreaRequest{Name: "alpha"}, &text)
+	if !strings.Contains(text.Text, "The vinculum runs `"+setup+"` in each new worktree of the area's projects") {
+		t.Errorf("the area is shown as:\n%s", text.Text)
+	}
+
+	// A command that fails leaves the drone its output, and the worktree.
+	os.Remove(gate)
+	write(t, script, "until [ -e "+gate+" ]; do sleep 0.02; done\necho no server answers\nexit 3\n")
+	child := c.request(top.RexBlock, "alpha", "worktree", "Change main.txt.")
+	c.brief(child.RexBlock)
+	write(t, gate, "")
+	c.srv.background.Wait()
+	at := c.directive(child.Directive).Dir
+	if mail := c.endTurn(child.RexBlock); !strings.Contains(mail, "The command of your area failed in your worktree.") ||
+		!strings.Contains(mail, "in "+at+": exit status 3.\n\nno server answers") {
+		t.Errorf("the drone of a worktree whose command failed was told:\n%s", mail)
+	}
+	if _, err := os.Stat(at); err != nil || !c.live(child.Drone) {
+		t.Errorf("a command that failed took the worktree or the drone with it: %v", err)
+	}
+
+	// A drone that reads its brief after the command has the outcome there,
+	// and gets no mail about it.
+	write(t, script, "echo quick\n")
+	late := c.new(api.NewRequest{Workspace: "worktree", Name: "late"})
+	c.srv.background.Wait()
+	if brief := c.brief(late.RexBlock); strings.Contains(brief, "not ready yet") || !strings.Contains(brief, "exit status 0.\n\nquick") {
+		t.Errorf("the brief of a drone that reads it after the command:\n%s", brief)
+	}
+	if mail := c.endTurn(late.RexBlock); mail != "" {
+		t.Errorf("a drone that did not wait was told:\n%s", mail)
+	}
+
+	// The command is for worktrees of its own area that are taken from the
+	// area's projects.
+	for name, req := range map[string]api.RequestRequest{
+		"a shared tree":          {Area: "alpha", Workspace: "shared"},
+		"another area":           {Area: "beta", Workspace: "worktree"},
+		"a directory elsewhere":  {Area: "alpha", Workspace: "worktree", Dir: project(t)},
+		"a directory of its own": {Area: "alpha", Workspace: "worktree", Dir: c.work},
+	} {
+		req.Name, req.Text = home.Slug(name), "Look at main.txt."
+		var other api.Started
+		c.must(top.RexBlock, "POST", "/v1/request", req, &other)
+		c.srv.background.Wait()
+		record, _ := os.ReadFile(filepath.Join(c.dir, "directives", other.Directive, "record.md"))
+		if ran := strings.Contains(string(record), "vinculum, setup"); ran != (name == "a directory of its own") {
+			t.Errorf("%s: the command ran: %v", name, ran)
+		}
+	}
+}
+
+func TestAnAreasCommandsRunWhereItsProjectLiesInTheWorktree(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	for _, dir := range []string{"app/web", "docs"} {
+		if err := os.MkdirAll(filepath.Join(c.work, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(c.work, dir, "page.txt"), "one\n")
+	}
+	gitIn(t, c.work, "add", "-A")
+	gitIn(t, c.work, "commit", "-q", "-m", "second")
+	// A project that is no repository, and holds one.
+	holds, trees := t.TempDir(), t.TempDir()
+	for _, dir := range []*string{&holds, &trees} {
+		real, err := filepath.EvalSymlinks(*dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*dir = real
+	}
+	inner := filepath.Join(holds, "inner")
+	gitIn(t, holds, "init", "-q", "-b", "main", inner)
+	write(t, filepath.Join(inner, "main.txt"), "one\n")
+	gitIn(t, inner, "add", "-A")
+	gitIn(t, inner, "commit", "-q", "-m", "first")
+	c.area("alpha", fmt.Sprintf("description = \"The alpha service\"\nprojects = [%q, %q]\nworktrees = %q\nsetup = \"pwd\"\nteardown = \"pwd\"",
+		filepath.Join(c.work, "app"), holds, trees), "")
+
+	// ran is where the area's command of a kind ran for a directive, "" when
+	// it did not.
+	ran := func(directive, kind string) string {
+		c.srv.background.Wait()
+		record, _ := os.ReadFile(filepath.Join(c.dir, "directives", directive, "record.md"))
+		_, came, found := strings.Cut(string(record), " vinculum, "+kind+"\n")
+		if !found {
+			return ""
+		}
+		_, came, _ = strings.Cut(came, "Ran `pwd` in ")
+		at, came, _ := strings.Cut(came, ": exit status 0.\n\n")
+		if printed, _, _ := strings.Cut(came, "\n"); printed != at {
+			t.Errorf("%s: the %s is recorded in %s, and ran in %s", directive, kind, at, printed)
+		}
+		return at
+	}
+	start := func(name, dir string) api.Started {
+		return c.new(api.NewRequest{Area: "alpha", Workspace: "worktree", Dir: dir, Name: name})
+	}
+
+	below := start("below", filepath.Join(c.work, "app", "web"))
+	if d := c.directive(below.Directive); d.Dir != filepath.Join(trees, d.ID, "app", "web") || ran(d.ID, "setup") != filepath.Join(trees, d.ID, "app") {
+		t.Errorf("for a worktree taken from below the project, whose drone works in %s, the command ran in %q", d.Dir, ran(d.ID, "setup"))
+	}
+	// A worktree of the project's repository is no directory of the project.
+	var again api.Started
+	c.must(below.RexBlock, "POST", "/v1/request", api.RequestRequest{
+		Area: "alpha", Workspace: "worktree", Dir: c.directive(below.Directive).Dir, Name: "again", Text: "Look at page.txt.",
+	}, &again)
+	if got, want := ran(again.Directive, "setup"), filepath.Join(trees, again.Directive, "app"); got != want {
+		t.Errorf("for a worktree taken from another worktree of the project, the command ran in %q, not %s", got, want)
+	}
+	held := start("held", inner)
+	if got, want := ran(held.Directive, "setup"), filepath.Join(trees, held.Directive); got != want {
+		t.Errorf("for a worktree of a repository that the project holds, the command ran in %q, not %s", got, want)
+	}
+	beside := start("beside", filepath.Join(c.work, "docs"))
+	if got := ran(beside.Directive, "setup"); got != "" {
+		t.Errorf("for a worktree taken from beside the project, the command ran in %s", got)
+	}
+
+	// The command for a worktree that is removed runs in the same place.
+	c.must(again.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Nothing to change."}, nil)
+	for _, started := range []api.Started{below, held, beside} {
+		if text, code := c.close("block:queen", started.Directive); code != http.StatusOK {
+			t.Fatalf("closing %s answered %d %q", started.Directive, code, text)
+		}
+	}
+	for directive, sub := range map[string]string{below.Directive: "app", again.Directive: "app", held.Directive: ""} {
+		if got, want := ran(directive, "teardown"), filepath.Join(trees, directive, sub); got != want {
+			t.Errorf("before the worktree of %s was removed, the command ran in %q, not %s", directive, got, want)
+		}
+	}
+	if got := ran(beside.Directive, "teardown"); got != "" {
+		t.Errorf("before a worktree taken from beside the project was removed, the command ran in %s", got)
+	}
+
+	// What lies beside the project in the repository does so in a worktree
+	// that stands in the project's directory, too.
+	side := filepath.Join(c.work, "app", "side")
+	gitIn(t, c.work, "worktree", "add", "-q", "-b", "side", side, "HEAD")
+	inside := start("inside", filepath.Join(side, "docs"))
+	if got := ran(inside.Directive, "setup"); got != "" {
+		t.Errorf("for a worktree taken from beside the project, in a worktree that stands in the project, the command ran in %s", got)
+	}
+}
+
+func TestAnAreasTeardownRunsBeforeAWorktreeIsRemoved(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	script, ran := filepath.Join(t.TempDir(), "teardown.sh"), filepath.Join(t.TempDir(), "ran")
+	teardown := "sh " + script
+	c.area("alpha", fmt.Sprintf("description = \"The alpha service\"\nprojects = [%q]\nteardown = %q", c.work, teardown), "")
+	top := c.new(api.NewRequest{Workspace: "worktree"})
+	child := c.request(top.RexBlock, "alpha", "worktree", "Change main.txt.")
+	c.must(child.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Nothing to change."}, nil)
+	topDir, childDir := c.directive(top.Directive).Dir, c.directive(child.Directive).Dir
+
+	// A command that fails keeps the worktree, and the close says why.
+	write(t, script, "echo something still answers on the port\nexit 1\n")
+	code, why := c.refused("block:queen", "/v1/close", api.CloseRequest{Directive: top.Directive})
+	if code != http.StatusConflict {
+		t.Fatalf("a close whose teardown command fails answered %d %q", code, why)
+	}
+	for _, want := range []string{
+		child.Directive + " is not closed: the teardown command of the area alpha failed in its worktree. " +
+			"The worktree is still there, and the drones of " + child.Directive + " have ended.",
+		"`borg close --no-teardown " + child.Directive + "`",
+		"Ran `" + teardown + "` in " + childDir + ": exit status 1.\n\nsomething still answers on the port",
+	} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the close lacks %q:\n%s", want, why)
+		}
+	}
+	for _, dir := range []string{topDir, childDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("a close that was refused removed a worktree: %v", err)
+		}
+	}
+	if d := c.directive(child.Directive); d.State == home.StateClosed {
+		t.Error("the directive is closed with its worktree left")
+	}
+	if record := c.file("directives", child.Directive, "record.md"); !strings.Contains(record, " vinculum, teardown\n\nThe command of the area alpha for a worktree that is removed. Ran `") {
+		t.Errorf("the record:\n%s", record)
+	}
+	// Removing a worktree without the command is the Queen's.
+	if code, why := c.refused(top.RexBlock, "/v1/close", api.CloseRequest{Directive: child.Directive, NoTeardown: true}); code != http.StatusForbidden {
+		t.Errorf("a drone that closes without the teardown command answered %d %q", code, why)
+	}
+
+	// The command runs in each worktree while it is there, the deepest first.
+	write(t, script, "ls main.txt >/dev/null && pwd >> "+ran+"\n")
+	if text, code := c.close("block:queen", top.Directive); code != http.StatusOK || !strings.Contains(text, "2 worktrees removed") {
+		t.Fatalf("close answered %d %q", code, text)
+	}
+	if got, _ := os.ReadFile(ran); string(got) != childDir+"\n"+topDir+"\n" {
+		t.Errorf("the command ran in:\n%s", got)
+	}
+	for _, dir := range []string{topDir, childDir} {
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("the worktree %s is left", dir)
+		}
+	}
+
+	// A worktree that is taken from a directory elsewhere is removed without
+	// the command.
+	elsewhere := c.new(api.NewRequest{Workspace: "worktree", Area: "alpha", Dir: project(t), Name: "elsewhere"})
+	if text, code := c.close("block:queen", elsewhere.Directive); code != http.StatusOK || !strings.Contains(text, "1 worktrees removed") {
+		t.Errorf("closing a worktree of another directory answered %d %q", code, text)
+	}
+	if got, _ := os.ReadFile(ran); strings.Count(string(got), "\n") != 2 {
+		t.Errorf("the command ran in a worktree of another directory:\n%s", got)
+	}
+
+	// A command that does not end is stopped, and she removes a worktree
+	// whose command keeps failing without it.
+	set(t, &teardownTimeout, time.Second)
+	write(t, script, "echo the server does not answer\nsleep 30\n")
+	again := c.new(api.NewRequest{Workspace: "worktree", Name: "again"})
+	if code, why := c.refused("block:queen", "/v1/close", api.CloseRequest{Directive: again.Directive}); code != http.StatusConflict ||
+		!strings.Contains(why, ": no end after 1s, and was stopped.\n\nthe server does not answer") {
+		t.Fatalf("a close whose teardown command does not end answered %d %q", code, why)
+	}
+	var out api.Text
+	c.must("block:queen", "POST", "/v1/close", api.CloseRequest{Directive: again.Directive, NoTeardown: true}, &out)
+	if _, err := os.Stat(c.directive(again.Directive).Dir); err == nil || !strings.Contains(out.Text, "1 worktrees removed") {
+		t.Errorf("a close without the teardown command answered %q, and the worktree is there: %v", out.Text, err == nil)
+	}
+}
+
 func TestADroneIsToldHowToProposeAnArea(t *testing.T) {
 	c := newCube(t)
 	// The Queen's drone is told in a cube that has no area yet.
@@ -323,7 +634,7 @@ func TestADroneIsToldHowToProposeAnArea(t *testing.T) {
 	for _, want := range []string{
 		"offer to propose it, and propose it with `borg act area`",
 		"Never write an area's file yourself.",
-		"    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]… [RULES]\n                                 propose an area to the Queen, or a change to one\n",
+		"    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]…\n             [--setup LINE] [--teardown LINE] [RULES]\n                                 propose an area to the Queen, or a change to one;",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief lacks %q:\n%s", want, brief)

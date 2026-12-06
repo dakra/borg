@@ -231,7 +231,7 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 	case store.ItemResult:
 		switch {
 		case accept:
-			return s.closeTree(ctx, item.Directive, "the Queen", &item, text)
+			return s.closeTree(ctx, item.Directive, "the Queen", &item, text, false)
 		case text == "":
 			return api.Text{}, errorf(http.StatusBadRequest,
 				"item %d is a result: accept it, which closes the directive, or say what is missing", item.ID)

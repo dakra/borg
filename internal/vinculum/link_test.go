@@ -424,7 +424,7 @@ func TestWorkOnAnotherMachineIsDoneThere(t *testing.T) {
 	c := newCube(t)
 	far := c.far("far")
 	repo := project(t)
-	c.area("alpha", fmt.Sprintf("description = \"A\"\nhost = \"far\"\nprojects = [%q]", repo), "")
+	c.area("alpha", fmt.Sprintf("description = \"A\"\nhost = \"far\"\nprojects = [%q]\nsetup = \"echo made\"\nteardown = \"echo gone\"", repo), "")
 	top := c.new(api.NewRequest{Grants: []string{"land"}})
 
 	// A drone on the Queen's machine asks for work of an area on another.
@@ -437,6 +437,9 @@ func TestWorkOnAnotherMachineIsDoneThere(t *testing.T) {
 	}
 	if !exists(tree) || !far.ran("git", "worktree add", tree) {
 		t.Errorf("the worktree %s was not made through the link", tree)
+	}
+	if c.srv.background.Wait(); !far.ran("sh", "-c", "echo made") {
+		t.Error("the area's setup command did not run through the link")
 	}
 	if start := far.labelled("alpha-2")[0]; start.Env[githook.BranchEnv] != d.Branch || !strings.Contains(start.Env[githook.DirsEnv], repo) {
 		t.Errorf("the drone's git is held to %v", start.Env)
@@ -462,8 +465,8 @@ func TestWorkOnAnotherMachineIsDoneThere(t *testing.T) {
 	if exists(tree) || gitIn(t, repo, "branch", "--list", d.Branch) != "" || !far.isClosed(child.RexBlock) {
 		t.Error("closing left the worktree, the branch or the tab")
 	}
-	if !far.ran("git", "worktree remove") {
-		t.Error("the worktree was not removed through the link")
+	if !far.ran("git", "worktree remove") || !far.ran("sh", "-c", "echo gone") {
+		t.Error("the worktree was not removed through the link, after the area's teardown command")
 	}
 
 	// What waits for the Queen says on which machine it would be done.

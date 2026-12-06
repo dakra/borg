@@ -400,7 +400,8 @@ func cmdAct(e *env, args []string) error {
   borg act push [--remote NAME]
   borg act pr --title TITLE [--body TEXT] [--base BRANCH] [--draft] [--remote NAME]
   borg act run [--dir DIR] -- COMMAND LINE
-  borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]… [RULES]
+  borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]…
+           [--setup LINE] [--teardown LINE] [RULES]
 each with --why TEXT for what the Queen needs to know to decide`
 	o := newOpts()
 	message := o.str("m", "message")
@@ -414,6 +415,8 @@ each with --why TEXT for what the Queen needs to know to decide`
 	description := o.str("description")
 	projects := o.list("project")
 	grants := o.list("grant", "g")
+	setup := o.str("setup")
+	teardown := o.str("teardown")
 	rest, err := o.parse(args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
@@ -456,6 +459,7 @@ each with --why TEXT for what the Queen needs to know to decide`
 			return errors.New(usage)
 		}
 		req.Area, req.Description, req.Grants = rest[0], *description, *grants
+		req.Setup, req.Teardown = *setup, *teardown
 		if len(rest) > 1 || req.Body == "-" {
 			if req.Body, err = textFrom(rest[1:], e.stdin); err != nil {
 				return err
@@ -526,12 +530,13 @@ func cmdSettle(e *env, args []string) error {
 func cmdClose(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
+	noTeardown := o.flag("no-teardown")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) != 1 {
-		return errors.New("usage: borg close DIRECTIVE")
+		return errors.New("usage: borg close [--no-teardown] DIRECTIVE")
 	}
 	wait := queenWait
 	if inDrone() {
@@ -542,7 +547,7 @@ func cmdClose(e *env, args []string) error {
 		return err
 	}
 	var t api.Text
-	if err := c.call(context.Background(), "POST", "/v1/close", api.CloseRequest{Directive: rest[0]}, &t); err != nil {
+	if err := c.call(context.Background(), "POST", "/v1/close", api.CloseRequest{Directive: rest[0], NoTeardown: *noTeardown}, &t); err != nil {
 		return err
 	}
 	fmt.Fprintln(e.stdout, t.Text)

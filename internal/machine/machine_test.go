@@ -54,6 +54,17 @@ func TestRunningAProgram(t *testing.T) {
 	}
 }
 
+func TestAProgramEndsWhileWhatItStartedGoesOn(t *testing.T) {
+	began := time.Now()
+	res := do(Op{Kind: Run, Argv: []string{"sh", "-c", "(sleep 8 &); echo made"}, Group: true, Merged: true})
+	if res.Error != "" || res.Status != "" || res.Code != 0 || res.Out != "made\n" {
+		t.Errorf("a program that left something running gave %+v", res)
+	}
+	if took := time.Since(began); took > 7*time.Second {
+		t.Errorf("it was waited for %s", took)
+	}
+}
+
 func TestAProgramThatDoesNotEnd(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "mark")
 	began := time.Now()

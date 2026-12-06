@@ -111,6 +111,15 @@ Run one migration at a time.
 
 The text below the header is for the drones that work there. A drone hands work to an area with `borg request` and asks it a question with `borg ask`. What drones learn about an area they add with `borg learn`, and `borg area NAME` shows it.
 
+A worktree holds only what git tracks. The header can name two command lines for the worktrees that the area's drones get of its projects:
+
+```toml
+setup = "make deps"                # run in each new worktree, before its drone works there
+teardown = "make services-down"    # run in a worktree before `borg close` removes it
+```
+
+Both run as you, without asking, in the directory of the worktree that corresponds to the project. What `setup` printed goes into the directive's record, where the drone reads it, also when it failed. When `teardown` fails, or has not ended after one minute, `borg close` is refused with what it printed and the worktree stays, with its drones ended; `borg close --no-teardown DIRECTIVE` removes it without the command.
+
 With areas for your projects, a drone started in the cube's directory is one to talk to about all of them: "check the latest run of the batch and say what is wrong" goes to the area that holds the batch.
 
 ## Models

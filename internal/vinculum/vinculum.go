@@ -90,8 +90,8 @@ type Server struct {
 	// AskWait is the longest `borg ask` waits for an answer, and the
 	// longest a command waits for an action the vinculum performs.
 	AskWait time.Duration
-	// RunTimeout stops a command line run with `borg act run` that does
-	// not end; half an hour when zero.
+	// RunTimeout stops a command line that does not end, of `borg act run`
+	// or of an area's setup; half an hour when zero.
 	RunTimeout time.Duration
 
 	bus  bus
@@ -105,7 +105,8 @@ type Server struct {
 	// requests cannot both take the last place in a budget.
 	bodies sync.Mutex
 
-	// background counts the deliveries and actions that run on their own.
+	// background counts the deliveries, actions and setup commands that
+	// run on their own.
 	background sync.WaitGroup
 
 	// acting serialises the lasting actions on repositories. inboxMu
@@ -121,6 +122,12 @@ type Server struct {
 	consolidating sync.Mutex
 	memoryMu      sync.Mutex
 	settled       map[string]int
+
+	// setupMu guards settingUp: the directives in whose new worktree the
+	// setup command of their area still runs, each with whether a drone was
+	// told to wait for it.
+	setupMu   sync.Mutex
+	settingUp map[string]bool
 
 	// linkMu guards links: by machine, the vinculum's link to it.
 	linkMu sync.Mutex

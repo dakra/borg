@@ -94,7 +94,7 @@ The vinculum commits the home after each change and never pushes it.
 `area.md` has a TOML header and a prose body.
 
 - **Header:** the one-line description, the project directories the area covers, the machine they are on (`host`), its standing grants (`grants`), the size cap of its entries in tokens (`cap`), and what its drones can reach: under `[reach]`, `ssh = false` and `github = false` take the Queen's SSH agent and her GitHub token away, and `connectors = true` switches the harness's connectors on.
-  `harness` and `model` name what the area's drones run on: with a harness alone, a model of the size that is asked for on that harness; with a model, that model, on its asker's harness when the area names none. `worktrees` names the directory its worktrees go in.
+  `harness` and `model` name what the area's drones run on: with a harness alone, a model of the size that is asked for on that harness; with a model, that model, on its asker's harness when the area names none. `worktrees` names the directory its worktrees go in. `setup` and `teardown` name the command lines that are run in a new worktree and before one is removed, as "Workspaces" describes.
 - **Body:** what suits the project, such as which workspace to use and why, how to set up a worktree, and which operations must run one at a time.
 
 ### Entry
@@ -125,8 +125,8 @@ Three more header fields exist: `pinned`, set only by the Queen, `outside`, set 
 - Each area has a size cap, 2,000 tokens unless its header sets `cap`. When a drone's entry leaves the area over the cap, the vinculum starts a body to consolidate it: it takes out what no longer holds and replaces entries by one that names them as its source. Only that body replaces entries, and one body at a time consolidates an area. The next one starts when the area is over its cap and has grown by a quarter of the cap since that body was done, or since it was at its smallest after that.
 - A drone proposes an area with `borg act area`, or a change to one. It waits in the Queen's inbox, whatever is granted, and the vinculum writes the file when she accepts.
   - A new area is shown as the `area.md` it would get. A change is shown as a diff of the file.
-  - A proposal names the description, the projects, the standing grants and the rules. Of an area that exists it replaces what it names, and the rest of the file stays.
-  - Grants that a proposal gives are named in the item's title and apart from the file.
+  - A proposal names the description, the projects, the standing grants, the commands `setup` and `teardown`, and the rules. Of an area that exists it replaces what it names, and the rest of the file stays.
+  - Grants and commands that a proposal gives are named in the item's title and apart from the file.
   - The brief of a drone she talks to says when to offer one: when she asks for an area, or when work belongs to a directory that no area covers and will come up again.
   - `borg area add [DIR]` starts a directive in a directory whose first words ask the drone to propose an area for it, without asking her first. A directory that is a project of an area already is refused. No area can be named `add`.
 
@@ -357,7 +357,7 @@ Names are provisional.
 | `borg act land [DIRECTIVE]` | Merge the branch of its own top directive, or of a directive it requested, into the tree that was taken from |
 | `borg act push`, `borg act pr --title TITLE` | Push the branch it works on; open a pull request for it |
 | `borg act run -- COMMAND LINE` | Have one command line run by the vinculum, as the Queen |
-| `borg act area NAME` | Propose an area, or a change to one: `--description`, `--project`, `--grant`, and its rules as text |
+| `borg act area NAME` | Propose an area, or a change to one: `--description`, `--project`, `--grant`, `--setup`, `--teardown`, and its rules as text |
 | `borg close DIRECTIVE` | Close a directive it requested: its drone ends and its worktree is removed |
 | `borg hook EVENT` | Called by the harness hooks |
 
@@ -372,7 +372,7 @@ Names are provisional.
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
 | `borg inbox [N]` | What needs her in every cube, or item N in full, with its diff or draft. An item of another cube than the default one is named `CUBE:N`. `--all` includes closed items; `--cube` and `--json` keep to one cube. Each cube's vinculum is started for it |
 | `borg answer N…` | Her answer to item N, or `CUBE:N`: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. Several items named before `accept` or `refuse` get that answer each, and one that cannot be answered does not keep the others from it. `--seen SEAL` accepts one approval only while it shows the draft with that seal |
-| `borg close DIRECTIVE` | Close a directive and everything requested under it |
+| `borg close DIRECTIVE` | Close a directive and everything requested under it. `--no-teardown` removes its worktrees without the teardown commands of their areas |
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
 | `borg watch` | The stream of changes |
@@ -398,10 +398,13 @@ Commands for the Queen are refused when they come from a drone's terminal.
 - The asker chooses, after reading what the area says suits the project.
 - A request that names no workspace is refused.
 - A worktree lies in `.borg/worktrees/<directive>` in the repository's first working tree, on the branch `borg/<directive>`, and the repository's `info/exclude` keeps `.borg/` out of its status. An area's `worktrees` names another place.
+- An area's `setup` is a command line for each new worktree that is taken from one of its projects for a directive of the area, and its `teardown` one for such a worktree before it is removed. A worktree that is taken from another worktree of the project's repository, at or below the project's place there, counts as taken from the project. The vinculum runs each command with `sh -c` in the directory of the worktree that corresponds to the project, also when the drone works in a directory below it, and in the worktree's root where the project holds the whole repository or the branch has nothing in the project's directory, as the Queen and without asking her, and on another machine as the account there. What a command printed and how it ended goes into the directive's record. A `setup` that does not end is stopped after half an hour, and a `teardown` after one minute.
+  - `setup` runs on its own, and the drone starts without waiting for it. The brief tells a drone that reads it meanwhile to wait, and mail tells that drone how the command ended. A command that failed leaves the worktree and the drone, which has the output in its mail or its brief.
+  - `teardown` runs when `borg close` has ended the directive's drones. When it fails, the close stops there and is refused with what it printed. That directive's drones have ended and its worktree stays, the directives the close took before it are closed, and the rest are as they were. `borg close --no-teardown` removes the worktrees without it, and is the Queen's.
 - A report from a worktree is refused while work there is not committed.
 - In its own worktree a drone commits freely with plain git. When a child is delivered, its asker merges it inside its own worktree. The lasting step is a branch landing in a tree the Queen works in: `borg act land`. That is also how a branch lands that was not taken from the asker's worktree, such as one in an area's project on another machine.
 - In a shared tree, and in the Queen's own, the commit is the lasting step. A drone commits its own files through `borg act commit`. With the grant `commit` the vinculum commits at once. Without it the changes stay uncommitted, the diff goes to the inbox, and the vinculum commits when she accepts.
-- `borg close` ends a directive's drones and removes its worktrees and their branches, with everything requested under it. It is refused while a request under it is open, an approval waits, or a worktree holds work that has not landed where it was taken from: files that are not committed, untracked ones included, or commits that are not merged there.
+- `borg close` ends a directive's drones and removes its worktrees and their branches, with everything requested under it. It is refused while a request under it is open, an approval waits, a `setup` still runs, or a worktree holds work that has not landed where it was taken from: files that are not committed, untracked ones included, or commits that are not merged there.
 - The brief for a shared tree says: own files and own hunks only, and one named owner for each shared thing, such as a schema push or the dev server.
 
 ## Authority
@@ -576,6 +579,10 @@ Several cubes side by side, shown together in the inbox.
 - A wake typed into a terminal the Queen has left submits a line she left half-typed there.
 - A worktree inside the repository finds the main checkout's untracked files above it, such as installed dependencies.
 - A worktree outside its repository starts without what direnv loads in the main checkout, and so does every worktree of a repository that tracks its `.envrc`: direnv allows a file by its path. Where a worktree loads the main checkout's `.envrc`, the paths that file sets lie in the main checkout.
+- An area's `setup` and `teardown` run in the vinculum's environment: that of the shell that started it, with what direnv had loaded there, and not what direnv loads for the worktree.
+- An area's `setup` and `teardown` run what the worktree's branch holds, such as a build file that a drone changed, as the Queen: without the git hooks, with what the area's reach takes from its drones, and also for a worktree that a marked session asked for.
+- A `setup` that still runs when the vinculum stops is not recorded, a drone that waits for it is not told, and a close does not wait for it.
+- A `teardown` holds up every other start, hand over and close in the cube while it runs.
 - A drone changes the machine outside its workspace when its task seems to need it, such as installing a package to run tests.
 - Codex started with `-c` overrides runs without its shared background server. Whether `codex queue` reaches such a session is untested.
 - How usage is read from each harness. `borg usage` counts bodies and the time they ran, not tokens.

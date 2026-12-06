@@ -232,6 +232,23 @@ func (m site) resolved(dir string) (string, error) {
 	return res.Path, nil
 }
 
+// place asks git where a directory lies: the directory that the working
+// trees of its repository share, the root of its own working tree, and its
+// path below that root, which is empty or ends in a slash. All are "" for a
+// directory that lies in no working tree.
+func (m site) place(dir string) (common, root, prefix string, err error) {
+	out, err := m.git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--show-prefix")
+	if exit := (*exited)(nil); errors.As(err, &exit) {
+		return "", "", "", nil
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	common, rest, _ := strings.Cut(out, "\n")
+	root, prefix, _ = strings.Cut(rest, "\n")
+	return common, root, prefix, nil
+}
+
 // workspaceOf returns the working tree a directive's drone works in, or its
 // directory when that lies in no repository. It fails when the machine is
 // not reached.

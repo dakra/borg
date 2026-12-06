@@ -172,6 +172,9 @@ func run(ctx context.Context, op Op) Result {
 		res.Status, res.Code = "stopped after "+time.Since(began).Round(time.Second).String()+", before it ended", -1
 	case errors.As(err, &exit):
 		res.Status, res.Code = exit.Error(), exit.ExitCode()
+	case errors.Is(err, exec.ErrWaitDelay):
+		// It ended with success, and something it started still held its
+		// output.
 	case err != nil:
 		res.Error = err.Error()
 	}

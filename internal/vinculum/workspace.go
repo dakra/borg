@@ -2,10 +2,12 @@ package vinculum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/home"
@@ -253,4 +255,177 @@ func (w worktree) add(id string) (dir, branch string, err error) {
 func (w worktree) remove(id string) {
 	_, _ = w.at.git(w.base, "worktree", "remove", "--force", filepath.Join(w.root, id))
 	_, _ = w.at.git(w.base, "branch", "-D", "borg/"+id)
+}
+
+// projectDir returns the directory in a directive's worktree that corresponds
+// to a project of the area: there the area's setup and teardown commands
+// run. That is the worktree's root for a project that holds the whole
+// repository, and for one whose directory is not in the worktree. It
+// returns "" for a worktree that was taken from none of them. A worktree was
+// taken from a project when the directory it was taken from lies in the
+// project, in whichever working tree of the project's repository, on the
+// area's machine.
+func (s *Server) projectDir(d home.Directive, area home.Area) (string, error) {
+	if d.Host != area.Host {
+		return "", nil
+	}
+	m := s.site(d.Host)
+	common, top, prefix, err := m.place(d.From)
+	if err != nil || top == "" {
+		return "", err
+	}
+	// Of several projects that hold the directory, the deepest counts.
+	below, found := "", false
+	for _, project := range area.Projects {
+		c, _, p, err := m.place(project)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case c != common:
+			// A project that is no directory of the repository can hold
+			// the whole working tree.
+			dir, err := m.resolved(project)
+			if err != nil {
+				return "", err
+			}
+			found = found || within(filepath.Join(top, prefix), []string{dir})
+		case strings.HasPrefix(prefix, p):
+			found = true
+			if len(p) > len(below) {
+				below = p
+			}
+		}
+	}
+	if !found {
+		return "", nil
+	}
+	_, root, _, err := m.place(d.Dir)
+	if err != nil || root == "" {
+		return "", err
+	}
+	if dir := filepath.Join(root, below); m.isDir(dir) {
+		return dir, nil
+	}
+	return root, nil
+}
+
+// setUp has the setup command of a directive's area run in its new worktree,
+// on its own. Until the command has ended, a drone that reads its brief is
+// told to wait, and the directive is not closed. What came of the command
+// goes into the record, and to a drone that waits as mail.
+func (s *Server) setUp(d home.Directive, area home.Area) {
+	if area.Setup == "" {
+		return
+	}
+	record := func(came string) {
+		if err := s.Home.AppendRecord(d.ID, "vinculum", "setup", "The command of the area "+area.Name+" for a new worktree. "+came, s.now()); err != nil {
+			s.logf("record the setup of %s: %v", d.ID, err)
+		}
+	}
+	dir, err := s.projectDir(d, area)
+	switch {
+	case err != nil:
+		record(fmt.Sprintf("`%s` was not run in %s: %v", area.Setup, on(d.Host, d.Dir), err))
+		s.publish("record.added", d.ID, "", "setup")
+		return
+	case dir == "":
+		return
+	}
+	s.setupMu.Lock()
+	if s.settingUp == nil {
+		s.settingUp = map[string]bool{}
+	}
+	s.settingUp[d.ID] = false
+	s.setupMu.Unlock()
+	s.background.Go(func() {
+		came, ok, err := s.run(d.Host, dir, area.Setup, 0)
+		if err != nil {
+			came = fmt.Sprintf("`%s` could not be run in %s: %v", area.Setup, on(d.Host, dir), err)
+		}
+		came = kept(came)
+		// Whoever finds the command ended finds the record of it.
+		s.setupMu.Lock()
+		record(came)
+		waits := s.settingUp[d.ID]
+		delete(s.settingUp, d.ID)
+		s.setupMu.Unlock()
+		s.publish("record.added", d.ID, "", "setup")
+		s.logf("%s: the setup of its worktree: %s", d.ID, firstLine(came, 200))
+		switch {
+		case !waits:
+		case ok:
+			s.tell(d.ID, 0, "Your worktree is ready: the command of your area has ended there. Go on with your work.\n\n"+came)
+		default:
+			s.tell(d.ID, 0, "The command of your area failed in your worktree. See what it printed before you work there.\n\n"+came)
+		}
+	})
+}
+
+// setupNotice tells a drone to wait while the setup command of its area
+// runs in its worktree; "" when none does.
+func (s *Server) setupNotice(directive string) string {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if _, running := s.settingUp[directive]; !running {
+		return ""
+	}
+	s.settingUp[directive] = true
+	return "Your worktree is not ready yet: the setup command of your area still runs in it. " +
+		"Read this brief, then say in one line that you wait, and end your turn. " +
+		"Run nothing in the worktree and change nothing there until mail tells you how the command ended.\n"
+}
+
+// teardownTimeout stops a teardown command that does not end. The close it
+// runs in holds up every other start, hand over and close meanwhile.
+var teardownTimeout = time.Minute
+
+// tearDown has the teardown command of a directive's area run in its
+// worktree, before that is removed and after its drones have ended. It fails
+// when the command does, with what the command printed.
+func (s *Server) tearDown(d home.Directive) error {
+	area, err := s.Home.Area(d.Area)
+	switch {
+	case errors.Is(err, home.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case area.Teardown == "":
+		return nil
+	}
+	if there, err := s.site(d.Host).exists(d.Dir); err != nil || !there {
+		return err
+	}
+	dir, err := s.projectDir(d, area)
+	if err != nil || dir == "" {
+		return err
+	}
+	came, ok, err := s.run(d.Host, dir, area.Teardown, teardownTimeout)
+	if err != nil {
+		return fmt.Errorf("the teardown command of the area %s could not be run in its worktree: %w", area.Name, err)
+	}
+	came = kept(came)
+	if err := s.Home.AppendRecord(d.ID, "vinculum", "teardown", "The command of the area "+area.Name+" for a worktree that is removed. "+came, s.now()); err != nil {
+		return err
+	}
+	if !ok {
+		return errorf(http.StatusConflict,
+			"the teardown command of the area %s failed in its worktree. The worktree is still there, and the drones of %s have ended. "+
+				"Close again when what the command names is put right; "+
+				"the Queen removes the worktree without the command with `borg close --no-teardown %s`.\n\n%s", area.Name, d.ID, d.ID, came)
+	}
+	return nil
+}
+
+// worktreeCommands says what the vinculum runs in the worktrees of an area's
+// projects, or "".
+func worktreeCommands(area home.Area) string {
+	var b strings.Builder
+	if area.Setup != "" {
+		fmt.Fprintf(&b, "The vinculum runs `%s` in each new worktree of the area's projects, before its drone works there.\n", area.Setup)
+	}
+	if area.Teardown != "" {
+		fmt.Fprintf(&b, "The vinculum runs `%s` in each worktree of the area's projects before it removes it.\n", area.Teardown)
+	}
+	return b.String()
 }

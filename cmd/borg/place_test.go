@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dakra/borg/internal/api"
 )
 
 func TestWhereBorgNewStarts(t *testing.T) {
@@ -126,5 +130,43 @@ func TestProposingGrantsForAnArea(t *testing.T) {
 	if draft := w.must(w.queen("inbox", "2")); !strings.Contains(draft, "area billing: new rules") || !strings.Contains(draft, "+Amounts are integers of cents.") ||
 		!strings.Contains(draft, ` grants = ["commit", "run:make test"]`) {
 		t.Errorf("the item is:\n%s", draft)
+	}
+}
+
+func TestAnAreasCommandsFromTheProposalToTheClose(t *testing.T) {
+	w := newWorld(t)
+	repo := w.project()
+	var first, second api.Started
+	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--json", "Look at billing."))), &first); err != nil {
+		t.Fatal(err)
+	}
+	w.must(w.droneIn(repo, "act", "area", "billing", "--description", "Invoices", "--project", ".",
+		"--setup", "echo made ready", "--teardown", "echo still busy; exit 1"))
+	if draft := w.must(w.queen("inbox", "1")); !strings.Contains(draft, "area billing: Invoices [setup: echo made ready] [teardown: echo still busy; exit 1]") {
+		t.Errorf("the item is:\n%s", draft)
+	}
+	w.must(w.queen("answer", "1", "accept"))
+	w.must(w.queen("close", first.Directive))
+
+	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--worktree", "--json", "Change it."))), &second); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(w.home, "directives", second.Directive, "record.md")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if got, _ := os.ReadFile(record); strings.Contains(string(got), "in "+second.Dir+": exit status 0.\n\nmade ready") {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the setup command did not run in the new worktree; the record:\n%s", got)
+		}
+	}
+	if out, err := w.queen("close", second.Directive).CombinedOutput(); err == nil || !strings.Contains(string(out), "still busy") ||
+		!strings.Contains(string(out), "borg close --no-teardown "+second.Directive) {
+		t.Errorf("a close whose teardown command fails printed %q, %v", out, err)
+	}
+	if _, err := os.Stat(second.Dir); err != nil {
+		t.Fatalf("the worktree is gone after a close that was refused: %v", err)
+	}
+	if out := w.must(w.queen("close", "--no-teardown", second.Directive)); !strings.Contains(out, "1 worktrees removed") {
+		t.Errorf("close --no-teardown printed %q", out)
 	}
 }

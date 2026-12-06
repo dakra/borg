@@ -50,7 +50,9 @@ For the Queen:
                                approval is accepted only while it shows the
                                draft that borg inbox N --json gave that seal
   borg close DIRECTIVE         close a directive: its drones end and its
-                               worktrees are removed
+                               worktrees are removed, each after the teardown
+                               command of its area; --no-teardown removes them
+                               without it
   borg grant DIRECTIVE [GRANT…] [--revoke GRANT]…
                                show or change what is done without asking you:
                                commit, land, push, pr, "run:COMMAND LINE"

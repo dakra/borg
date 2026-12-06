@@ -50,6 +50,8 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Asked before the record is read, which holds how a setup ended.
+	waitForSetup := s.setupNotice(d.ID)
 	words, err := s.Home.Words(d.ID)
 	if err != nil {
 		return "", err
@@ -79,6 +81,9 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	}
 	if drone.Predecessor != "" {
 		fmt.Fprintf(&b, "You take this directive over from %s. The record below is where its work stands; carry on from there.\n", drone.Predecessor)
+	}
+	if waitForSetup != "" {
+		b.WriteString("\n" + waitForSetup)
 	}
 	b.WriteString("\n" + terms +
 		"Your session is your body. A hand over gives the directive a fresh body: another drone, which has none of your conversation.\n")
@@ -121,7 +126,8 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"Look at the directory first. Give the area a short name, one line that says what it holds, its directory, " +
 			"and the rules the next drone there needs and cannot see at once, such as how to build and test, and which workspace suits it. " +
 			"Of several projects, each gets an area of its own. An area that exists is changed the same way: what you name replaces what is there. " +
-			"Suggest a standing grant with `--grant` only where she asked for one or the work plainly needs it, and say why with `--why`. " +
+			"Suggest a standing grant with `--grant`, or a command for the area's worktrees with `--setup` and `--teardown`, " +
+			"only where she asked for one or the work plainly needs it, and say why with `--why`. " +
 			"She sees the exact file in her inbox, and the vinculum writes it when she accepts. Never write an area's file yourself.\n")
 	}
 	b.WriteString(s.runsBrief(drone, d, len(areas) > 0))
@@ -157,8 +163,12 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"    borg settle N                close your question N, when she answered it here\n")
 	}
 	if fromQueen || len(areas) > 0 {
-		b.WriteString(`    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]… [RULES]
-                                 propose an area to the Queen, or a change to one
+		b.WriteString(`    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]…
+             [--setup LINE] [--teardown LINE] [RULES]
+                                 propose an area to the Queen, or a change to one;
+                                 --setup is a command line that is run in each new
+                                 worktree of its projects, --teardown one that is
+                                 run there before the worktree is removed
 `)
 	}
 	if len(areas) > 0 {
@@ -194,6 +204,9 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			}
 			if line := reachLine(area.Reach); line != "" {
 				b.WriteString(line + "\n")
+			}
+			if commands := worktreeCommands(area); commands != "" {
+				b.WriteString(commands + "\n")
 			}
 			b.WriteString("What it knows: " + s.known(area))
 		}

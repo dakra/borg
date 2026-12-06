@@ -30,17 +30,22 @@ func (s *Server) closeDirective(ctx context.Context, c caller, req api.CloseRequ
 			return api.Text{}, errorf(http.StatusForbidden,
 				"%s is not a directive you requested: you close your own requests, and the Queen closes yours", d.ID)
 		}
+		if req.NoTeardown {
+			return api.Text{}, errorf(http.StatusForbidden,
+				"removing a worktree without the teardown command of its area is the Queen's: `borg close --no-teardown %s`", d.ID)
+		}
 		by = c.drone.Designation
 	} else if err := c.queen(); err != nil {
 		return api.Text{}, err
 	}
-	return s.closeTree(ctx, d.ID, by, nil, "")
+	return s.closeTree(ctx, d.ID, by, nil, "", req.NoTeardown)
 }
 
 // closeTree closes a directive and everything requested under it, when all
 // of it can be torn down. result is the item of the directive's result when
-// the Queen closes by accepting it, with her answer.
-func (s *Server) closeTree(ctx context.Context, id, by string, result *store.Item, answer string) (api.Text, error) {
+// the Queen closes by accepting it, with her answer. noTeardown removes the
+// worktrees without the teardown commands of their areas.
+func (s *Server) closeTree(ctx context.Context, id, by string, result *store.Item, answer string, noTeardown bool) (api.Text, error) {
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
 	d, err := s.Home.Directive(id)
@@ -57,7 +62,7 @@ func (s *Server) closeTree(ctx context.Context, id, by string, result *store.Ite
 	if result != nil && !s.closeItem(*result, store.VerdictAccepted, answer) {
 		return api.Text{}, errorf(http.StatusConflict, "item %d is closed", result.ID)
 	}
-	text, err := s.teardown(ctx, tree, by)
+	text, err := s.teardown(ctx, tree, by, noTeardown)
 	if err != nil && result != nil {
 		err = fmt.Errorf("the result is accepted, but closing did not get through; `borg close %s` tries again: %w", d.ID, err)
 	}
@@ -66,8 +71,8 @@ func (s *Server) closeTree(ctx context.Context, id, by string, result *store.Ite
 
 // closable returns a directive and everything requested under it that is not
 // closed yet, the deepest first, when all of it can be torn down: no request
-// under it is still at work, no approval waits for the Queen, and every
-// worktree's work has landed.
+// under it is still at work, no approval waits for the Queen, no worktree is
+// still being set up, and every worktree's work has landed.
 func (s *Server) closable(d home.Directive) ([]home.Directive, error) {
 	all, err := s.Home.Directives()
 	if err != nil {
@@ -104,6 +109,13 @@ func (s *Server) closable(d home.Directive) ([]home.Directive, error) {
 				return nil, errorf(http.StatusConflict,
 					"item %d of %s waits for the Queen's answer (%s): it is accepted or refused first", i.ID, x.ID, i.Title)
 			}
+		}
+		s.setupMu.Lock()
+		_, settingUp := s.settingUp[x.ID]
+		s.setupMu.Unlock()
+		if settingUp {
+			return nil, errorf(http.StatusConflict,
+				"the setup command of the area %s still runs in the worktree of %s: close it when that has ended", x.Area, x.ID)
 		}
 		if err := s.landed(x); err != nil {
 			return nil, err
@@ -172,9 +184,10 @@ func (s *Server) landed(d home.Directive) error {
 }
 
 // teardown closes directives in the order given: it ends their drones,
-// removes their worktrees and branches, and closes what is left of them in
-// the inbox. It runs with s.bodies held, after closable.
-func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string) (api.Text, error) {
+// removes their worktrees and branches, each after the teardown command of
+// its area unless noTeardown is set, and closes what is left of them in the
+// inbox. It runs with s.bodies held, after closable.
+func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string, noTeardown bool) (api.Text, error) {
 	// A drone whose tab is closed already no longer runs.
 	if err := s.reconcile(ctx); err != nil {
 		s.logf("reconcile: %v", err)
@@ -198,6 +211,11 @@ func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string)
 			ended++
 		}
 		if d.Branch != "" && d.From != "" {
+			if !noTeardown {
+				if err := s.tearDown(d); err != nil {
+					return api.Text{}, fmt.Errorf("%s is not closed: %w", d.ID, err)
+				}
+			}
 			gone, err := s.site(d.Host).removeWorktree(d)
 			if err != nil {
 				return api.Text{}, fmt.Errorf("%s is not closed: %w", d.ID, err)

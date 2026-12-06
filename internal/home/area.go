@@ -34,6 +34,12 @@ type Area struct {
 	// in, given like a project; empty for .borg/worktrees inside the
 	// project.
 	Worktrees string `toml:"worktrees,omitempty"`
+	// Setup is a command line the vinculum runs in each new worktree that
+	// is taken from a project of the area for one of its directives, where
+	// the project lies in the worktree, and Teardown one it runs there
+	// before it removes the worktree; empty for none.
+	Setup    string `toml:"setup,omitempty"`
+	Teardown string `toml:"teardown,omitempty"`
 	// Grants are the lasting actions the vinculum performs for the area's
 	// drones without asking the Queen, written as on a directive.
 	Grants []string `toml:"grants,omitempty"`
@@ -62,8 +68,8 @@ type Reach struct {
 // AreaDraft returns the area.md a proposal would leave, and the one that is
 // there now: "" for an area that does not exist yet. Of an area that exists
 // the proposal replaces what it names, which is its description, its
-// projects with their machine, its grants and its rules. Everything else in
-// the file stays.
+// projects with their machine, the commands for its worktrees, its grants
+// and its rules. Everything else in the file stays.
 func (h *Home) AreaDraft(p Area) (was, now string, err error) {
 	if p.Name == "" || Slug(p.Name) != p.Name {
 		return "", "", fmt.Errorf("area name %q: %w", p.Name, ErrBadName)
@@ -90,6 +96,12 @@ func (h *Home) AreaDraft(p Area) (was, now string, err error) {
 	}
 	if len(p.Projects) > 0 {
 		a.Projects, a.Host = p.Projects, p.Host
+	}
+	if p.Setup != "" {
+		a.Setup = p.Setup
+	}
+	if p.Teardown != "" {
+		a.Teardown = p.Teardown
 	}
 	if len(p.Grants) > 0 {
 		a.Grants = p.Grants

@@ -147,6 +147,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 			return api.Started{}, err
 		}
 		d = updated
+		s.setUp(d, area)
 	}
 
 	drone, err := s.startDirectiveBody(ctx, d, runs, "", c.block)

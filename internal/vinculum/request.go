@@ -189,6 +189,11 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 	if err != nil {
 		return fail(err)
 	}
+	// Only now: the worktree of a request whose drone did not start is
+	// taken back.
+	if child.Branch != "" {
+		s.setUp(child, area)
+	}
 	return api.Started{
 		Directive:  child.ID,
 		Drone:      drone.Designation,
@@ -422,6 +427,9 @@ func (s *Server) area(ctx context.Context, c caller, req api.AreaRequest) (api.T
 	fmt.Fprintf(&b, "# Area %s\n\n%s\n", a.Name, a.Description)
 	if len(a.Projects) > 0 {
 		fmt.Fprintf(&b, "\nProjects: %s\n", strings.Join(a.Projects, ", "))
+	}
+	if commands := worktreeCommands(a); commands != "" {
+		b.WriteString("\n" + commands)
 	}
 	if a.Body != "" {
 		fmt.Fprintf(&b, "\n%s\n", a.Body)

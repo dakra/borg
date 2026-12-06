@@ -48,12 +48,15 @@ type action struct {
 	Command string `json:"command,omitempty"` // run
 
 	// For area: the name of the area that is proposed or changed, its one
-	// line, the directories it covers and its standing grants. Body holds
-	// its rules. Of an area that exists, what is empty stays as it is.
+	// line, the directories it covers, its standing grants and the commands
+	// for its worktrees. Body holds its rules. Of an area that exists, what
+	// is empty stays as it is.
 	Area        string   `json:"area,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Projects    []string `json:"projects,omitempty"`
 	Grants      []string `json:"grants,omitempty"`
+	Setup       string   `json:"setup,omitempty"`
+	Teardown    string   `json:"teardown,omitempty"`
 	Proposer    string   `json:"proposer,omitempty"` // the drone that proposed it
 	// The area.md that the draft showed, and whether the area was there.
 	content string
@@ -75,7 +78,10 @@ var notAreas = []string{"drone", "queen", "asker", vinculumName, "add"}
 
 // area returns the area an action proposes.
 func (a action) area() home.Area {
-	area := home.Area{Name: a.Area, Description: a.Description, Projects: a.Projects, Grants: a.Grants, Body: a.Body}
+	area := home.Area{
+		Name: a.Area, Description: a.Description, Projects: a.Projects, Grants: a.Grants,
+		Setup: a.Setup, Teardown: a.Teardown, Body: a.Body,
+	}
 	if len(a.Projects) > 0 {
 		area.Host = a.Host
 	}
@@ -340,6 +346,7 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 
 	case actArea:
 		a.Area, a.Description, a.Body = strings.TrimSpace(req.Area), firstLine(req.Description, 200), strings.TrimSpace(req.Body)
+		a.Setup, a.Teardown = strings.TrimSpace(req.Setup), strings.TrimSpace(req.Teardown)
 		a.Proposer = drone.Designation
 		switch {
 		case a.Area == "" || home.Slug(a.Area) != a.Area:
@@ -455,12 +462,21 @@ func (s *Server) prepare(a *action) (title, draft string, err error) {
 			return "", "", errorf(http.StatusConflict, "the area %s is as you propose it already", a.Area)
 		}
 		a.Seal, a.content, a.exists = seal(a.Area, was, now), now, was != ""
-		// Grants are authority, so they are named apart from the file.
+		// Grants and the commands for worktrees are authority, so they
+		// are named apart from the file.
 		gives, marked := "", ""
 		if len(a.Grants) > 0 {
 			gives = fmt.Sprintf("\nWith this the area's drones hold these grants: %s. What a grant covers is done for them without asking you.\n",
 				strings.Join(a.Grants, ", "))
 			marked = " [grants: " + strings.Join(a.Grants, ", ") + "]"
+		}
+		if a.Setup != "" {
+			gives += fmt.Sprintf("\nWith this `%s` is run as you in each new worktree of the area's projects, without asking you.\n", a.Setup)
+			marked += " [setup: " + a.Setup + "]"
+		}
+		if a.Teardown != "" {
+			gives += fmt.Sprintf("\nWith this `%s` is run as you in each worktree of the area's projects before it is removed, without asking you.\n", a.Teardown)
+			marked += " [teardown: " + a.Teardown + "]"
 		}
 		if !a.exists {
 			return "area " + a.Area + ": " + firstLine(a.Description, 60) + marked,
@@ -469,6 +485,7 @@ func (s *Server) prepare(a *action) (title, draft string, err error) {
 		var parts []string
 		for part, named := range map[string]bool{
 			"description": a.Description != "", "projects": len(a.Projects) > 0, "grants": len(a.Grants) > 0, "rules": a.Body != "",
+			"setup": a.Setup != "", "teardown": a.Teardown != "",
 		} {
 			if named {
 				parts = append(parts, part)
@@ -681,7 +698,8 @@ func (m site) pushDraft(a *action) (string, string, error) {
 // seal stands for. It returns what came of it, for the drone that asked.
 func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 	if a.Kind == policy.Run {
-		return s.run(*a)
+		outcome, _, err := s.run(a.Host, a.Dir, a.Command, 0)
+		return outcome, err
 	}
 	// One change to a repository at a time.
 	s.acting.Lock()
@@ -784,20 +802,25 @@ const (
 	recordKeep = 2000
 )
 
-// run runs one command line on the machine the action names, as the account
-// the vinculum's link runs as there: on her own machine, as the Queen.
-func (s *Server) run(a action) (string, error) {
-	limit := s.RunTimeout
+// run runs one command line in a directory of a machine, as the account the
+// vinculum's link runs as there: on her own machine, as the Queen. A command
+// that has not ended after limit is stopped; after RunTimeout when limit is
+// zero. It returns what came of it, and whether the command ended with
+// success.
+func (s *Server) run(host, dir, line string, limit time.Duration) (outcome string, ok bool, err error) {
+	if limit <= 0 {
+		limit = s.RunTimeout
+	}
 	if limit <= 0 {
 		limit = 30 * time.Minute
 	}
 	// A command that is stopped takes what it started with it.
-	res, err := s.site(a.Host).do(machine.Op{
-		Kind: machine.Run, Dir: a.Dir, Argv: []string{"sh", "-c", a.Command},
+	res, err := s.site(host).do(machine.Op{
+		Kind: machine.Run, Dir: dir, Argv: []string{"sh", "-c", line},
 		Merged: true, Group: true, Keep: runKeep, Timeout: limit,
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	ended := "exit status 0"
 	switch {
@@ -810,7 +833,7 @@ func (s *Server) run(a action) (string, error) {
 	if res.Cut {
 		text = "…\n" + text
 	}
-	return fmt.Sprintf("Ran `%s` in %s: %s.\n\n%s", a.Command, on(a.Host, a.Dir), ended, strings.TrimRight(text, "\n")), nil
+	return fmt.Sprintf("Ran `%s` in %s: %s.\n\n%s", line, on(host, dir), ended, strings.TrimRight(text, "\n")), res.Status == "", nil
 }
 
 // performThen performs an action on its own and waits up to wait for it.
@@ -862,15 +885,21 @@ func outcomeText(outcome string, err error) string {
 	return outcome
 }
 
+// kept cuts what came of an action to what goes into a record: its first
+// line and its end.
+func kept(came string) string {
+	runes := []rune(came)
+	if len(runes) <= recordKeep {
+		return came
+	}
+	head, _, _ := strings.Cut(came, "\n")
+	return head + "\n\n…\n" + string(runes[len(runes)-recordKeep:])
+}
+
 // recordAction writes a lasting action a drone asked for into the
 // directive's record: how it was decided, and what came of it.
 func (s *Server) recordAction(directive, drone, title, how, outcome string, err error) {
-	came := outcomeText(outcome, err)
-	if runes := []rune(came); len(runes) > recordKeep {
-		head, _, _ := strings.Cut(came, "\n")
-		came = head + "\n\n…\n" + string(runes[len(runes)-recordKeep:])
-	}
-	text := fmt.Sprintf("%s asked: %s. %s\n\n%s", drone, title, how, came)
+	text := fmt.Sprintf("%s asked: %s. %s\n\n%s", drone, title, how, kept(outcomeText(outcome, err)))
 	if err := s.Home.AppendRecord(directive, "vinculum", "action", text, s.now()); err != nil {
 		s.logf("record the action for %s: %v", directive, err)
 	}

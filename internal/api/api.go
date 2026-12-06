@@ -160,13 +160,16 @@ type ActRequest struct {
 	Dir       string   `json:"dir,omitempty"`       // run: where; the drone's directory when empty
 
 	// For area: the name of the area that is proposed or changed, its one
-	// line, the directories it covers as absolute paths, and its standing
-	// grants. Body holds its rules. Of an area that exists, what is left
-	// empty stays as it is.
+	// line, the directories it covers as absolute paths, its standing
+	// grants, and the command lines that are run in a new worktree of its
+	// projects and before one is removed. Body holds its rules. Of an area
+	// that exists, what is left empty stays as it is.
 	Area        string   `json:"area,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Projects    []string `json:"projects,omitempty"`
 	Grants      []string `json:"grants,omitempty"`
+	Setup       string   `json:"setup,omitempty"`
+	Teardown    string   `json:"teardown,omitempty"`
 }
 
 // CubeRequest asks for a cube's settings, and changes its directory when
@@ -248,6 +251,9 @@ type SettleRequest struct {
 // CloseRequest closes a directive: its drones end and its worktrees go.
 type CloseRequest struct {
 	Directive string `json:"directive"`
+	// NoTeardown lets the Queen remove the worktrees without their areas'
+	// teardown commands.
+	NoTeardown bool `json:"no_teardown,omitempty"`
 }
 
 // GrantRequest shows or changes the grants of a directive the Queen started.
