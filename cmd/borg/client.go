@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -107,24 +108,24 @@ func (c *client) up() bool {
 }
 
 // waitUp waits until the vinculum answers. exited, when not nil, reports
-// that the vinculum this command started has ended; another command's may
+// why the vinculum this command started has ended; another command's may
 // still come up, so the wait goes on for a moment.
 func (c *client) waitUp(wait time.Duration, exited <-chan error) error {
 	deadline := time.Now().Add(wait)
-	gone := false
+	var why error
 	for {
 		if c.up() {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			if gone {
-				return fmt.Errorf("the vinculum did not start; see %s", filepath.Join(filepath.Dir(c.socket), "vinculum.log"))
+			if why != nil {
+				return fmt.Errorf("the vinculum did not start: %w", why)
 			}
 			return fmt.Errorf("the vinculum at %s does not answer", c.socket)
 		}
 		select {
-		case <-exited:
-			gone, exited = true, nil
+		case why = <-exited:
+			exited = nil
 			if soon := time.Now().Add(2 * time.Second); soon.Before(deadline) {
 				deadline = soon
 			}
@@ -135,17 +136,23 @@ func (c *client) waitUp(wait time.Duration, exited <-chan error) error {
 
 // startVinculum starts a cube's vinculum as a process of its own that
 // outlives this command. Its output goes to vinculum.log in the cube's home.
-// The returned channel reports when that process ends.
+// The returned channel reports when that process ends, with the last error
+// in the log since its start, or else with where the log is.
 func startVinculum(cube, home string) (<-chan error, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	logFile, err := os.OpenFile(filepath.Join(home, "vinculum.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	log := filepath.Join(home, "vinculum.log")
+	logFile, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, err
 	}
 	defer logFile.Close()
+	before, err := logFile.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(self, "vinculum", "--cube", cube)
 	cmd.Dir = home
 	cmd.Env = queenEnv(os.Environ())
@@ -155,8 +162,28 @@ func startVinculum(cube, home string) (<-chan error, error) {
 		return nil, fmt.Errorf("start the vinculum: %w", err)
 	}
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	go func() {
+		cmd.Wait()
+		exited <- lastError(log, before)
+	}()
 	return exited, nil
+}
+
+// lastError returns the last error that a borg process printed to the file
+// at path, from the offset from on, or else an error that names the file.
+func lastError(path string, from int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	said, _ := io.ReadAll(io.NewSectionReader(f, from, 1<<20))
+	for _, line := range slices.Backward(strings.Split(string(said), "\n")) {
+		if why, ok := strings.CutPrefix(line, "borg: "); ok {
+			return errors.New(why)
+		}
+	}
+	return fmt.Errorf("see %s", path)
 }
 
 // queenEnv returns an environment without what marks a drone's terminal, so

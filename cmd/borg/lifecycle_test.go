@@ -143,6 +143,22 @@ func TestTwoCommandsStartOneVinculum(t *testing.T) {
 	}
 }
 
+func TestACommandSaysWhyTheVinculumDidNotStart(t *testing.T) {
+	w := newWorld(t)
+	// The log holds an error of an earlier start.
+	w.write(filepath.Join(w.home, "vinculum.log"), "borg: the vinculum of cube t already runs\n")
+	// The command runs where rex is not on PATH, as in an Emacs that was
+	// not started from a Rex terminal.
+	cmd := w.queen("ls")
+	cmd.Env = onPath(w.env, t.TempDir())
+	if out, err := cmd.CombinedOutput(); err == nil || string(out) != "borg: the vinculum did not start: the rex binary is not on PATH\n" {
+		t.Errorf("borg ls ended with %v and printed %q", err, out)
+	}
+	if w.running() {
+		t.Error("a vinculum runs")
+	}
+}
+
 func TestStopThenACommandAtOnce(t *testing.T) {
 	w := newWorld(t)
 	w.must(w.queen("ls"))
