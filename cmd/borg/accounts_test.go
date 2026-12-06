@@ -31,14 +31,21 @@ func ownAccount(t *testing.T, name, vendor string) home.Subscription {
 
 // stand-ins for the harnesses, which answer the command that says whether
 // one is signed in. Claude Code is signed out in a config directory named
-// signed-out, Codex is signed in only in a config directory, and pi has
-// the models of Anthropic and the smallest one of OpenAI.
+// signed-out, Codex is signed in only in a config directory, and pi lists
+// the models of Anthropic and the smallest one of OpenAI, and for it and
+// the next one of OpenAI another whose name begins like it.
 var standIns = map[string]string{
 	"claude": `[ "$1 $2" = "auth status" ] && [ "${CLAUDE_CONFIG_DIR##*/}" != signed-out ]`,
 	"codex":  `[ "$1 $2" = "login status" ] && [ -n "$CODEX_HOME" ]`,
-	"pi": `[ "$1 $2 $3" = "auth check --model" ] || exit 2
-case "$4" in claude-*|gpt-6-luna) exit 0 ;; gpt-*) exit 1 ;; esac
-exit 2`,
+	"pi": `[ "$1" = "--list-models" ] || exit 2
+case "$2" in
+claude-*) set -- "$2" ;;
+gpt-6-luna | github-copilot/gpt-6-luna) set -- gpt-6-luna-decisions gpt-6-luna ;;
+gpt-6.1-terra) set -- gpt-6.1-terra-preview ;;
+*) echo "No models matching \"$2\"" && exit ;;
+esac
+echo "provider        model                 context  max-out  thinking  images"
+printf 'github-copilot  %s  1M  128K  yes  yes\n' "$@"`,
 }
 
 // standIn puts the stand-in for a harness in a directory. It adds each
@@ -114,9 +121,16 @@ func TestAHarnessSaysWhetherItIsSignedIn(t *testing.T) {
 	if state := says("pi", "google", ""); !state.signedOut() || len(state.out) != 3 {
 		t.Errorf("pi with the models of Google: %+v", state)
 	}
-	if got := called(); len(got) != 11 || got[0] != "pi auth check --model claude-haiku-5.5" {
+	if got := called(); len(got) != 11 || got[0] != "pi --list-models claude-haiku-5.5" {
 		t.Errorf("pi was asked with %q", got)
 	}
+	// A model is also listed by its provider and its name.
+	named := ownAccount(t, "pi", "openai")
+	named.Models = map[string]string{"s": "github-copilot/gpt-6-luna", "m": "openai/gpt-6-luna"}
+	if state := s.signedIn(named); !slices.Equal(state.in, []string{"github-copilot/gpt-6-luna"}) || !slices.Equal(state.out, []string{"openai/gpt-6-luna"}) {
+		t.Errorf("pi with models that name their provider: %+v", state)
+	}
+	called()
 	// agy has no command that says.
 	if state := says("agy", "", ""); state.said || state.signedIn() || state.signedOut() || state.String() != "does not say whether it is signed in" {
 		t.Errorf("agy: %+v", state)
@@ -209,7 +223,8 @@ func TestSetupAsks(t *testing.T) {
 	if err != nil || listed(plan) != "claude agy" || plan.directive != high || plan.request != high {
 		t.Errorf("with Enter four times the plan is %+v, %v", plan, err)
 	}
-	if want := "pi runs the models of several vendors. The vendor your drones use it for, of anthropic, google, openai, or skip to leave it out [skip]: " +
+	if want := "pi runs the models of several vendors: anthropic, google, openai.\n" +
+		"The vendors your drones use it for, the preferred one first, such as `openai anthropic`, or skip to leave pi out [skip]: " +
 		"The harnesses your drones run in, the preferred one first [claude agy]: " +
 		"A drone runs on a model of a size, of s, m, l, xl, at an effort, of low, medium, high, xhigh, max.\n" +
 		"Size and effort of a directive you start [l high]: Size and effort of a drone that a drone asks for [l high]: "; said != want {
@@ -222,7 +237,7 @@ func TestSetupAsks(t *testing.T) {
 		plan.directive != (home.At{Size: "xl", Effort: "xhigh"}) || plan.request != high {
 		t.Errorf("with all of it named the plan is %+v, %v", plan, err)
 	}
-	if !strings.Contains(said, "the preferred one first [claude agy pi]: ") || strings.Contains(said, "for these models") {
+	if !strings.Contains(said, "the preferred one first [claude agy pi]: ") || strings.Contains(said, "for the models of") {
 		t.Errorf("with a vendor named it asked %q", said)
 	}
 	// The file it makes reads as the plan.
@@ -233,6 +248,18 @@ func TestSetupAsks(t *testing.T) {
 	subs, err := home.ReadSubscriptions("", path)
 	if err != nil || !reflect.DeepEqual(subs.List, plan.list) || subs.Size != "xl" || subs.Effort != "xhigh" || subs.Request != high {
 		t.Errorf("the file reads as %+v, %v\n%s", subs, err, plan.file())
+	}
+
+	// Each of several vendors is a subscription, in the order she names
+	// them, at the place of the harness.
+	plan, said, err = asked(found, "openai, anthropic\npi claude\n\n\n")
+	var vendors []string
+	for _, sub := range plan.list {
+		vendors = append(vendors, sub.Name+" "+sub.Harness+" "+sub.Vendor)
+	}
+	if want := []string{"pi-openai pi openai", "pi-anthropic pi anthropic", "claude claude anthropic"}; err != nil || !slices.Equal(vendors, want) ||
+		plan.list[0].Models["l"] != "gpt-6.2-sol" || !strings.Contains(said, "  for the models of openai, pi does not say whether it is signed in\n") {
+		t.Errorf("with two vendors named the plan is %q, %v, after %q", vendors, err, said)
 	}
 
 	// What a drone runs on is the first subscription's model of the size,
@@ -265,12 +292,13 @@ func TestSetupAsks(t *testing.T) {
 	}
 
 	// An answer that cannot be is asked for again, with the reason.
-	plan, said, err = asked(found, "mistral\ngoogle\nvim\npi pi\ncodex\nhuge\nxl l\ns max\n\n")
+	plan, said, err = asked(found, "mistral\nopenai skip\n,\ngoogle google\nanthropic google\nvim\npi pi\ncodex\nhuge\nxl l\ns max\n\n")
 	if err != nil || listed(plan) != "codex" || plan.directive != (home.At{Size: "s", Effort: "max"}) || plan.request != (home.At{Size: "s", Effort: "high"}) {
 		t.Errorf("with answers that cannot be the plan is %+v, %v", plan, err)
 	}
 	for _, why := range []string{
-		`"mistral" is not one of anthropic, google, openai, skip`, "for these models, pi is not signed in",
+		`"mistral" is not one of anthropic, google, openai`, `"skip" is not one of anthropic, google, openai`,
+		"name at least one of anthropic, google, openai, or skip", "google is named twice", "for the models of google, pi is not signed in",
 		`"vim" is not one of claude, codex, agy, pi`, "pi is named twice",
 		"name a size, of s, m, l, xl, and an effort, of low, medium, high, xhigh, max, such as `xl xhigh`",
 	} {
@@ -280,6 +308,10 @@ func TestSetupAsks(t *testing.T) {
 	}
 	if n := strings.Count(said, "name a size, of"); n != 2 {
 		t.Errorf("it refused %d answers for the size and effort, want 2:\n%s", n, said)
+	}
+	// With a vendor it is signed out for, the harness is not offered.
+	if strings.Contains(said, "the preferred one first [claude agy pi]: ") {
+		t.Errorf("pi is offered with a vendor it is signed out for:\n%s", said)
 	}
 	// Where every harness is signed out, none is offered.
 	plan, said, err = asked(found[1:2], "\ncodex\n\n\n")
@@ -304,7 +336,7 @@ func TestSetupAsks(t *testing.T) {
 	}
 	// A harness that runs several vendors' models is not listed unasked.
 	if _, err := settleSetup([]onMachine{pi}, nil); err == nil ||
-		!strings.Contains(err.Error(), "there is no harness to list: pi is listed only with the vendor of its models, which `borg setup` asks for on a terminal") {
+		!strings.Contains(err.Error(), "there is no harness to list: pi is listed only with the vendors of its models, which `borg setup` asks for on a terminal") {
 		t.Errorf("without asking, with pi alone: %v", err)
 	}
 }

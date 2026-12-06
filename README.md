@@ -34,7 +34,7 @@ borg setup
 - the size and effort of a directive you start: `l high`;
 - the size and effort of a drone that a drone asks for: `l high`, or the directive's where that is lower.
 
-"Models" below says what a size and an effort are. pi runs the models of several vendors, so it is asked about first, and is listed only when you name the vendor you use it for. `--yes` takes the answers without asking.
+"Models" below says what a size and an effort are. pi runs the models of several vendors, so it is asked about first, and is listed only with the vendors you name for it, the preferred one first. With several it is listed once for each, as `pi-openai` and so on. `--yes` takes the answers without asking.
 
 When you have no cube and nothing is missing, it asks whether to make one, and goes on as `borg cube init` does below.
 

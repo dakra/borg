@@ -219,7 +219,8 @@ func lower(order []string, a, b string) string {
 // signed out, on its own account, and the size and effort that are built
 // in, with no more for a drone that a drone asks for than for a directive.
 // A harness that runs the models of several vendors is listed only with
-// the vendor she names.
+// the vendors she names, once for each, and counts as signed out when it
+// is for one of them.
 func settleSetup(found []onMachine, q *asker) (setupPlan, error) {
 	builtIn, err := home.ReadSubscriptions("", "")
 	if err != nil {
@@ -227,47 +228,70 @@ func settleSetup(found []onMachine, q *asker) (setupPlan, error) {
 	}
 	plan := setupPlan{directive: home.At{Size: builtIn.Size, Effort: builtIn.Effort}, request: builtIn.Request}
 
-	offered := map[string]home.Subscription{}
+	offered := map[string][]home.Subscription{}
 	var names, def, skipped []string
 	for _, h := range found {
 		if !h.installed || len(h.accounts) == 0 {
 			continue
 		}
-		acct := h.accounts[0]
+		accounts := h.accounts
 		if len(h.accounts) > 1 {
 			var vendors []string
 			for _, a := range h.accounts {
 				vendors = append(vendors, a.sub.Vendor)
 			}
-			question := fmt.Sprintf("%s runs the models of several vendors. The vendor your drones use it for, of %s, or skip to leave it out",
-				h.name, strings.Join(vendors, ", "))
-			vendor, err := q.settle(question, "skip", func(answer string) (string, error) {
-				if answer != "skip" && !slices.Contains(vendors, answer) {
-					return "", fmt.Errorf("%q is not one of %s, skip", answer, strings.Join(vendors, ", "))
+			if q != nil {
+				fmt.Fprintf(q.out, "%s runs the models of several vendors: %s.\n", h.name, strings.Join(vendors, ", "))
+			}
+			question := fmt.Sprintf("The vendors your drones use it for, the preferred one first, such as `%s %s`, or skip to leave %s out",
+				vendors[len(vendors)-1], vendors[0], h.name)
+			_, err := q.settle(question, "skip", func(answer string) (string, error) {
+				accounts = nil
+				if answer == "skip" {
+					return answer, nil
+				}
+				for _, vendor := range words(answer) {
+					i := slices.Index(vendors, vendor)
+					if i < 0 {
+						return "", fmt.Errorf("%q is not one of %s", vendor, strings.Join(vendors, ", "))
+					}
+					if slices.ContainsFunc(accounts, func(a account) bool { return a.sub.Vendor == vendor }) {
+						return "", fmt.Errorf("%s is named twice", vendor)
+					}
+					accounts = append(accounts, h.accounts[i])
+				}
+				if len(accounts) == 0 {
+					return "", fmt.Errorf("name at least one of %s, or skip", strings.Join(vendors, ", "))
 				}
 				return answer, nil
 			})
 			if err != nil {
 				return plan, err
 			}
-			if vendor == "skip" {
+			if len(accounts) == 0 {
 				skipped = append(skipped, h.name)
 				continue
 			}
-			acct = h.accounts[slices.Index(vendors, vendor)]
-			if !acct.state.signedIn() {
-				fmt.Fprintf(q.out, "  for these models, %s %s\n", h.name, acct.state)
-			}
 		}
-		offered[h.name] = acct.sub
+		signedOut := false
+		for _, a := range accounts {
+			if len(accounts) > 1 {
+				a.sub.Name += "-" + a.sub.Vendor
+			}
+			if len(h.accounts) > 1 && !a.state.signedIn() {
+				fmt.Fprintf(q.out, "  for the models of %s, %s %s\n", a.sub.Vendor, h.name, a.state)
+			}
+			offered[h.name] = append(offered[h.name], a.sub)
+			signedOut = signedOut || a.state.signedOut()
+		}
 		names = append(names, h.name)
-		if !acct.state.signedOut() {
+		if !signedOut {
 			def = append(def, h.name)
 		}
 	}
 	switch {
 	case len(names) == 0 && len(skipped) > 0:
-		return plan, fmt.Errorf("there is no harness to list: %s is listed only with the vendor of its models, which `borg setup` asks for on a terminal",
+		return plan, fmt.Errorf("there is no harness to list: %s is listed only with the vendors of its models, which `borg setup` asks for on a terminal",
 			strings.Join(skipped, ", "))
 	case len(names) == 0:
 		return plan, fmt.Errorf("there is no harness to list: a drone runs in one of %s, signed in", strings.Join(harness.Names, ", "))
@@ -291,7 +315,7 @@ func settleSetup(found []onMachine, q *asker) (setupPlan, error) {
 			}
 			plan.list = nil
 			for _, name := range list {
-				plan.list = append(plan.list, offered[name])
+				plan.list = append(plan.list, offered[name]...)
 			}
 			return answer, nil
 		})

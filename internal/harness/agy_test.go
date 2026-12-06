@@ -201,7 +201,7 @@ func TestAHarnessHasACommandThatSaysWhetherItIsSignedIn(t *testing.T) {
 	}
 	for name, command := range map[string][]string{
 		"claude": {"claude", "auth", "status"}, "codex": {"codex", "login", "status"},
-		"pi": {"pi", "auth", "check", "--model", "m"}, "agy": nil, "fake": nil,
+		"pi": {"/bin/sh", "-c", piLists, "pi", "m"}, "agy": nil, "fake": nil,
 	} {
 		if got := all[name].SignedIn("m"); !slices.Equal(got, command) {
 			t.Errorf("%s says whether it is signed in with %q, want %q", name, got, command)

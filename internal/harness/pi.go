@@ -21,10 +21,19 @@ func (Pi) NewSessionID() string { return uuid() }
 func (Pi) CanClone() bool       { return true }
 func (Pi) ConfigEnv() string    { return "PI_CODING_AGENT_DIR" }
 
-// pi signs in to each provider by itself, and is asked about the one that
-// serves the model.
+// piLists exits with 0 when pi lists the model $1, by its name alone or
+// with its provider's before it.
+const piLists = `pi --list-models "$1" | {
+	while read -r provider model rest; do
+		case "$1" in "$model" | "$provider/$model") exit 0 ;; esac
+	done
+	exit 1
+}`
+
+// pi signs in to each provider by itself, and lists the models of those it
+// is signed in to.
 func (Pi) SignedIn(model string) []string {
-	return []string{"pi", "auth", "check", "--model", model}
+	return []string{"/bin/sh", "-c", piLists, "pi", model}
 }
 
 const piExtension = `// Written by borg, which passes pi's events to its vinculum.
