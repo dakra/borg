@@ -422,7 +422,11 @@ func TestNewStartsADroneWithItsBrief(t *testing.T) {
 
 	var brief api.Text
 	c.must(started.RexBlock, "GET", "/v1/brief", nil, &brief)
-	for _, want := range []string{"drone-1", started.Directive, words, "borg note", "borg handover", "The record is empty."} {
+	for _, want := range []string{
+		"drone-1", started.Directive, words, "borg note", "borg handover", "The record is empty.",
+		"A cube is one set of directives, areas and drones, and the vinculum is its daemon",
+		"Your session is your body. A hand over gives the directive a fresh body: another drone, which has none of your conversation.",
+	} {
 		if !strings.Contains(brief.Text, want) {
 			t.Errorf("brief lacks %q:\n%s", want, brief.Text)
 		}

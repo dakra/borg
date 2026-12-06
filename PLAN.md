@@ -276,7 +276,7 @@ Otherwise they sit in a file under `harness/` in the cube's home, and the drone 
 
 Every body starts with the same one-line prompt: run `borg brief` and follow it.
 The session-start hook has by then told the body what borg is; without that, a body may take the brief for untrusted tool output and decline it.
-The brief is the vinculum's answer: how to use borg, one line per area, the directive's record, the assignment, and the shared-tree rules where they apply.
+The brief is the vinculum's answer: what borg's words mean, how to use borg, one line per area, the directive's record, the assignment, and the shared-tree rules where they apply.
 The same command serves a fresh body, a hand over and a drone after a compact.
 
 ### Delivery

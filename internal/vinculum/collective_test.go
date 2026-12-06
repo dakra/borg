@@ -826,7 +826,10 @@ func TestAQuestionToAnAreaGetsABodyOfItsOwn(t *testing.T) {
 	eventually(t, "the body is known by its block", func() bool { return c.rex.blockOf("alpha-2") != "" })
 	body := c.rex.blockOf("alpha-2")
 	brief := c.brief(body)
-	for _, want := range []string{"started to answer one question from drone-1", "Is the migration reversible?", "Alpha runs one migration at a time.", "borg reply TEXT", "Change no files"} {
+	for _, want := range []string{
+		"started to answer one question from drone-1", "A drone is one of those sessions",
+		"Is the migration reversible?", "Alpha runs one migration at a time.", "borg reply TEXT", "Change no files",
+	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the body's brief lacks %q:\n%s", want, brief)
 		}

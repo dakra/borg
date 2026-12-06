@@ -483,6 +483,7 @@ func TestAnAreaOverItsCapIsConsolidatedByOneBody(t *testing.T) {
 	brief := c.brief(body)
 	for _, want := range []string{
 		"started to consolidate what the area alpha knows",
+		"A drone is one of those sessions",
 		"Its entries take about 135 tokens, and the area may hold 100.",
 		"borg learn alpha --replaces ENTRY --replaces ENTRY --checked FILE TEXT",
 		"borg expire alpha ENTRY --why TEXT",

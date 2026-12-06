@@ -28,6 +28,13 @@ func standing(designation, source string) string {
 	return text
 }
 
+// terms says what borg's words mean. Every brief carries it.
+const terms = "Borg runs several agent sessions for one person, the Queen. A drone is one of those sessions, " +
+	"and a directive is a piece of work given to a drone. " +
+	"An area is a part of her work that drones address by name, such as a project, a service or a subject, " +
+	"with its rules and what drones learned there. " +
+	"A cube is one set of directives, areas and drones, and the vinculum is its daemon, the program that `borg` talks to.\n"
+
 func (s *Server) brief(ctx context.Context, c caller, _ struct{}) (api.Text, error) {
 	text, err := s.briefFor(*c.drone)
 	return api.Text{Text: text}, err
@@ -73,6 +80,8 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	if drone.Predecessor != "" {
 		fmt.Fprintf(&b, "You take this directive over from %s. The record below is where its work stands; carry on from there.\n", drone.Predecessor)
 	}
+	b.WriteString("\n" + terms +
+		"Your session is your body. A hand over gives the directive a fresh body: another drone, which has none of your conversation.\n")
 
 	b.WriteString("\n## How you work\n\n")
 	if fromQueen {
@@ -100,15 +109,15 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"the options, what you recommend, and what waits on the answer. Say it in your reply as well; she answers in either place.\n")
 	}
 	if len(areas) > 0 {
-		b.WriteString("- An area holds what is known of its domain. Read one with `borg area NAME` before you work on what it covers. " +
+		b.WriteString("- Read an area with `borg area NAME` before you work on what it covers. " +
 			"Before you report, enter what you found out that the next drone there will need and could not see from the code at once: " +
 			"`borg learn AREA --checked FILE TEXT`, one fact to an entry, checked against the committed file it is about. " +
 			"An entry marked UNVERIFIED cites a file that has changed: check it before you rely on it, " +
 			"and take a wrong one out with `borg expire AREA ENTRY --why TEXT`.\n")
 	}
 	if fromQueen {
-		b.WriteString("- An area is a part of the Queen's work that drones address by name: a project, a service, a subject. " +
-			"When she asks for one, or when work belongs to a directory that no area covers and will come up again, offer to propose it, and propose it with `borg act area`. " +
+		b.WriteString("- When the Queen asks for an area, or when work belongs to a directory that no area covers and will come up again, " +
+			"offer to propose it, and propose it with `borg act area`. " +
 			"Look at the directory first. Give the area a short name, one line that says what it holds, its directory, " +
 			"and the rules the next drone there needs and cannot see at once, such as how to build and test, and which workspace suits it. " +
 			"Of several projects, each gets an area of its own. An area that exists is changed the same way: what you name replaces what is there. " +
@@ -330,6 +339,7 @@ func (s *Server) questionBrief(drone store.Drone) (string, error) {
 		fmt.Fprintf(&b, "You are a clone of %s: you have its conversation up to now, and it goes on with its work. "+
 			"Do not continue that work.\n", drone.CloneOf)
 	}
+	b.WriteString("\n" + terms)
 	b.WriteString("\nAnswer from what you know and can read here. Change no files and start no other work.\n" +
 		"Give the answer with `borg reply TEXT`, then stop: this terminal closes after your reply.\n" +
 		"If you cannot answer, say so and why in that reply.\n")

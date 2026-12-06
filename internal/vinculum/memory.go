@@ -493,6 +493,7 @@ func (s *Server) consolidationBrief(drone store.Drone, area string) (string, err
 	fmt.Fprintf(&b, "You are %s, a drone in the cube %q, started to consolidate what the area %s knows.\n"+
 		"Its entries take about %d tokens, and the area may hold %d. Every drone that works in the area reads them all.\n",
 		drone.Designation, s.Cube, area, size, capOf(a))
+	b.WriteString("\n" + terms)
 	fmt.Fprintf(&b, `
 Bring the area under its cap, entry by entry:
 
