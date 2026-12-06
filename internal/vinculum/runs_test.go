@@ -691,6 +691,40 @@ func TestAReviewGoesToAnotherVendor(t *testing.T) {
 	}
 }
 
+func TestAModelThatIsNamedSpendsTheSubscriptionThatHasIt(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	c.subscriptions(`
+[[subscription]]
+name = "pi-openai"
+harness = "pi"
+vendor = "openai"
+
+[[subscription]]
+name = "pi-anthropic"
+harness = "pi"
+vendor = "anthropic"
+`)
+	named := c.new(api.NewRequest{Harness: "pi", Model: "claude-opus-5.5", Words: "named"})
+	if got := c.runsOn(named.Drone); got != "pi claude-opus-5.5 high pi-anthropic" {
+		t.Errorf("a directive on a model of the second subscription runs on %q", got)
+	}
+	// Its review goes to the other vendor.
+	review, code, why := c.requestAt(named.RexBlock, api.RequestRequest{Area: "alpha", Review: true, Size: "l"})
+	if code != http.StatusOK || c.runsOn(review.Drone) != "pi gpt-6.2-sol high pi-openai l" {
+		t.Errorf("its review answered %d %q and runs on %q", code, why, c.runsOn(review.Drone))
+	}
+	// A model that no subscription has spends the first one, and so does
+	// one whose subscription is exhausted.
+	if other := c.new(api.NewRequest{Harness: "pi", Model: "mai-code-2", Words: "other"}); c.runsOn(other.Drone) != "pi mai-code-2 high pi-openai" {
+		t.Errorf("a directive on a model that no subscription has runs on %q", c.runsOn(other.Drone))
+	}
+	c.mark("pi-anthropic", "exhausted", "")
+	if out := c.new(api.NewRequest{Harness: "pi", Model: "claude-opus-5.5", Words: "out"}); c.runsOn(out.Drone) != "pi claude-opus-5.5 high pi-openai" {
+		t.Errorf("with its subscription exhausted, a directive on a named model runs on %q", c.runsOn(out.Drone))
+	}
+}
+
 func TestAStrongerBodyTakesTheWorkOver(t *testing.T) {
 	c := newCube(t)
 	c.twoAreas()

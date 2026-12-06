@@ -154,22 +154,33 @@ func (s *Server) unusable(sub home.Subscription, exhausted map[string]time.Time)
 
 // named returns what a body runs on whose model was named outright: the
 // account of the first subscription of its harness that has quota left,
-// and the harness's own account where the list has none for it.
+// those that have the model for a size before the others, and the
+// harness's own account where the list has none for it.
 func (s *Server) named(subs home.Subscriptions, harnessName, model string) (run, error) {
 	exhausted, err := s.Store.Exhausted(s.now())
 	if err != nil {
 		return run{}, err
 	}
+	has := func(sub home.Subscription) bool {
+		for _, of := range sub.Models {
+			if of == model {
+				return true
+			}
+		}
+		return false
+	}
 	none := &noBody{Harness: harnessName}
-	for _, sub := range subs.List {
-		if sub.Harness != harnessName {
-			continue
+	for _, with := range []bool{true, false} {
+		for _, sub := range subs.List {
+			if sub.Harness != harnessName || has(sub) != with {
+				continue
+			}
+			if why := s.unusable(sub, exhausted); why != "" {
+				none.Why = append(none.Why, why)
+				continue
+			}
+			return run{Harness: harnessName, Model: model, Subscription: sub.Name, Config: sub.Config}, nil
 		}
-		if why := s.unusable(sub, exhausted); why != "" {
-			none.Why = append(none.Why, why)
-			continue
-		}
-		return run{Harness: harnessName, Model: model, Subscription: sub.Name, Config: sub.Config}, nil
 	}
 	if len(none.Why) > 0 {
 		return run{}, none
