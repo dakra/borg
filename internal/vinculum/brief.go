@@ -125,8 +125,10 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		b.WriteString("- A quick question to your asker goes to `borg ask asker`. The answer is printed, or arrives as mail when it takes long.\n")
 	}
 	if fromQueen {
-		b.WriteString("- A question only the Queen can settle goes to her inbox: `borg ask queen TEXT`. Write it to stand on its own: " +
-			"the options, what you recommend, and what waits on the answer. Say it in your reply as well; she answers in either place.\n")
+		b.WriteString("- A question only the Queen can settle goes to her inbox: `borg ask queen TEXT`. " +
+			"Its first line is its title there: one short line of plain words that says what you ask. " +
+			"Below it, write the question to stand on its own: the options, what you recommend, and what waits on the answer. " +
+			"Say it in your reply as well; she answers in either place.\n")
 	}
 	if len(areas) > 0 {
 		b.WriteString("- Read an area with `borg area NAME` before you work on what it covers. " +
@@ -149,7 +151,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
 	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
 	if fromQueen {
-		b.WriteString("- When the request is met, run `borg report` with the result and the evidence that it is met, and tell the Queen in your reply.\n")
+		b.WriteString("- When the request is met, run `borg report` with the result and the evidence that it is met. It goes to her inbox; tell her in your reply as well.\n")
 	} else {
 		fmt.Fprintf(&b, "- When the assignment is met, run `borg report` with the result and the evidence that it is met. It goes to %s. Then end your turn.\n", d.Asker)
 	}
@@ -206,7 +208,8 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	} else if !fromQueen {
 		b.WriteString("    borg ask asker TEXT          a quick question to your asker\n")
 	}
-	b.WriteString("\nLong text can come on standard input: `borg note <<'EOF' … EOF`.\n")
+	b.WriteString("\nWhat you send to the Queen's inbox, she reads as Markdown: write it as you write in this terminal, in short paragraphs, with a list where there are several things. " +
+		"Long text can come on standard input: `borg note <<'EOF' … EOF`; a quoted `--why` can span lines.\n")
 
 	if len(areas) > 0 {
 		b.WriteString("\n## Areas\n\n" + areaLines(areas))

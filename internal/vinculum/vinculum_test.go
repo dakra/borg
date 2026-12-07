@@ -427,6 +427,8 @@ func TestNewStartsADroneWithItsBrief(t *testing.T) {
 		"drone-1", started.Directive, words, "borg note", "borg handover", "The record is empty.",
 		"A cube is one set of directives, areas and drones, and the vinculum is its daemon",
 		"Your session is your body. A hand over gives the directive a fresh body: another drone, which has none of your conversation.",
+		"What you send to the Queen's inbox, she reads as Markdown",
+		"Its first line is its title there: one short line of plain words",
 	} {
 		if !strings.Contains(brief.Text, want) {
 			t.Errorf("brief lacks %q:\n%s", want, brief.Text)
