@@ -350,7 +350,7 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 		a.Proposer = drone.Designation
 		switch {
 		case a.Area == "" || home.Slug(a.Area) != a.Area:
-			return a, errorf(http.StatusBadRequest, "name the area in lower-case words joined by hyphens")
+			return a, errorf(http.StatusBadRequest, "name the area in up to five lower-case words joined by hyphens, in no more than 48 bytes")
 		case slices.Contains(notAreas, a.Area):
 			return a, errorf(http.StatusBadRequest, "%q names something else in a cube: choose another name", a.Area)
 		}

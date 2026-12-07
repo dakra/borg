@@ -31,7 +31,8 @@ type At struct {
 // directory, and last from what is built in. `borg setup` writes the file
 // in the config directory and `borg cube init` a cube's, and the Queen
 // changes both by hand. Only the file in the config directory defines
-// subscriptions: it is the catalogue, and a cube names those it uses.
+// subscriptions and APIs: it is the catalogue, and a cube names those it
+// uses.
 type Subscriptions struct {
 	// Size and Effort are those of a directive the Queen starts.
 	Size   string `toml:"size"`
@@ -49,6 +50,23 @@ type Subscriptions struct {
 	// Catalogue holds every subscription that is defined, in the order of
 	// its file, also those that Use leaves out.
 	Catalogue []Subscription `toml:"-"`
+	// Namer names the API whose model names a directive that the Queen
+	// starts without a name: nil where the file does not say, and empty
+	// for none, which leaves the name to the directive's first words.
+	Namer *string `toml:"namer"`
+	// APIs holds the APIs that are defined.
+	APIs []API `toml:"api"`
+}
+
+// API is one account with the API of a model.
+type API struct {
+	Name string `toml:"name"`
+	// URL is the endpoint its requests go to, which takes those of
+	// Anthropic's Messages API; empty for Anthropic's own.
+	URL   string `toml:"url"`
+	Model string `toml:"model"`
+	// Key is the account's API key; empty for a server that asks for none.
+	Key string `toml:"key"`
 }
 
 // Subscription is one account with one harness.
@@ -130,7 +148,9 @@ func (h *Home) Subscriptions(shared string) (Subscriptions, error) {
 // ReadSubscriptions reads what drones run on from a cube's file, then from
 // the shared one, then from what is built in. The subscriptions are those
 // that the shared file defines, else the built-in one, and of them those
-// that the first file with a use names.
+// that the first file with a use names. The APIs are those that the shared
+// file defines, and the namer is the one that the first file with a namer
+// names.
 func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 	s, meta, err := decode(cube)
 	if err != nil {
@@ -141,6 +161,11 @@ func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 		return s, fmt.Errorf("%s: the block of the subscription %s belongs in %s, and a cube names the subscriptions it uses with use = [%q]",
 			cube, name, shared, name)
 	}
+	if len(s.APIs) > 0 {
+		name := s.APIs[0].Name
+		return s, fmt.Errorf("%s: the block of the api %s belongs in %s, and a cube names the one that names its directives with namer = %q",
+			cube, name, shared, name)
+	}
 	if err := s.verify(cube, meta); err != nil {
 		return s, err
 	}
@@ -148,12 +173,18 @@ func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 	if err != nil {
 		return s, err
 	}
-	of := cube
+	of, namerOf := cube, cube
 	if s.Use == nil {
 		of = shared
 	}
+	if s.Namer == nil {
+		namerOf = shared
+	}
 	s.fill(file)
 	s.fill(builtIn())
+	if _, ok := s.NamerAPI(); !ok && s.Namer != nil && *s.Namer != "" {
+		return s, fmt.Errorf("%s: namer names %s, and %s defines no api of that name", namerOf, *s.Namer, shared)
+	}
 	s.Catalogue = s.List
 	if s.Use == nil {
 		return s, nil
@@ -227,6 +258,12 @@ func (s *Subscriptions) fill(from Subscriptions) {
 	if len(s.List) == 0 {
 		s.List = from.List
 	}
+	if s.Namer == nil {
+		s.Namer = from.Namer
+	}
+	if len(s.APIs) == 0 {
+		s.APIs = from.APIs
+	}
 }
 
 // check reports what is wrong with a file, and completes its subscriptions.
@@ -260,6 +297,17 @@ func (s *Subscriptions) check() error {
 		}
 		if err := sub.check(); err != nil {
 			return fmt.Errorf("the subscription %s %w", sub.Name, err)
+		}
+	}
+	for i, a := range s.APIs {
+		if a.Name == "" || Slug(a.Name) != a.Name {
+			return fmt.Errorf("the api name %q is not lower-case words joined by hyphens", a.Name)
+		}
+		if slices.ContainsFunc(s.APIs[:i], func(other API) bool { return other.Name == a.Name }) {
+			return fmt.Errorf("the api %s is named twice", a.Name)
+		}
+		if a.Model == "" {
+			return fmt.Errorf("the api %s names no model", a.Name)
 		}
 	}
 	return nil
@@ -305,6 +353,19 @@ func (sub *Subscription) check() error {
 // Harness returns the harness of a drone for which none is named: that of
 // the first subscription.
 func (s Subscriptions) Harness() string { return s.List[0].Harness }
+
+// NamerAPI returns the API whose model names a directive that the Queen
+// starts without a name, and whether there is one.
+func (s Subscriptions) NamerAPI() (API, bool) {
+	if s.Namer == nil {
+		return API{}, false
+	}
+	i := slices.IndexFunc(s.APIs, func(a API) bool { return a.Name == *s.Namer })
+	if i < 0 {
+		return API{}, false
+	}
+	return s.APIs[i], true
+}
 
 // Find returns the subscription with the given name.
 func (s Subscriptions) Find(name string) (Subscription, bool) {

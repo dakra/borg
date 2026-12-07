@@ -98,6 +98,9 @@ func printStarted(e *env, started api.Started, asJSON bool) error {
 		where += " on " + started.Host
 	}
 	fmt.Fprintf(e.stdout, "%s started for %s in %s\n", started.Drone, started.Directive, where)
+	if started.Text != "" {
+		fmt.Fprintln(e.stdout, started.Text)
+	}
 	return nil
 }
 

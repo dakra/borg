@@ -214,6 +214,100 @@ harness = "claude"
 	}
 }
 
+func TestTheNamerIsTheAPITheFirstFileNames(t *testing.T) {
+	dir := t.TempDir()
+	h, err := Create(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(t.TempDir(), SubscriptionsFile)
+	own := filepath.Join(dir, SubscriptionsFile)
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	namer := func() string {
+		t.Helper()
+		s, err := h.Subscriptions(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		by, ok := s.NamerAPI()
+		if !ok {
+			return "none"
+		}
+		return by.Name + " " + by.URL + " " + by.Model + " " + by.Key
+	}
+	const apis = `
+[[api]]
+name = "haiku"
+model = "claude-haiku-5-5"
+key = "sk-one"
+
+[[api]]
+name = "local"
+url = "http://localhost:11434/v1/messages"
+model = "gemma"
+`
+
+	// Without a namer, a directive is named by its first words.
+	if got := namer(); got != "none" {
+		t.Errorf("without a file the namer is %s", got)
+	}
+	write(shared, apis)
+	if got := namer(); got != "none" {
+		t.Errorf("with APIs and no namer, the namer is %s", got)
+	}
+
+	// The shared file's namer holds where the cube's file names none, and
+	// the cube's own holds where it names one, also none.
+	write(shared, "namer = \"haiku\"\n"+apis)
+	if got := namer(); got != "haiku  claude-haiku-5-5 sk-one" {
+		t.Errorf("the shared file's namer is %s", got)
+	}
+	write(own, "size = \"m\"\n")
+	if got := namer(); got != "haiku  claude-haiku-5-5 sk-one" {
+		t.Errorf("under a cube's file that names none, the namer is %s", got)
+	}
+	write(own, "namer = \"local\"\n")
+	if got := namer(); got != "local http://localhost:11434/v1/messages gemma " {
+		t.Errorf("the cube's namer is %s", got)
+	}
+	write(own, "namer = \"\"\n")
+	if got := namer(); got != "none" {
+		t.Errorf("a cube that names no namer has %s", got)
+	}
+
+	// A cube names an API and defines none.
+	for content, want := range map[string]string{
+		"namer = \"nope\"\n": own + ": namer names nope, and " + shared + " defines no api of that name",
+		"[[api]]\nname = \"mine\"\nmodel = \"x\"\nkey = \"sk-two\"\n": own + ": the block of the api mine belongs in " + shared +
+			", and a cube names the one that names its directives with namer = \"mine\"",
+	} {
+		write(own, content)
+		if _, err := h.Subscriptions(shared); err == nil || err.Error() != want {
+			t.Errorf("with %q in the cube's file, got %v", content, err)
+		}
+	}
+	if err := os.Remove(own); err != nil {
+		t.Fatal(err)
+	}
+	for want, content := range map[string]string{
+		shared + ": namer names nope, and " + shared + " defines no api of that name": "namer = \"nope\"\n" + apis,
+		"the api a names no model":                "[[api]]\nname = \"a\"",
+		"the api a is named twice":                "[[api]]\nname = \"a\"\nmodel = \"x\"\n[[api]]\nname = \"a\"\nmodel = \"y\"",
+		`the api name "My Key" is not lower-case`: "[[api]]\nname = \"My Key\"\nmodel = \"x\"",
+		`"api.token" is not a setting`:            "[[api]]\nname = \"a\"\nmodel = \"x\"\ntoken = \"t\"",
+	} {
+		write(shared, content)
+		if _, err := h.Subscriptions(shared); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want an error with %q, got %v", want, err)
+		}
+	}
+}
+
 // names returns the names of subscriptions, joined by spaces.
 func names(list []Subscription) string {
 	var of []string

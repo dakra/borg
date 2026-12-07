@@ -18,6 +18,7 @@ import (
 	"github.com/dakra/borg/internal/githook"
 	"github.com/dakra/borg/internal/harness"
 	"github.com/dakra/borg/internal/home"
+	"github.com/dakra/borg/internal/namer"
 	"github.com/dakra/borg/internal/rex"
 	"github.com/dakra/borg/internal/store"
 )
@@ -88,11 +89,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		return api.Started{}, errorf(http.StatusBadRequest, "unknown harness %q", runs.Harness)
 	}
 	words := strings.TrimSpace(req.Words)
-	name := req.Name
-	if name == "" {
-		name = home.Slug(words)
-	}
-	if name == "" {
+	if req.Name == "" && home.Slug(words) == "" {
 		return api.Started{}, errorf(http.StatusBadRequest, "give the directive a name or first words")
 	}
 	var tree worktree
@@ -110,6 +107,12 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	granted, err := grants(req.Grants)
 	if err != nil {
 		return api.Started{}, err
+	}
+	// The namer is asked last of what happens before the directive is
+	// made, and with no lock held: its answer can take a while.
+	name, unnamed := req.Name, ""
+	if name == "" {
+		name, unnamed = s.nameFor(ctx, subs, words)
 	}
 
 	s.bodies.Lock()
@@ -154,7 +157,32 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
-	return api.Started{Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock, Host: drone.Host, Dir: d.Dir}, nil
+	return api.Started{
+		Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock, Host: drone.Host, Dir: d.Dir,
+		Text: unnamed,
+	}, nil
+}
+
+// nameFor returns the name of a directive that the Queen starts with words
+// and without a name: the one that the model of the cube's namer gives it,
+// else its first words. unnamed says why a namer gave none.
+func (s *Server) nameFor(ctx context.Context, subs home.Subscriptions, words string) (name, unnamed string) {
+	first := home.Slug(words)
+	by, ok := subs.NamerAPI()
+	if !ok || first == "" {
+		return first, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.NamerWait, 10*time.Second))
+	defer cancel()
+	answer, err := namer.Name(ctx, by.URL, by.Model, by.Key, words)
+	if err == nil {
+		if name = home.Slug(answer); name != "" {
+			return name, ""
+		}
+		err = fmt.Errorf("%q holds no word", answer)
+	}
+	s.logf("the namer %s: %v", by.Name, err)
+	return first, fmt.Sprintf("It is named by its first words, as the namer %s gave no name: %v", by.Name, err)
 }
 
 // sessionFor picks the Rex session a directive's drone opens in. The drone

@@ -390,6 +390,9 @@ func TestSetup(t *testing.T) {
 		!strings.HasSuffix(out, "\nWhere nothing else is named, a directive runs on claude's opus at high, and a drone that a drone asks for on claude's opus at high.\n") {
 		t.Fatalf("borg setup printed, %v:\n%s", err, out)
 	}
+	if info, err := os.Stat(shared); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file, which can hold keys, has the mode %v, %v", info.Mode().Perm(), err)
+	}
 	written := read(shared)
 	if !strings.Contains(written, "size = \"l\"\neffort = \"high\"\n") || !strings.Contains(written, "[[subscription]]\nname = \"claude\"\nharness = \"claude\"\n") ||
 		strings.Count(written, "\n[[subscription]]") != 1 || !strings.Contains(written, "\n# defined and not used. Without it, all are used, in the order below.\n# use = [\"claude\"]\n\n") ||

@@ -2,10 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dakra/borg/internal/api"
@@ -71,15 +75,15 @@ models = { s = "" }
 
 	// The drone names a size and an effort, and what the budget does not
 	// allow is refused.
-	if out, err := w.droneIn(repo, "request", "alpha", "--workspace", "none", "--size", "m", "Look at it.").CombinedOutput(); err == nil ||
+	if out, err := w.droneIn(repo, "request", "alpha", "--workspace", "none", "--name", "look", "--size", "m", "Look at it.").CombinedOutput(); err == nil ||
 		!strings.Contains(string(out), "the budget of "+directive+" allows sizes up to s") {
 		t.Errorf("a request above the budget ended with %v: %s", err, out)
 	}
-	if out, err := w.droneIn(repo, "request", "alpha", "--workspace", "none", "-e", "high", "Look at it.").CombinedOutput(); err == nil ||
+	if out, err := w.droneIn(repo, "request", "alpha", "--workspace", "none", "-n", "look", "-e", "high", "Look at it.").CombinedOutput(); err == nil ||
 		!strings.Contains(string(out), "the budget of "+directive+" allows efforts up to low") {
 		t.Errorf("a request above the budget ended with %v: %s", err, out)
 	}
-	if out, err := w.droneIn(repo, "request", "alpha", "--workspace", "none", "--review", "Review it.").CombinedOutput(); err == nil ||
+	if out, err := w.droneIn(repo, "request", "alpha", "--workspace", "none", "--name", "review", "--review", "Review it.").CombinedOutput(); err == nil ||
 		!strings.Contains(string(out), "no body of another vendor than anthropic at the size s is left: max is anthropic's. Where a review by anthropic's own model will do, ask again without --review") {
 		t.Errorf("a review with no other vendor ended with %v: %s", err, out)
 	}
@@ -156,5 +160,36 @@ models = { s = "" }
 	w.must(w.queen("new", "--dir", repo, "--harness", "codex", "-e", "xhigh", "On Codex."))
 	if out := w.must(w.queen("ls")); !strings.Contains(out, "codex/gpt-6.1-terra xhigh (m, plus)") {
 		t.Errorf("with a harness alone, borg ls printed:\n%s", out)
+	}
+}
+
+func TestANewDirectiveIsNamedByTheNamer(t *testing.T) {
+	w := newWorld(t)
+	repo := w.project()
+	status, body := http.StatusOK, `{"content": [{"type": "text", "text": "count-the-lines"}], "stop_reason": "end_turn"}`
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		rw.WriteHeader(status)
+		io.WriteString(rw, body)
+	}))
+	defer server.Close()
+	w.write(filepath.Join(filepath.Dir(w.home), "config", "subscriptions.toml"),
+		"namer = \"haiku\"\n\n[[api]]\nname = \"haiku\"\nurl = \""+server.URL+"\"\nmodel = \"claude-haiku-5-5\"\nkey = \"sk-one\"\n")
+
+	named := regexp.MustCompile(`^drone-1 started for \d{4}-\d\d-\d\d-count-the-lines in \S+\n$`)
+	if out := w.must(w.queen("new", "--dir", repo, "How many lines does the file have?")); !named.MatchString(out) {
+		t.Errorf("borg new printed:\n%s", out)
+	}
+
+	// Where the namer gives no name, borg new says why.
+	mu.Lock()
+	status, body = http.StatusUnauthorized, `{"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}`
+	mu.Unlock()
+	first := regexp.MustCompile(`^drone-2 started for \d{4}-\d\d-\d\d-look-at-the-file in \S+\n` +
+		`It is named by its first words, as the namer haiku gave no name: 401 Unauthorized: invalid x-api-key\n$`)
+	if out := w.must(w.queen("new", "--dir", repo, "Look at the file.")); !first.MatchString(out) {
+		t.Errorf("with a namer that gives no name, borg new printed:\n%s", out)
 	}
 }

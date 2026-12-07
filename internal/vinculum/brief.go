@@ -97,14 +97,15 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	b.WriteString("- Keep the record current. After each decision, and whenever the state of the work changes, run `borg note`. " +
 		"A fresh body must be able to take the work over from the record alone.\n")
 	if len(areas) > 0 {
-		const request = "TEXT is all it knows, so name the goal, the files, and what is already done or ruled out. " +
+		const request = "NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. " +
+			"TEXT is all it knows, so name the goal, the files, and what is already done or ruled out. " +
 			"Its report arrives as mail; go on with other work meanwhile, or end your turn and you are woken."
 		if fromQueen {
 			own := ""
 			if d.Area != "" {
 				own = ", your own included"
 			}
-			b.WriteString("- You need not do all of the work yourself: `borg request AREA --workspace W TEXT` starts a drone in an area" + own + ". " +
+			b.WriteString("- You need not do all of the work yourself: `borg request AREA --workspace W --name NAME TEXT` starts a drone in an area" + own + ". " +
 				request + " A report is its drone's claim: check it before you pass it on to the Queen.\n" +
 				"- Reasons to hand work over: it belongs to another area; parts of it do not depend on each other and can run at once, " +
 				"a drone to each part; it is long enough to keep you from the Queen or to fill your context. " +
@@ -112,7 +113,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 				"Your harness's own subagents are part of you, with no record and no terminal the Queen can look into: " +
 				"they suit a search or a second look. Where the line runs is yours to judge.\n")
 		} else {
-			b.WriteString("- Work that belongs to another area goes to that area: `borg request AREA --workspace W TEXT` starts a drone there. " +
+			b.WriteString("- Work that belongs to another area goes to that area: `borg request AREA --workspace W --name NAME TEXT` starts a drone there. " +
 				request + "\n")
 		}
 		b.WriteString("- A quick question goes to `borg ask`: to an area, to a drone by its designation")
@@ -196,7 +197,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
                                  take an entry out that no longer holds
     borg search [--area AREA] WORD…
                                  look in earlier mail, records and transcripts
-    borg request AREA --workspace worktree|shared|none [--name NAME] [--dir DIR] TEXT
+    borg request AREA --workspace worktree|shared|none --name NAME [--dir DIR] TEXT
                                  hand work to an area: in a worktree of its own taken
                                  from your branch, in the tree as it is, or changing no
                                  files. Its drone works where you work, or in the area's

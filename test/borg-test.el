@@ -975,14 +975,20 @@ In full each carries a draft and a seal that name its ID."
       (should (equal shown '(("session:9" "block:9" nil))))
       (should-not (get-buffer "*borg-directive*"))
 
-      ;; A directory on another machine is passed on as it was named.
+      ;; A directory on another machine is passed on as it was named, and
+      ;; what borg has to say about the start is shown.
       (borg-test--write "new.out" '((directive . "d10") (drone . "drone-10") (host . "far")
                                     (dir . "/srv/~app")
-                                    (rex_session . "session:10") (rex_block . "block:10")))
+                                    (rex_session . "session:10") (rex_block . "block:10")
+                                    (text . "It is named by its first words.")))
       (borg-new-words '("--dir=/srv/~app" "--host=far"))
       (insert "Look around.")
-      (borg-words-send)
-      (borg-test--until (cdr shown))
+      (ert-with-message-capture said
+        (borg-words-send)
+        (borg-test--until (cdr shown))
+        (should (string-match-p
+                 "borg: drone-10 started for d10 in /srv/~app on far\nIt is named by its first words\\."
+                 said)))
       (should (equal (car (last (borg-test--calls "new")))
                      "new --dir=/srv/~app --host=far --json -"))
       (should (equal (car shown) '("session:10" "block:10" "far"))))))

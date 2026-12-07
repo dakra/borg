@@ -199,7 +199,7 @@ func cmdRequest(e *env, args []string) error {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: borg request AREA --workspace worktree|shared|none [--size SIZE] [--effort EFFORT] [--review] [--name NAME] [--dir DIR] TEXT")
+		return errors.New("usage: borg request AREA --workspace worktree|shared|none --name NAME [--size SIZE] [--effort EFFORT] [--review] [--dir DIR] TEXT")
 	}
 	text, err := textFrom(rest[1:], e.stdin)
 	if err != nil {

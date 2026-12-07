@@ -34,6 +34,7 @@ internal/home/        a cube's files and their git commits
 internal/rex/         every call to the `rex` binary
 internal/machine/     what the vinculum does on a machine: programs, files, and the far end of a link
 internal/harness/     one adapter per harness
+internal/namer/       every request to a model's API: the name of a directive
 internal/policy/      grants, the refuse list, marking
 internal/githook/     the git hooks that run for a drone
 lisp/borg.el          the Emacs client
@@ -55,7 +56,7 @@ Nothing is shared between cubes.
 - The Queen's commands name a cube or use the default one. Her config directory, `~/.config/borg` unless `BORG_CONFIG_DIR` or `XDG_CONFIG_HOME` says otherwise, holds `cubes.toml`, which lists the cubes, their homes and the default one, and can hold a `subscriptions.toml` that defines her subscriptions and says what a cube's own leaves open.
 - A cube can have a directory of its own, `dir` in `cube.toml`, set with `borg cube set-dir`. A directive that names no other place starts there, so she can talk to the cube from anywhere.
 - `borg setup` looks at what the machine has for drones: `rex` and an answer from its server, `git`, and each harness, by its name on `PATH` and by the harness's own command that says whether it is signed in.
-  - Where her config directory has no `subscriptions.toml`, it writes one. On a terminal it asks for the harnesses her drones run in, the preferred one first, and for the size and effort of a directive she starts and of a drone that a drone asks for, each with an answer that Enter takes: the harnesses that are installed and not signed out, and what is built in, with no more for a drone that a drone asks for than for a directive. `--yes`, or input that is no terminal, takes those answers. Each harness is listed with its own account. One that runs the models of several vendors is asked about first, and is listed only with the vendors she names, the preferred one first: under its own name with one vendor, and with several once for each, as `pi-openai`. It counts as signed out when it is for one of them. The file holds a `use` line with all of them, commented out.
+  - Where her config directory has no `subscriptions.toml`, it writes one, which she alone can read: the file can hold the keys of APIs. On a terminal it asks for the harnesses her drones run in, the preferred one first, and for the size and effort of a directive she starts and of a drone that a drone asks for, each with an answer that Enter takes: the harnesses that are installed and not signed out, and what is built in, with no more for a drone that a drone asks for than for a directive. `--yes`, or input that is no terminal, takes those answers. Each harness is listed with its own account. One that runs the models of several vendors is asked about first, and is listed only with the vendors she names, the preferred one first: under its own name with one vendor, and with several once for each, as `pi-openai`. It counts as signed out when it is for one of them. The file holds a `use` line with all of them, commented out.
   - Where the file exists, it changes nothing. It says of each subscription that the file defines whether its harness is installed, its config directory there and its account signed in, and does the same for the subscriptions of each cube that has a `use` of its own. For a harness that is installed, not signed out and not defined it shows the lines to add, and says to add its name to `use` where the file has one. Where the file defines none, those begin with the lines of the built-in subscription, whose place a subscription in the file takes.
   - It fails where Rex or git is missing, where a cube's file cannot be read, or where a subscription that drones use has a harness that is not installed, a config directory that is not there or an account that is signed out: one that her file's `use` names, all where it has none, and those of each cube's own `use`. Another is shown and does not fail it.
   - With no cube yet and nothing missing, it asks on a terminal whether to make one, and goes on as `borg cube init`.
@@ -72,7 +73,7 @@ Nothing is shared between cubes.
 ```
 <cube home>/
   cube.toml              name, the cube's directory, default budget
-  subscriptions.toml     the size and effort of a drone that names none, and the subscriptions its drones use
+  subscriptions.toml     the size and effort of a drone that names none, the subscriptions its drones use, and its namer
   areas/
     infrastructure/
       area.md            one-line description, projects covered, rules
@@ -149,6 +150,7 @@ Work is addressed to the size of a model and to the effort it reasons at. The si
 size = "xl"                  # of a directive she starts; "l" where no file says
 effort = "xhigh"             # "high" where no file says
 use = ["max", "copilot"]     # the subscriptions drones run on, in the order they are tried; all where no file says
+namer = "haiku"              # the API whose model names a directive she starts without a name; none where no file says
 
 [request]                    # of a drone that a drone asks for
 size = "l"                   # "l" where no file says
@@ -169,6 +171,17 @@ name = "copilot"
 harness = "pi"
 vendor = "openai"            # needed where the harness runs the models of several vendors
 models = { m = "github-copilot/gpt-6" }
+
+[[api]]
+name = "haiku"
+model = "claude-haiku-5-5"
+key = "sk-ant-…"
+
+[[api]]
+name = "bedrock"
+url = "https://bedrock-mantle.us-east-1.api.aws/anthropic/v1/messages"   # Anthropic's own where none is given
+model = "anthropic.claude-haiku-5-5"
+key = "…"
 ```
 
 - The file is read from the cube's home. What that one leaves open, the file of the same name in the Queen's config directory says, and what both leave open is built in. Each of the four settings is taken by itself, and `use` as a whole from the first file that has one.
@@ -179,6 +192,8 @@ models = { m = "github-copilot/gpt-6" }
 - A model that is named runs on the harness that is named with it, else on its area's, else on the first subscription's. It spends the first subscription of that harness that has quota left, those that have the model for a size before the others. Named without a harness, it holds the directive to none: a request under it that names a size is picked from the whole list.
 - The vinculum names the model and the effort on every start line. Claude Code and pi run a model that lacks the effort at the highest it has below it. Codex and agy refuse to start: Codex's four models above have all five efforts, and a body on agy runs at no more than `high` on `gemini-4-carbon` and `xhigh` on the other two, and is recorded at that.
 - Both files are read anew for every body, and a file that cannot be read stops every start.
+- An `[[api]]` block is an account with the API of a model: the `url` of an endpoint that takes the requests of Anthropic's Messages API, the `model`, and the `key` that is sent as `x-api-key`, which a server that asks for none does without. Only the file in her config directory defines APIs, because a cube's home is committed with all it holds. A cube's file that defines one is an error, like one that defines a subscription.
+- `namer` names the API whose model names a directive that she starts without a name. It is taken from the first file that has one, and the cube for her work, say, holds `namer = "bedrock"`. `namer = ""` in a cube's file leaves its directives to their first words. A `namer` that names no API that is defined is an error.
 - A request names a size and an effort, up to what its top directive's budget allows. One that names none gets those of `[request]`, or the budget's where they are lower. It runs on the harness its area names, else on the one its top directive is held to: an area's harness is that of its own drones. Under a top directive whose model the Queen named, a request without a size runs on that model.
 - An area that names its model keeps to it for its own drones, and the budget's size does not bound it: it is the Queen's standing word. A body that answers for an area whose harness takes the place of its asker's model is of the size of a request that names none.
 - A request for a review names the vendor of its asker's model as the one to avoid, and its body comes from a subscription of another vendor, whatever harness its top directive is held to. When only the vendor stands in the way, the asker is told, and decides whether a review by the same vendor will do.
@@ -188,7 +203,12 @@ models = { m = "github-copilot/gpt-6" }
 
 ### Directive
 
-A directive is a directory. A child directive has its own directory and names its parent.
+A directive is a directory, called by the day it was made and its name, with a number after it where that day has the name already. A child directive has its own directory and names its parent.
+
+- **Its name** is up to five lower-case words joined by hyphens, in no more than 48 bytes.
+  - A request is named by the drone that asks for it, with `--name`.
+  - A directive of the Queen's has the name she gives it with `--name`. Without one, where the cube has a namer, the vinculum sends her words to that API's model and makes a name of the first five words of its answer. It waits ten seconds for it.
+  - A cube without a namer names the directive by the first five of her words. So does a namer that gives no name, and `borg new` then says why.
 
 - **`directive.md` header:** state (open, delivered, closed), asker, parent, area, the machine its drones run on when it is not the Queen's (`host`), what its drones run on, workspace, the branch of its worktree and the directory that was taken from, grants, budget.
   What its drones run on is a `size`, or a `model` that was named outright, with an `effort`, and the `harness` it is held to. `avoid` names the vendor a review's drones do not run on.
@@ -352,7 +372,7 @@ Names are provisional.
 | `borg ask TARGET` | A quick question to an area, a drone or the asker. Waits for the answer up to a limit; past it, the answer arrives as mail. `queen` puts it in her inbox |
 | `borg settle N` | Close its own question N in the inbox, once the Queen answered it in the terminal |
 | `borg reply [--to N]` | The answer to a question: question N, or the only one open |
-| `borg request AREA --workspace W` | Real work: a child directive, with size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, and `--review` asks for a drone of another vendor than the asker's |
+| `borg request AREA --workspace W --name NAME` | Real work: a child directive, with a name, size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, and `--review` asks for a drone of another vendor than the asker's |
 | `borg mail` | Fetch what is waiting |
 | `borg report` | The result to the asker, with the evidence that the request is met |
 | `borg note` | Add a decision or the state of the work to the directive's record |
@@ -370,7 +390,7 @@ Names are provisional.
 
 | For the Queen | |
 |---|---|
-| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`, on another machine with `--host` and `--dir`. `--dir` names where it starts, and `--cube-dir` asks for the cube's directory; "Workspaces" says where it starts otherwise. The drone runs on a model of `--size`, or on the `--model` that is named, at `--effort`, and `--harness` holds it to one harness; "Subscriptions" says what it runs on otherwise |
+| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`, on another machine with `--host` and `--dir`. `--dir` names where it starts, and `--cube-dir` asks for the cube's directory; "Workspaces" says where it starts otherwise. The drone runs on a model of `--size`, or on the `--model` that is named, at `--effort`, and `--harness` holds it to one harness; "Subscriptions" says what it runs on otherwise. `--name` names the directive; "Directive" says what names it otherwise |
 | `borg ls` | Directives as a tree, with their drones, waiting mail, inbox items and grants, and the areas. `--all` includes closed directives |
 | `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs, and `--size` and `--effort` pick the body at another size or effort |
 | `borg budget DIRECTIVE` | Show a directive's budget, or change it with `--depth`, `--bodies`, `--size` and `--effort` |
@@ -598,6 +618,8 @@ Several cubes side by side, shown together in the inbox.
 - The models of each size are built into borg and age with the vendors' releases. A subscription's `models` names newer ones until borg is built again.
 - A mark on a subscription as exhausted is kept per cube, also where several cubes spend the subscription.
 - An area names no size or effort of its own. Its drones run at what the request names.
+- A namer speaks the requests of Anthropic's Messages API alone, and sends its key as `x-api-key`. Amazon Bedrock takes that with a Bedrock API key and not with the credentials of a role, and an API that takes other requests, such as OpenAI's, cannot name directives.
+- The words of a directive go to the namer's API whole, whatever harness and vendor the directive's drone runs on.
 - With a model named outright that lacks the effort, a Codex or agy drone does not start. The Queen names a lower effort.
 - Mail for a drone whose harness reported an error waits until someone prompts the drone: the vinculum wakes a drone only at rest.
 - A model named without a harness runs on the first subscription's harness at each start. After the order of the list changes, that may be a harness that does not have the model.

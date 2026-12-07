@@ -58,6 +58,7 @@ Boundaries that the packages keep:
 - Only the vinculum touches a cube's home. `internal/home` reads and writes its files (`cube.toml`, `subscriptions.toml`, `area.md`, `directive.md`, `record.md`) and commits the home to git after each change. `internal/store` is `state.db`, SQLite; a schema change is one more entry at the end of `migrations` in `internal/store/store.go`.
 - Nothing outside `internal/harness` is specific to a harness. An adapter there gives the start line, the hook protocol, the variable that names the config directory and the command that says whether the harness is signed in.
 - Every call to the `rex` binary is in `internal/rex`.
+- Every request to a model's API is in `internal/namer`, which asks a model for the name of a directive.
 - `internal/machine` is what the vinculum does on a machine, this one or another: programs, files, and the far end of a link that `borg link` runs there.
 - `internal/policy` holds grants and the list of tool calls that are refused; `internal/githook` holds the git hooks that run for a drone.
 

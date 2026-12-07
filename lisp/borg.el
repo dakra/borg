@@ -1443,8 +1443,9 @@ Call DONE with whether it started."
 (defun borg--started (answer)
   "Say which drone started, as borg printed it in ANSWER, and show its terminal."
   (let-alist answer
-    (message "borg: %s started for %s in %s" .drone .directive
-             (if .host (concat .dir " on " .host) (abbreviate-file-name .dir)))
+    (message "borg: %s started for %s in %s%s" .drone .directive
+             (if .host (concat .dir " on " .host) (abbreviate-file-name .dir))
+             (if .text (concat "\n" .text) ""))
     (funcall borg-show-block-function .rex_session .rex_block .host)))
 
 ;;;###autoload

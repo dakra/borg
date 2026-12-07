@@ -230,4 +230,4 @@ func (h *Home) commit(message string) error {
 var ErrNotFound = errors.New("not found")
 
 // ErrBadName is returned for a name that cannot name a directory in the home.
-var ErrBadName = errors.New("use lower-case words joined by hyphens")
+var ErrBadName = errors.New("use up to five lower-case words joined by hyphens, in no more than 48 bytes")

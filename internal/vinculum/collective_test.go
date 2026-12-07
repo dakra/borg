@@ -43,7 +43,7 @@ func (c *cube) twoAreas() {
 func (c *cube) request(block, area, workspace, text string) api.Started {
 	c.t.Helper()
 	var started api.Started
-	c.must(block, "POST", "/v1/request", api.RequestRequest{Area: area, Workspace: workspace, Text: text}, &started)
+	c.must(block, "POST", "/v1/request", api.RequestRequest{Area: area, Workspace: workspace, Name: home.Slug(text), Text: text}, &started)
 	return started
 }
 
@@ -184,7 +184,8 @@ func TestTheQueensDroneIsToldWhenToHandWorkOver(t *testing.T) {
 	top := c.newDirective("Ship the feature.")
 	brief := c.brief(top.RexBlock)
 	for _, want := range []string{
-		"- You need not do all of the work yourself: `borg request AREA --workspace W TEXT` starts a drone in an area. TEXT is all it knows",
+		"- You need not do all of the work yourself: `borg request AREA --workspace W --name NAME TEXT` starts a drone in an area. " +
+			"NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. TEXT is all it knows",
 		"A report is its drone's claim: check it before you pass it on to the Queen.\n",
 		reasons,
 	} {
@@ -202,7 +203,8 @@ func TestTheQueensDroneIsToldWhenToHandWorkOver(t *testing.T) {
 	// A requested drone builds what it is assigned.
 	child := c.request(top.RexBlock, "alpha", "none", "Add the endpoint.")
 	brief = c.brief(child.RexBlock)
-	if !strings.Contains(brief, "- Work that belongs to another area goes to that area: `borg request AREA --workspace W TEXT` starts a drone there. TEXT is all it knows") ||
+	if !strings.Contains(brief, "- Work that belongs to another area goes to that area: `borg request AREA --workspace W --name NAME TEXT` starts a drone there. "+
+		"NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. TEXT is all it knows") ||
 		strings.Contains(brief, "You need not do all") || strings.Contains(brief, "Reasons to hand work over") {
 		t.Errorf("the brief of a requested drone:\n%s", brief)
 	}
@@ -217,16 +219,26 @@ func TestWhatARequestNeeds(t *testing.T) {
 		req   api.RequestRequest
 		code  int
 	}{
-		"no workspace":  {top.RexBlock, api.RequestRequest{Area: "alpha", Text: "x"}, http.StatusBadRequest},
-		"bad workspace": {top.RexBlock, api.RequestRequest{Area: "alpha", Text: "x", Workspace: "mine"}, http.StatusBadRequest},
-		"no text":       {top.RexBlock, api.RequestRequest{Area: "alpha", Workspace: "none"}, http.StatusBadRequest},
-		"unknown area":  {top.RexBlock, api.RequestRequest{Area: "gamma", Text: "x", Workspace: "none"}, http.StatusNotFound},
-		"no repository": {top.RexBlock, api.RequestRequest{Area: "alpha", Text: "x", Workspace: "worktree"}, http.StatusBadRequest},
-		"relative dir":  {top.RexBlock, api.RequestRequest{Area: "alpha", Text: "x", Workspace: "none", Dir: "rel"}, http.StatusBadRequest},
-		"the Queen":     {"block:queen", api.RequestRequest{Area: "alpha", Text: "x", Workspace: "none"}, http.StatusForbidden},
+		"no workspace":  {top.RexBlock, api.RequestRequest{Area: "alpha", Name: "x", Text: "x"}, http.StatusBadRequest},
+		"bad workspace": {top.RexBlock, api.RequestRequest{Area: "alpha", Name: "x", Text: "x", Workspace: "mine"}, http.StatusBadRequest},
+		"no text":       {top.RexBlock, api.RequestRequest{Area: "alpha", Name: "x", Workspace: "none"}, http.StatusBadRequest},
+		"no name":       {top.RexBlock, api.RequestRequest{Area: "alpha", Text: "x", Workspace: "none"}, http.StatusBadRequest},
+		"unknown area":  {top.RexBlock, api.RequestRequest{Area: "gamma", Name: "x", Text: "x", Workspace: "none"}, http.StatusNotFound},
+		"no repository": {top.RexBlock, api.RequestRequest{Area: "alpha", Name: "x", Text: "x", Workspace: "worktree"}, http.StatusBadRequest},
+		"relative dir":  {top.RexBlock, api.RequestRequest{Area: "alpha", Name: "x", Text: "x", Workspace: "none", Dir: "rel"}, http.StatusBadRequest},
+		"the Queen":     {"block:queen", api.RequestRequest{Area: "alpha", Name: "x", Text: "x", Workspace: "none"}, http.StatusForbidden},
 	} {
 		if code := c.call(tc.block, "POST", "/v1/request", tc.req, nil); code != tc.code {
 			t.Errorf("%s: answered %d, want %d", name, code, tc.code)
+		}
+	}
+	if _, why := c.refused(top.RexBlock, "/v1/request", api.RequestRequest{Area: "alpha", Text: "x", Workspace: "none"}); why != "give the request a name, a few words that say what the work is: --name NAME" {
+		t.Errorf("a request without a name is refused with %q", why)
+	}
+	for _, name := range []string{"one-two-three-four-five-six", "Fix It", strings.Repeat("long", 13)} {
+		code, why := c.refused(top.RexBlock, "/v1/request", api.RequestRequest{Area: "alpha", Name: name, Text: "x", Workspace: "none"})
+		if want := fmt.Sprintf("directive name %q: use up to five lower-case words joined by hyphens, in no more than 48 bytes", name); code != http.StatusBadRequest || why != want {
+			t.Errorf("a request with the name %q is refused with %d %q", name, code, why)
 		}
 	}
 	if c.rex.tabs() != 1 {
@@ -375,7 +387,7 @@ func TestBudgets(t *testing.T) {
 	// Depth: the Queen's directive, a request, and a request from that.
 	second := c.request(top.RexBlock, "alpha", "none", "second level")
 	third := c.request(second.RexBlock, "beta", "none", "third level")
-	if code := c.call(third.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Text: "fourth level"}, nil); code != http.StatusConflict {
+	if code := c.call(third.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Name: "fourth-level", Text: "fourth level"}, nil); code != http.StatusConflict {
 		t.Errorf("a request at depth 4 answered %d", code)
 	}
 
@@ -391,7 +403,7 @@ func TestBudgets(t *testing.T) {
 	if text.Text != top.Directive+": requests 3 deep, 3 drones at once, sizes up to l, efforts up to high" {
 		t.Errorf("budget answered %q", text.Text)
 	}
-	if code := c.call(top.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "beta", Workspace: "none", Text: "one too many"}, nil); code != http.StatusConflict {
+	if code := c.call(top.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "beta", Workspace: "none", Name: "one-too-many", Text: "one too many"}, nil); code != http.StatusConflict {
 		t.Errorf("a fourth body answered %d", code)
 	}
 	// A drone that has reported is no longer at work.
@@ -415,7 +427,7 @@ func TestTheCubeSetsTheDefaultBudget(t *testing.T) {
 	c.twoAreas()
 	os.WriteFile(filepath.Join(c.dir, "cube.toml"), []byte("name = \"test\"\n\n[budget]\ndepth = 1\n"), 0o644)
 	top := c.newDirective("work")
-	if code := c.call(top.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Text: "x"}, nil); code != http.StatusConflict {
+	if code := c.call(top.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Name: "x", Text: "x"}, nil); code != http.StatusConflict {
 		t.Errorf("a request under a cube budget of depth 1 answered %d", code)
 	}
 }
@@ -1238,7 +1250,7 @@ func TestADroneThatHandedOverLeavesRoomInTheBudget(t *testing.T) {
 	if third := c.request(next.RexBlock, "beta", "none", "second"); third.Drone == "" {
 		t.Error("the request was refused")
 	}
-	if code := c.call(next.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "beta", Workspace: "none", Text: "third"}, nil); code != http.StatusConflict {
+	if code := c.call(next.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "beta", Workspace: "none", Name: "third", Text: "third"}, nil); code != http.StatusConflict {
 		t.Errorf("a fourth body answered %d", code)
 	}
 }

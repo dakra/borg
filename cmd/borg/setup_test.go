@@ -343,6 +343,10 @@ func TestAreaAdd(t *testing.T) {
 	if out, err := w.droneIn(repo, "act", "area", "add", "--description", "Sums").CombinedOutput(); err == nil || !strings.Contains(string(out), `"add" names something else in a cube`) {
 		t.Errorf("an area named add: %v\n%s", err, out)
 	}
+	if out, err := w.droneIn(repo, "act", "area", "one-two-three-four-five-six", "--description", "Sums").CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "name the area in up to five lower-case words joined by hyphens, in no more than 48 bytes") {
+		t.Errorf("an area with a name of six words ended with %v: %s", err, out)
+	}
 
 	// A directory that is an area's project has its area. One inside it
 	// can get an area of its own.

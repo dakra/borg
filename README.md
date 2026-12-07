@@ -168,6 +168,32 @@ models = { xl = "opus" }      # this account's largest model
 
 Borg reads the file in the cube's home, and for what that one leaves open the file in `~/.config/borg`. Your accounts are defined in `~/.config/borg/subscriptions.toml` only, and an account that `use` leaves out is defined and not used, like `work` above. A cube that spends other accounts names them in its own file, `use = ["work"]`, which `borg cube init` writes. Both files are read anew for each drone. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
 
+### Names
+
+A directive is called by its day and its name, such as `2026-12-07-flaky-login-test`, and so are its worktree and the branch of it. `--name` gives the name. Without it the name is the first five of your words, which often say little.
+
+A small model can read your words and name the directive instead. Define an account with the model's API in `~/.config/borg/subscriptions.toml`, and name it as the `namer`:
+
+```toml
+namer = "haiku"
+
+[[api]]
+name = "haiku"
+model = "claude-haiku-5-5"
+key = "sk-ant-…"
+
+[[api]]
+name = "local"
+url = "http://localhost:11434/v1/messages"   # Ollama; Anthropic's API without a url
+model = "qwen3-coder"
+```
+
+- `namer` stands at the top of the file, with `size` and `use`: below the line of a block it would be read as part of that block.
+- The `url` is an endpoint that takes the requests of Anthropic's Messages API. Amazon Bedrock has one, `https://bedrock-mantle.REGION.api.aws/anthropic/v1/messages`, which takes a Bedrock API key as the `key`.
+- The file holds your keys: keep it readable by you alone, with `chmod 600`. `borg setup` writes a new one that way.
+- A cube's own file names a namer and holds no key: `namer = "local"`, or `namer = ""` for none.
+- Your words are sent to that API. When it gives no name within ten seconds, the directive starts under its first words, and `borg new` says why.
+
 A drone asks for no larger a model and no higher an effort than those of the directive you started, unless you allow it:
 
 ```sh

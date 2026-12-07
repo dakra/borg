@@ -103,12 +103,9 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 			"name the workspace: --workspace worktree (a worktree of its own, taken from your branch), "+
 				"shared (your working tree) or none (the work changes no files)")
 	}
-	name := req.Name
-	if name == "" {
-		name = home.Slug(text)
-	}
-	if name == "" {
-		return api.Started{}, errorf(http.StatusBadRequest, "give the request a name: --name NAME")
+	if req.Name == "" {
+		return api.Started{}, errorf(http.StatusBadRequest,
+			"give the request a name, a few words that say what the work is: --name NAME")
 	}
 	m := s.site(hostFor(asker, area))
 	if err := m.reach(ctx); err != nil {
@@ -147,7 +144,7 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		return api.Started{}, err
 	}
 	child := home.Directive{
-		Name:      name,
+		Name:      req.Name,
 		State:     home.StateOpen,
 		Asker:     asker.Designation,
 		Parent:    parent.ID,

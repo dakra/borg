@@ -77,7 +77,7 @@ type Started struct {
 	// Dir is where the drone of a new directive works.
 	Dir string `json:"dir,omitempty"`
 	// Text, when set, is for the caller to read: what a drone does next
-	// after handing over.
+	// after handing over, or why a new directive's namer gave it no name.
 	Text string `json:"text,omitempty"`
 }
 

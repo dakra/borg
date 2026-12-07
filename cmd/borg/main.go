@@ -37,7 +37,10 @@ For the Queen:
                                xhigh and max. --harness names the harness. What
                                you leave out, subscriptions.toml says. With
                                --host it runs on another machine, named as Rex
-                               names it, and DIR is a directory there
+                               names it, and DIR is a directory there. Without
+                               NAME the directive is named by the model of the
+                               cube's namer, and by its first words where
+                               subscriptions.toml names none
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in
@@ -100,11 +103,11 @@ For the Queen:
 For a drone:
   borg brief                   who it is, its directive and the record
   borg note [-k KIND] TEXT     add to the directive's record
-  borg request AREA --workspace worktree|shared|none [--size SIZE]
-           [--effort EFFORT] [--review] [--name NAME] [--dir DIR] TEXT
-                               hand work to an area, to a drone on a model of
-                               the size, at the effort; --review picks one of
-                               another vendor
+  borg request AREA --workspace worktree|shared|none --name NAME
+           [--size SIZE] [--effort EFFORT] [--review] [--dir DIR] TEXT
+                               hand work to an area under a name, to a drone on
+                               a model of the size, at the effort; --review
+                               picks one of another vendor
   borg ask TARGET TEXT         a quick question to an area, a drone or "asker";
                                "queen" puts it in the Queen's inbox
   borg settle N                close a question the Queen answered in the terminal

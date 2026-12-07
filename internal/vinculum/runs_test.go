@@ -111,6 +111,9 @@ func (c *cube) requestAt(block string, req api.RequestRequest) (api.Started, int
 	if req.Text == "" {
 		req.Text = "work"
 	}
+	if req.Name == "" {
+		req.Name = home.Slug(req.Text)
+	}
 	var started api.Started
 	code := c.call(block, "POST", "/v1/request", req, &started)
 	if code == http.StatusOK {

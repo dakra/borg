@@ -90,6 +90,9 @@ type Server struct {
 	// AskWait is the longest `borg ask` waits for an answer, and the
 	// longest a command waits for an action the vinculum performs.
 	AskWait time.Duration
+	// NamerWait is how long a new directive waits for its namer; ten
+	// seconds when zero.
+	NamerWait time.Duration
 	// RunTimeout stops a command line that does not end, of `borg act run`
 	// or of an area's setup; half an hour when zero.
 	RunTimeout time.Duration
