@@ -789,12 +789,17 @@ In full each carries a draft and a seal that name its ID."
     (borg-test--write "fail-new" "borg: /nowhere is not a directory\n")
     (save-window-excursion
       (borg-new-words '("--dir=~/src/app" "--worktree" "--grant=commit" "--grant=run:make test"))
-      (should (eq major-mode 'borg-words-mode))
+      (should borg-words-mode)
+      (should (string-match-p "C-c C-c starts the directive, C-c C-k cancels"
+                              header-line-format))
       (should-error (borg-words-send) :type 'user-error)
       (insert "Fix the login.\n\nIt fails for names with a space.\n")
       (ert-with-message-capture said
         (borg-words-send)
-        ;; It is sent once.
+        ;; It is sent once, also from the buffer shown again.
+        (should-error (borg-words-send) :type 'user-error)
+        (borg-new-words '("--dir=~/src/app" "--worktree" "--grant=commit" "--grant=run:make test"))
+        (should (equal (buffer-string) "Fix the login.\n\nIt fails for names with a space.\n"))
         (should-error (borg-words-send) :type 'user-error)
         (borg-test--until (string-match-p "borg: /nowhere is not a directory" said))
         (should (equal (borg-test--calls "new")
@@ -825,6 +830,29 @@ In full each carries a draft and a seal that name its ID."
       (should (equal (car (last (borg-test--calls "new")))
                      "new --dir=/srv/~app --host=far --json -"))
       (should (equal (car shown) '("session:10" "block:10" "far"))))))
+
+(ert-deftest borg-test-a-directive-is-written-in-markdown ()
+  (skip-unless (borg--markdown-p 'markdown-ts-mode))
+  (borg-test--with-borg
+    (save-window-excursion
+      (borg-new-words '("--dir=/src/app"))
+      (should (eq major-mode 'markdown-ts-mode))
+      (should borg-words-mode)
+      (should (eq (key-binding (kbd "C-c C-c")) #'borg-words-send))
+      ;; In a table too.
+      (insert "| port | use |\n|---|---|\n| 80 | web |\n")
+      (goto-char (point-min))
+      (markdown-ts-in-table-mode 1)
+      (should (eq (key-binding (kbd "C-c C-c")) #'borg-words-send)))))
+
+(ert-deftest borg-test-a-directive-is-written-as-text-without-the-grammars-of-markdown ()
+  (borg-test--with-borg
+    (cl-letf (((symbol-function 'treesit-ready-p) #'ignore))
+      (save-window-excursion
+        (borg-new-words '("--dir=/src/app"))
+        (should (eq major-mode 'text-mode))
+        (should borg-words-mode)
+        (should (eq (key-binding (kbd "C-c C-c")) #'borg-words-send))))))
 
 (ert-deftest borg-test-a-drone-is-asked-for-an-area ()
   (borg-test--with-borg

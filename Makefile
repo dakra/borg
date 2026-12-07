@@ -16,7 +16,8 @@ cross: build
 ELISP ?= $(HOME)/.emacs.d/lib
 ELISP_PATH ?= $(addprefix -L $(ELISP)/,compat cond-let llama transient/lisp magit/lisp alert)
 # Where Emacs finds the tree-sitter grammars markdown and markdown-inline.
-# Without them the test of Markdown in the inbox is skipped.
+# Without them the tests of Markdown in the inbox and in the words of a
+# directive are skipped.
 GRAMMARS ?= $(HOME)/.emacs.d/var/tree-sitter-grammars/darwin
 
 test:

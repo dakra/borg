@@ -443,7 +443,7 @@ Two limits can be made real without isolation, each optional: a read-only accoun
 - **Overview buffer:** directives with their drones (status, area, model) and the machine of those that are on another one, and the areas. From here she jumps into a terminal or starts a directive.
 - **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question or a step to approve that arrives after the inbox was first read.
 - **The jump to a drone** goes by the Rex session and block that `borg ls --json` and `borg new --json` print. `borg-show-block-function` shows the terminal; by default rexel does, and attaches to the session first when Emacs is not attached to it. For a drone on another machine rexel connects to the Rex server it knows by the machine's name.
-- **Starting a directive:** `borg-new` is a transient with the options of `borg new`; with a machine named, the directory is read as text. Her words are written in a buffer of their own. The drone's terminal is shown once it has started.
+- **Starting a directive:** `borg-new` is a transient with the options of `borg new`; with a machine named, the directory is read as text. Her words are written in a buffer of their own, in `markdown-ts-mode` where Emacs has that mode and its grammars, and in `text-mode` elsewhere. The drone's terminal is shown once it has started.
   - Called from a project of an area of the default cube, the menu starts with that project and area.
   - Elsewhere it starts empty when that cube has a directory, and the directive starts there. For a cube without one it starts with the current project or directory.
   - With a prefix argument it asks for the cube's directory, wherever she is.

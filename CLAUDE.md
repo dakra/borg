@@ -29,7 +29,7 @@ go vet -tags rex ./test/...
 
 - The tests of `internal/vinculum` take about two minutes under `-race`.
 - `make reach` and `make delivery` are behind the build tag `rex`. They need `rex` and a running Rex server, start drones with the stand-in harness in `test/fakeharness`, and spend no tokens.
-- The Emacs steps of `make test` load compat, cond-let, llama, transient, magit and alert from `$(ELISP)`, which is `~/.emacs.d/lib` unless `make test ELISP=DIR` names another. The ERT step takes the tree-sitter grammars `markdown` and `markdown-inline` from `$(GRAMMARS)`, which is `~/.emacs.d/var/tree-sitter-grammars/darwin` unless set, and skips the test of Markdown in the inbox without them. One ERT test:
+- The Emacs steps of `make test` load compat, cond-let, llama, transient, magit and alert from `$(ELISP)`, which is `~/.emacs.d/lib` unless `make test ELISP=DIR` names another. The ERT step takes the tree-sitter grammars `markdown` and `markdown-inline` from `$(GRAMMARS)`, which is `~/.emacs.d/var/tree-sitter-grammars/darwin` unless set, and skips the tests of Markdown in the inbox and in the words of a directive without them. One ERT test:
 
   ```sh
   L=~/.emacs.d/lib

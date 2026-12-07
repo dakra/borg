@@ -50,12 +50,14 @@
 (declare-function rexel--pop-to-block "ext:rexel" (conn bid &optional action))
 (declare-function ghostel-ensure-module "ext:ghostel")
 (declare-function project-root "project" (project))
+(declare-function markdown-ts-mode "markdown-ts-mode" ())
 (declare-function markdown-ts-view-mode "markdown-ts-mode" ())
 (declare-function markdown-ts-add-final-newline "markdown-ts-mode" ())
 
 (defvar markdown-ts-view-mode-pre-init-hook)
 (defvar treesit-auto-install-grammar)
 (defvar borg-mode)
+(defvar borg-words-mode)
 
 (defgroup borg nil
   "Work through several coding-agent sessions at once."
@@ -717,13 +719,17 @@ the step would do.
            (when (and then ok (not (member text '(nil ""))))
              (funcall then text))))))))
 
+(defun borg--markdown-p (mode)
+  "Return non-nil where Emacs has MODE and the grammars of Markdown."
+  (and (fboundp mode)
+       (treesit-ready-p '(markdown markdown-inline) t)))
+
 (defun borg--fontify-markdown (text)
   "Return TEXT, which is Markdown, as `markdown-ts-view-mode' shows it.
 Code blocks are in the colours of their languages.  Where the mode of
 one of those languages fails, no code block is.  Return TEXT as it is
 where Emacs lacks the mode or its grammars, and where the mode fails."
-  (or (and (fboundp 'markdown-ts-view-mode)
-           (treesit-ready-p '(markdown markdown-inline) t)
+  (or (and (borg--markdown-p 'markdown-ts-view-mode)
            (or (ignore-errors (borg--markdown text t))
                (with-demoted-errors "borg: Markdown is shown as written: %S"
                  (borg--markdown text nil))))
@@ -1291,25 +1297,40 @@ argument the menu asks for the cube's directory, wherever you are."
   (transient-setup 'borg-new))
 
 (defun borg-new-words (args)
-  "Write the words of a directive that `borg new' starts with ARGS."
+  "Write the words of a directive that `borg new' starts with ARGS.
+They are written in `markdown-ts-mode' where Emacs has that mode and its
+grammars, and else in `text-mode'.  A buffer of words that are being
+written is shown as it is."
   (interactive (list (transient-args 'borg-new)))
   (pop-to-buffer (get-buffer-create "*borg-directive*"))
-  (borg-words-mode)
+  (unless borg-words-mode
+    (if (borg--markdown-p 'markdown-ts-mode)
+        (markdown-ts-mode)
+      (text-mode))
+    (borg-words-mode))
   (setq borg--new-args args))
 
 (defvar-keymap borg-words-mode-map
   "C-c C-c" #'borg-words-send
   "C-c C-k" #'borg-words-cancel)
 
-(define-derived-mode borg-words-mode text-mode "Borg-Words"
-  "Mode for writing the words a directive starts with.
+(define-minor-mode borg-words-mode
+  "Minor mode for writing the words a directive starts with.
 
 \\{borg-words-mode-map}"
   :interactive nil
-  (setq header-line-format
-        (substitute-command-keys
-         (concat " Your words for the drone.  \\<borg-words-mode-map>"
-                 "\\[borg-words-send] starts the directive, \\[borg-words-cancel] cancels."))))
+  (cond (borg-words-mode
+         ;; Its keys come before those of other minor modes, such as the
+         ;; one of `markdown-ts-mode' for a table.
+         (setf (alist-get 'borg-words-mode minor-mode-overriding-map-alist)
+               borg-words-mode-map)
+         (setq header-line-format
+               (substitute-command-keys
+                (concat " Your words for the drone.  \\<borg-words-mode-map>"
+                        "\\[borg-words-send] starts the directive, \\[borg-words-cancel] cancels."))))
+        (t
+         (setf (alist-get 'borg-words-mode minor-mode-overriding-map-alist nil t) nil)
+         (kill-local-variable 'header-line-format))))
 
 (defun borg-words-send ()
   "Start the directive whose words this buffer holds."
