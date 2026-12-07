@@ -790,18 +790,25 @@ With NATIVELY, a code block is in the colours of its language."
   (or (borg--at 'borg-item-section)
       (user-error "No inbox item here")))
 
-(defun borg--read-words (prompt)
-  "Read words for a drone with PROMPT, and refuse none."
-  (let ((words (string-trim (read-string prompt))))
-    (when (string-empty-p words)
-      (user-error "Nothing was said"))
-    words))
+(defun borg--some-words (words)
+  "Return WORDS for a drone, and refuse none."
+  (when (string-empty-p words)
+    (user-error "Nothing was said"))
+  words)
 
-(defun borg--answer (cube item verdict words &optional seen)
+(defun borg--write-answer (cube item kind header does send)
+  "Show the buffer to write words of KIND on ITEM of CUBE in.
+HEADER, DOES and SEND are as for `borg--write-words'."
+  (borg--write-words (format "*borg-%s: %s %d*"
+                             kind (borg--cube-name cube) (alist-get 'id item))
+                     header does send))
+
+(defun borg--answer (cube item verdict words &optional seen done)
   "Answer ITEM of CUBE's inbox.
 VERDICT is \"accept\", \"refuse\" or nil, and WORDS is what you say to the
 drone, or nil.  SEEN is the seal of the draft that was looked at: borg
-carries an accept out only while the item still shows that draft."
+carries an accept out only while the item still shows that draft.
+Call DONE, when given, with whether borg took the answer."
   (let ((id (alist-get 'id item)))
     (borg--call `("answer" ,(number-to-string id)
                   ,@(and verdict (list verdict))
@@ -810,10 +817,14 @@ carries an accept out only while the item still shows that draft."
                   ;; taken for a verdict.
                   ,@(and words '("-"))
                   "--cube" ,(borg--cube-name cube))
-                (lambda (_ok answer)
-                  (message "borg: item %d: %s" id answer)
-                  (borg--drop-draft cube id)
-                  (borg--read cube))
+                (lambda (ok answer)
+                  (unwind-protect
+                      (progn
+                        (message "borg: item %d: %s" id answer)
+                        (borg--drop-draft cube id)
+                        (borg--read cube))
+                    (when done
+                      (funcall done ok))))
                 words)))
 
 (defun borg--approvals-in (section)
@@ -890,8 +901,8 @@ all of them show it, accept them after one question."
   "Accept the step to approve, or the result, at point.
 A step is accepted only while this buffer shows what it would do, and
 borg carries out only that.  Accepting a result closes its directive.
-With a prefix argument COMMENT, read a comment for the drone.  A notice
-is closed.
+With a prefix argument COMMENT, write a comment for the drone in a
+buffer, from which the accept goes.  A notice is closed.
 
 On the heading of a directive or of a cube, accept the steps to approve
 under it, and with an active region those that it touches.  The first
@@ -918,7 +929,8 @@ next one accepts them all after one question."
 
 (defun borg--accept-at-point (comment)
   "Accept the step to approve, or the result, at point.
-With COMMENT, read a comment for the drone."
+With COMMENT, write a comment for the drone in a buffer,
+from which the accept goes."
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
     (let-alist item
       (pcase .kind
@@ -934,29 +946,44 @@ With COMMENT, read a comment for the drone."
                   (magit-section-show section)
                   (borg--render (current-buffer))
                   (message "Look at what it would do, then accept it"))
+                 (comment
+                  (borg--write-answer
+                   cube item "accept" (concat "Your comment on: " .title) "accepts it"
+                   ;; borg refuses it where the draft has changed since.
+                   (lambda (words done)
+                     (borg--answer cube item "accept" (borg--some-words words)
+                                   (nth 2 draft) done))))
                  ((y-or-n-p (format "Accept: %s? " .title))
-                  (let ((words (and comment (borg--read-words "Comment: "))))
-                    ;; Events are handled while a prompt is open.
-                    (if (eq draft (borg--draft cube .id))
-                        (borg--answer cube item "accept" words (nth 2 draft))
-                      (message "What it would do has changed.  Look at it again")))))))
+                  ;; Events are handled while a prompt is open.
+                  (if (eq draft (borg--draft cube .id))
+                      (borg--answer cube item "accept" nil (nth 2 draft))
+                    (message "What it would do has changed.  Look at it again"))))))
         ("result"
-         (when (y-or-n-p (format "Accept the result and close %s? " .directive))
-           (borg--answer cube item "accept"
-                         (and comment (borg--read-words "Comment: ")))))
+         (cond (comment
+                (borg--write-answer
+                 cube item "accept" (concat "Your comment on: " .title)
+                 (concat "accepts it and closes " .directive)
+                 (lambda (words done)
+                   (borg--answer cube item "accept" (borg--some-words words) nil done))))
+               ((y-or-n-p (format "Accept the result and close %s? " .directive))
+                (borg--answer cube item "accept" nil))))
         (_ (borg--answer cube item nil nil))))))
 
 (defun borg-refuse ()
   "Refuse the step to approve at point, with a comment for the drone.
-For a result, say what is missing, which opens its directive again."
+For a result, say what is missing, which opens its directive again.
+The words are written in a buffer, from which the answer goes."
   (interactive)
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
     (pcase (alist-get 'kind item)
       ("approval"
-       (let ((why (string-trim (read-string "Refuse, because (may be empty): "))))
-         (borg--answer cube item "refuse" (and (not (string-empty-p why)) why))))
+       (borg--write-answer
+        cube item "refuse"
+        (concat "Why you refuse: " (alist-get 'title item) " (may be empty)") "refuses it"
+        (lambda (why done)
+          (borg--answer cube item "refuse" (and (not (string-empty-p why)) why) nil done))))
       ("result"
-       (borg--answer cube item nil (borg--read-words "What is missing: ")))
+       (borg-answer))
       ("question"
        (user-error "A question is answered in words: %s"
                    (substitute-command-keys "\\[borg-answer]")))
@@ -965,14 +992,22 @@ For a result, say what is missing, which opens its directive again."
 
 (defun borg-answer ()
   "Answer the question at point in words.
-For a result, say what is missing, which opens its directive again."
+For a result, say what is missing, which opens its directive again.
+The words are written in a buffer, from which the answer goes."
   (interactive)
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
     (pcase (alist-get 'kind item)
       ("question"
-       (borg--answer cube item nil (borg--read-words "Answer: ")))
+       (borg--write-answer cube item "answer"
+                           (concat "Your answer to: " (alist-get 'title item)) "answers"
+                           (lambda (words done)
+                             (borg--answer cube item nil (borg--some-words words) nil done))))
       ("result"
-       (borg--answer cube item nil (borg--read-words "What is missing: ")))
+       (let-alist item
+         (borg--write-answer cube item "missing" (concat "What is missing in: " .title)
+                             (concat "opens " .directive " again")
+                             (lambda (words done)
+                               (borg--answer cube item nil (borg--some-words words) nil done)))))
       (_ (user-error "It is accepted or refused: %s, %s"
                      (substitute-command-keys "\\[borg-accept]")
                      (substitute-command-keys "\\[borg-refuse]"))))))
@@ -1159,13 +1194,92 @@ holds the directive."
                   drones)
         (seq-find (lambda (drone) (not (alist-get 'question drone))) drones))))
 
-;;; Starting a directive
+;;; Words for a drone
 
-(defvar-local borg--new-args nil
-  "The arguments for `borg new' of the directive written in this buffer.")
+(defvar-local borg--words-send nil
+  "The function that sends the words written in this buffer.
+It is called with the words and with a function to call with whether
+they went, and signals an error for words that it does not send.")
 
 (defvar-local borg--sending nil
-  "Non-nil while borg starts the directive written in this buffer.")
+  "Non-nil while the words written in this buffer are being sent.")
+
+(defun borg--write-words (name header does send)
+  "Show the buffer NAME to write words for a drone in.
+HEADER says what they are for, and DOES what sending them does.  SEND
+sends them, as `borg--words-send' says.  The words are written in
+`markdown-ts-mode' where Emacs has that mode and its grammars, and else
+in `text-mode'.  A buffer that is there already keeps its words and its
+modes, and takes HEADER, DOES and SEND in place of its own."
+  (pop-to-buffer (get-buffer-create name))
+  (unless borg-words-mode
+    (if (borg--markdown-p 'markdown-ts-mode)
+        (markdown-ts-mode)
+      (text-mode))
+    (borg-words-mode))
+  (setq borg--words-send send)
+  (setq header-line-format
+        (concat " "
+                (substitute-command-keys
+                 (concat "\\<borg-words-mode-map>\\[borg-words-send] " does
+                         ", \\[borg-words-cancel] cancels."))
+                "  " (string-replace "%" "%%" header))))
+
+(defvar-keymap borg-words-mode-map
+  "C-c C-c" #'borg-words-send
+  "C-c C-k" #'borg-words-cancel)
+
+(define-minor-mode borg-words-mode
+  "Minor mode for writing words for a drone.
+
+\\{borg-words-mode-map}"
+  :interactive nil
+  (cond (borg-words-mode
+         ;; Its keys come before those of other minor modes, such as the
+         ;; one of `markdown-ts-mode' for a table.
+         (setf (alist-get 'borg-words-mode minor-mode-overriding-map-alist)
+               borg-words-mode-map))
+        (t
+         (setf (alist-get 'borg-words-mode minor-mode-overriding-map-alist nil t) nil)
+         (kill-local-variable 'header-line-format))))
+
+(defun borg-words-send ()
+  "Send the words that this buffer holds.
+While they are being sent, the buffer is read-only."
+  (interactive nil borg-words-mode)
+  (when borg--sending
+    (user-error "These words are being sent"))
+  (let ((buffer (current-buffer))
+        ended)
+    (funcall borg--words-send (string-trim (buffer-string))
+             (lambda (ok)
+               (setq ended t)
+               (when (buffer-live-p buffer)
+                 (with-current-buffer buffer
+                   (setq borg--sending nil
+                         buffer-read-only nil)
+                   (when ok
+                     (if-let* ((window (get-buffer-window buffer t))
+                               ((not (eq window (selected-window)))))
+                         ;; She has gone on to another window meanwhile.
+                         (with-selected-window window
+                           (borg-words-cancel))
+                       (borg-words-cancel)))))))
+    ;; The send may have ended already, as where the borg program is missing.
+    (unless ended
+      (setq borg--sending t
+            buffer-read-only t))))
+
+(defun borg-words-cancel ()
+  "Drop the words in this buffer, unless they are being sent."
+  (interactive nil borg-words-mode)
+  (when borg--sending
+    (user-error "These words are being sent"))
+  (if-let* ((window (get-buffer-window (current-buffer) t)))
+      (quit-window t window)
+    (kill-buffer (current-buffer))))
+
+;;; Starting a directive
 
 (defun borg--read-cube (prompt initial-input history)
   "Read the name of a cube with PROMPT, INITIAL-INPUT and HISTORY."
@@ -1297,69 +1411,30 @@ argument the menu asks for the cube's directory, wherever you are."
   (transient-setup 'borg-new))
 
 (defun borg-new-words (args)
-  "Write the words of a directive that `borg new' starts with ARGS.
-They are written in `markdown-ts-mode' where Emacs has that mode and its
-grammars, and else in `text-mode'.  A buffer of words that are being
-written is shown as it is."
+  "Write the words of a directive that `borg new' starts with ARGS."
   (interactive (list (transient-args 'borg-new)))
-  (pop-to-buffer (get-buffer-create "*borg-directive*"))
-  (unless borg-words-mode
-    (if (borg--markdown-p 'markdown-ts-mode)
-        (markdown-ts-mode)
-      (text-mode))
-    (borg-words-mode))
-  (setq borg--new-args args))
+  (borg--write-words "*borg-directive*" "Your words for the drone." "starts the directive"
+                     (lambda (words done)
+                       (borg--new args words done))))
 
-(defvar-keymap borg-words-mode-map
-  "C-c C-c" #'borg-words-send
-  "C-c C-k" #'borg-words-cancel)
-
-(define-minor-mode borg-words-mode
-  "Minor mode for writing the words a directive starts with.
-
-\\{borg-words-mode-map}"
-  :interactive nil
-  (cond (borg-words-mode
-         ;; Its keys come before those of other minor modes, such as the
-         ;; one of `markdown-ts-mode' for a table.
-         (setf (alist-get 'borg-words-mode minor-mode-overriding-map-alist)
-               borg-words-mode-map)
-         (setq header-line-format
-               (substitute-command-keys
-                (concat " Your words for the drone.  \\<borg-words-mode-map>"
-                        "\\[borg-words-send] starts the directive, \\[borg-words-cancel] cancels."))))
-        (t
-         (setf (alist-get 'borg-words-mode minor-mode-overriding-map-alist nil t) nil)
-         (kill-local-variable 'header-line-format))))
-
-(defun borg-words-send ()
-  "Start the directive whose words this buffer holds."
-  (interactive)
-  (let ((words (string-trim (buffer-string)))
-        (buffer (current-buffer))
-        (args (if (seq-some (lambda (arg) (string-prefix-p "--host=" arg))
-                            borg--new-args)
+(defun borg--new (args words done)
+  "Start a directive with ARGS of `borg new' and WORDS.
+Call DONE with whether it started."
+  (when (string-empty-p words)
+    (user-error "A directive starts with your words"))
+  (let ((args (if (seq-some (lambda (arg) (string-prefix-p "--host=" arg)) args)
                   ;; The directory is one on that machine.
-                  borg--new-args
+                  args
                 (mapcar (lambda (arg)
                           (if (string-prefix-p "--dir=" arg)
                               (concat "--dir=" (expand-file-name (substring arg 6)))
                             arg))
-                        borg--new-args))))
-    (cond ((string-empty-p words)
-           (user-error "A directive starts with your words"))
-          (borg--sending
-           (user-error "The directive is being started")))
-    (setq borg--sending t)
+                        args))))
     (message "borg: starting a drone…")
     (borg--call-json
      `("new" ,@args "--json" "-")
      (lambda (ok answer)
-       (when (buffer-live-p buffer)
-         (with-current-buffer buffer
-           (setq borg--sending nil)
-           (when ok
-             (borg-words-cancel))))
+       (funcall done ok)
        (if ok
            (borg--started answer)
          (message "borg: %s" answer)))
@@ -1397,13 +1472,6 @@ cube.  What the drone proposes waits in the inbox."
                      (if ok
                          (borg--started answer)
                        (message "borg: %s" answer)))))
-
-(defun borg-words-cancel ()
-  "Drop the words in this buffer."
-  (interactive)
-  (if-let* ((window (get-buffer-window (current-buffer))))
-      (quit-window t window)
-    (kill-buffer (current-buffer))))
 
 ;;; Presence
 

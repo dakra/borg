@@ -133,9 +133,9 @@ were shown, newest first."
        (unwind-protect
            (progn ,@body)
          (borg-mode -1)
-         (dolist (name '("*borg-inbox*" "*borg*" "*borg-draft*" "*borg-directive*"))
-           (when (get-buffer name)
-             (kill-buffer name)))
+         (dolist (buffer (buffer-list))
+           (when (string-prefix-p "*borg" (buffer-name buffer))
+             (kill-buffer buffer)))
          ;; Calls that are still under way end before their program goes.
          (borg-test--until (not (borg-test--calling)))
          (delete-directory borg-test--dir t)))))
@@ -526,9 +526,16 @@ In full each carries a draft and a seal that name its ID."
     (borg-test--until (= (borg--waiting) 4))
     (with-current-buffer "*borg-inbox*"
       (cl-flet ((says (words on command)
-                  (borg-test--goto on)
-                  (cl-letf (((symbol-function 'read-string) (lambda (&rest _) words)))
-                    (funcall command))))
+                  (save-window-excursion
+                    (with-current-buffer "*borg-inbox*"
+                      (borg-test--goto on)
+                      (funcall command))
+                    (with-current-buffer (window-buffer)
+                      (should borg-words-mode)
+                      (insert words)
+                      (borg-words-send)
+                      (let ((buffer (current-buffer)))
+                        (borg-test--until (not (buffer-live-p buffer))))))))
         ;; Words that begin like a verdict are still words.
         (says "accept the first one" "13 question" #'borg-answer)
         (borg-test--until (member "answer 13 - --cube work" (borg-test--calls)))
@@ -557,6 +564,155 @@ In full each carries a draft and a seal that name its ID."
         (borg-test--until (member "answer 15 --cube work" (borg-test--calls)))
         (goto-char (point-min))
         (should-error (borg-accept) :type 'user-error)))))
+
+(ert-deftest borg-test-words-are-kept-until-borg-takes-them ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 13 "question" "Which port?" '(directive . "d1")))
+    (borg-test--write "answer.out" "Done.")
+    (borg-test--write "fail-answer" "borg: item 13 is answered already\n")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (save-window-excursion
+      (with-current-buffer "*borg-inbox*"
+        (borg-test--goto "13 question")
+        (borg-answer))
+      (with-current-buffer (window-buffer)
+        (should (equal (buffer-name) "*borg-answer: work 13*"))
+        (should (equal header-line-format
+                       " C-c C-c answers, C-c C-k cancels.  Your answer to: Which port?"))
+        (insert "8080")
+        (setq-local fill-column 33)
+        ;; Where borg cannot be started.
+        (let ((borg-program (expand-file-name "missing" borg-test--dir)))
+          (ert-with-message-capture said
+            (borg-words-send)
+            (should (string-match-p "borg: item 13: " said))))
+        (should-not borg--sending)
+        (should-not buffer-read-only)
+        ;; Where borg does not take them.
+        (ert-with-message-capture said
+          (borg-words-send)
+          (should buffer-read-only)
+          (should-error (insert "and 443") :type 'buffer-read-only)
+          (should-error (borg-words-cancel) :type 'user-error)
+          (borg-test--until (string-match-p "item 13 is answered already" said)))
+        (should-not borg--sending)
+        (should-not buffer-read-only)))
+    ;; Shown again, the buffer holds the words and is not set up again.
+    (delete-file (expand-file-name "fail-answer" borg-test--dir))
+    (save-window-excursion
+      (with-current-buffer "*borg-inbox*"
+        (borg-test--goto "13 question")
+        (borg-answer))
+      (with-current-buffer (window-buffer)
+        (should (equal (buffer-string) "8080"))
+        (should (= fill-column 33))
+        (borg-words-send))
+      ;; She goes on in another window while borg answers, and stays there.
+      (let ((elsewhere (split-window (get-buffer-window "*borg-inbox*"))))
+        (select-window elsewhere)
+        (switch-to-buffer (get-buffer-create "*borg-test-elsewhere*"))
+        (borg-test--until (not (get-buffer "*borg-answer: work 13*")))
+        (should (eq (selected-window) elsewhere))))
+    (should (equal (borg-test--input) "8080"))))
+
+(ert-deftest borg-test-a-sent-answer-returns-to-the-inbox-from-a-window-it-took-over ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 13 "question" "Which port?" '(directive . "d1")))
+    (borg-test--write "answer.out" "Done.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (save-window-excursion
+      ;; Two windows side by side, which the words do not split further.
+      (delete-other-windows)
+      (switch-to-buffer "*borg-inbox*")
+      (let ((code (split-window-right)))
+        (set-window-buffer code (get-buffer-create "*borg-test-code*"))
+        (borg-test--goto "13 question")
+        (borg-answer)
+        (should (eq (selected-window) code))
+        (insert "8080")
+        (borg-words-send)
+        (borg-test--until (not (get-buffer "*borg-answer: work 13*")))
+        (should (eq (window-buffer) (get-buffer "*borg-inbox*")))
+        (should (eq (window-buffer code) (get-buffer "*borg-test-code*")))))))
+
+(ert-deftest borg-test-a-result-is-accepted-with-a-comment-without-a-question ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 14 "result" "Coverage is at 90%." '(directive . "d1")))
+    (borg-test--write "answer.out" "Done.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked with a comment"))))
+      (save-window-excursion
+        (with-current-buffer "*borg-inbox*"
+          (borg-test--goto "14 result")
+          (borg-accept t))
+        (with-current-buffer (window-buffer)
+          ;; A header line shows %% as %.
+          (should (equal header-line-format
+                         (concat " C-c C-c accepts it and closes d1, C-c C-k cancels."
+                                 "  Your comment on: Coverage is at 90%%.")))
+          (insert "Nice.")
+          (borg-words-send)
+          (borg-test--until (not (get-buffer "*borg-accept: work 14*"))))))
+    (should (member "answer 14 accept - --cube work" (borg-test--calls)))
+    (should (equal (borg-test--input) "Nice."))))
+
+(ert-deftest borg-test-a-comment-accepts-the-step-as-it-was-seen ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-test--write "answer.out" "Done.")
+    (borg-test--write "fail-answer" "borg: the vinculum of work does not answer\n")
+    (borg-test--open-approval)
+    (let ((cube (car borg--cubes)))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "Asked with a comment"))))
+        ;; Closed, it is opened, and no comment is written on it.
+        (magit-section-hide (magit-current-section))
+        (save-window-excursion
+          (borg-accept t)
+          (should (eq (window-buffer) (get-buffer "*borg-inbox*"))))
+        (should-not (get-buffer "*borg-accept: work 12*"))
+        (should-not (oref (magit-current-section) hidden))
+        (save-window-excursion
+          (borg-accept t)
+          (with-current-buffer (window-buffer)
+            (should (equal (buffer-name) "*borg-accept: work 12*"))
+            (should (equal header-line-format
+                           (concat " C-c C-c accepts it, C-c C-k cancels."
+                                   "  Your comment on: commit on main: Fix it")))
+            (insert "Thanks.")
+            (ert-with-message-capture said
+              (borg-words-send)
+              (borg-test--until (string-match-p "does not answer" said)))
+            (should-not borg--sending)
+            ;; It changes while she writes, and is sent again as it was seen.
+            (borg-test--approval (concat borg-test--draft "+three\n") "seal-2")
+            (borg-test--event "inbox.changed" "12")
+            (borg-test--until (equal (nth 2 (borg--draft cube 12)) "seal-2"))
+            (borg-test--write "fail-answer" "borg: what item 12 would do has changed since it was shown\n")
+            (ert-with-message-capture said
+              (borg-words-send)
+              (borg-test--until (string-match-p "has changed" said)))
+            (should (equal (buffer-string) "Thanks."))))
+        (should (equal (borg-test--calls "answer")
+                       '("answer 12 accept --seen=seal-1 - --cube work"
+                         "answer 12 accept --seen=seal-1 - --cube work")))
+        ;; Looked at again, it is accepted with the words.
+        (delete-file (expand-file-name "fail-answer" borg-test--dir))
+        (with-current-buffer "*borg-inbox*"
+          (borg-test--until (equal (nth 2 (borg--draft cube 12)) "seal-2"))
+          (should (string-match-p "^ +\\+three$" (buffer-string)))
+          (borg-test--goto "12 approval")
+          (save-window-excursion
+            (borg-accept t)
+            (with-current-buffer (window-buffer)
+              (should (equal (buffer-string) "Thanks."))
+              (borg-words-send)
+              (borg-test--until (not (get-buffer "*borg-accept: work 12*"))))))
+        (should (equal (car (last (borg-test--calls "answer")))
+                       "answer 12 accept --seen=seal-2 - --cube work"))
+        (should (equal (borg-test--input) "Thanks."))))))
 
 (ert-deftest borg-test-what-happens-is-shown-and-a-parked-directive-notifies ()
   (borg-test--with-borg
