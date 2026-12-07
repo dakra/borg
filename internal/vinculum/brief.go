@@ -97,24 +97,34 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	b.WriteString("- Keep the record current. After each decision, and whenever the state of the work changes, run `borg note`. " +
 		"A fresh body must be able to take the work over from the record alone.\n")
 	if len(areas) > 0 {
-		const request = "NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. " +
-			"TEXT is all it knows, so name the goal, the files, and what is already done or ruled out. " +
-			"Its report arrives as mail; go on with other work meanwhile, or end your turn and you are woken."
+		const name = "NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. "
+		const report = "Its report arrives as mail; go on with other work meanwhile, or end your turn and you are woken.\n"
 		if fromQueen {
 			own := ""
 			if d.Area != "" {
 				own = ", your own included"
 			}
-			b.WriteString("- You need not do all of the work yourself: `borg request AREA --workspace W --name NAME TEXT` starts a drone in an area" + own + ". " +
-				request + " A report is its drone's claim: check it before you pass it on to the Queen.\n" +
-				"- Reasons to hand work over: it belongs to another area; parts of it do not depend on each other and can run at once, " +
-				"a drone to each part; it is long enough to keep you from the Queen or to fill your context. " +
-				"Do yourself what is quicker done than explained. " +
+			b.WriteString("- You plan and decide; the building goes to other drones. Read what the work touches, " +
+				"make the decisions that need thought, and bring the Queen those that are hers. " +
+				"Write the plan into the record as it forms, so that a compaction does not take it. " +
+				"Then hand the implementation over: `borg request AREA --workspace W --name NAME TEXT` starts a drone in an area" + own + ". " +
+				name +
+				"TEXT is all it knows, so write it as a plan to build from: what is to be so in the end, the files and what changes in each, " +
+				"the decisions made and why, what is ruled out, and how it is checked. " +
+				report +
+				"- Parts that do not depend on each other each go to a drone, at once. " +
+				"A part that needs planning of its own goes to a drone at your own size and effort, " +
+				"with the assignment to plan it and to hand its building on.\n" +
+				"- Do yourself what is quicker done than written as a plan: an answer, a look, a change of a few lines. " +
 				"Your harness's own subagents are part of you, with no record and no terminal the Queen can look into: " +
-				"they suit a search or a second look. Where the line runs is yours to judge.\n")
+				"they suit a search or a second look.\n" +
+				"- A report is its drone's claim. Read the diff and check it against the plan before you pass it on to the Queen. " +
+				"When a build falls short, tell its drone what is missing with `borg ask DESIGNATION TEXT`, and have it report again.\n")
 		} else {
 			b.WriteString("- Work that belongs to another area goes to that area: `borg request AREA --workspace W --name NAME TEXT` starts a drone there. " +
-				request + "\n")
+				name +
+				"TEXT is all it knows, so name the goal, the files, and what is already done or ruled out. " +
+				report)
 		}
 		b.WriteString("- A quick question goes to `borg ask`: to an area, to a drone by its designation")
 		if !fromQueen {

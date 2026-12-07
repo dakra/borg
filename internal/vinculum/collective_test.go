@@ -172,22 +172,29 @@ func TestARequestStartsADroneOfTheAreaWithItsAssignment(t *testing.T) {
 	}
 }
 
-func TestTheQueensDroneIsToldWhenToHandWorkOver(t *testing.T) {
+func TestTheQueensDronePlansAndHandsTheBuildingOver(t *testing.T) {
 	c := newCube(t)
 	c.twoAreas()
-	const reasons = "- Reasons to hand work over: it belongs to another area; parts of it do not depend on each other and can run at once, " +
-		"a drone to each part; it is long enough to keep you from the Queen or to fill your context. " +
-		"Do yourself what is quicker done than explained. " +
-		"Your harness's own subagents are part of you, with no record and no terminal the Queen can look into: " +
-		"they suit a search or a second look. Where the line runs is yours to judge.\n"
 
 	top := c.newDirective("Ship the feature.")
 	brief := c.brief(top.RexBlock)
 	for _, want := range []string{
-		"- You need not do all of the work yourself: `borg request AREA --workspace W --name NAME TEXT` starts a drone in an area. " +
-			"NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. TEXT is all it knows",
-		"A report is its drone's claim: check it before you pass it on to the Queen.\n",
-		reasons,
+		"- You plan and decide; the building goes to other drones. Read what the work touches, " +
+			"make the decisions that need thought, and bring the Queen those that are hers. " +
+			"Write the plan into the record as it forms, so that a compaction does not take it. " +
+			"Then hand the implementation over: `borg request AREA --workspace W --name NAME TEXT` starts a drone in an area. " +
+			"NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. " +
+			"TEXT is all it knows, so write it as a plan to build from: what is to be so in the end, the files and what changes in each, " +
+			"the decisions made and why, what is ruled out, and how it is checked. " +
+			"Its report arrives as mail; go on with other work meanwhile, or end your turn and you are woken.\n",
+		"- Parts that do not depend on each other each go to a drone, at once. " +
+			"A part that needs planning of its own goes to a drone at your own size and effort, " +
+			"with the assignment to plan it and to hand its building on.\n",
+		"- Do yourself what is quicker done than written as a plan: an answer, a look, a change of a few lines. " +
+			"Your harness's own subagents are part of you, with no record and no terminal the Queen can look into: " +
+			"they suit a search or a second look.\n",
+		"- A report is its drone's claim. Read the diff and check it against the plan before you pass it on to the Queen. " +
+			"When a build falls short, tell its drone what is missing with `borg ask DESIGNATION TEXT`, and have it report again.\n",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief of the Queen's drone lacks %q:\n%s", want, brief)
@@ -204,10 +211,45 @@ func TestTheQueensDroneIsToldWhenToHandWorkOver(t *testing.T) {
 	child := c.request(top.RexBlock, "alpha", "none", "Add the endpoint.")
 	brief = c.brief(child.RexBlock)
 	if !strings.Contains(brief, "- Work that belongs to another area goes to that area: `borg request AREA --workspace W --name NAME TEXT` starts a drone there. "+
-		"NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. TEXT is all it knows") ||
-		strings.Contains(brief, "You need not do all") || strings.Contains(brief, "Reasons to hand work over") {
+		"NAME is what its directive is called: up to five lower-case words joined by hyphens that say what the work is. "+
+		"TEXT is all it knows, so name the goal, the files, and what is already done or ruled out. "+
+		"Its report arrives as mail; go on with other work meanwhile, or end your turn and you are woken.\n") ||
+		strings.Contains(brief, "You plan and decide") || strings.Contains(brief, "A report is its drone's claim") {
 		t.Errorf("the brief of a requested drone:\n%s", brief)
 	}
+
+	// The builder that reported takes what is missing and reports again.
+	c.firstTurn(child.RexBlock)
+	c.must(child.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "The endpoint is added."}, nil)
+	c.endTurn(top.RexBlock)
+	answer := c.ask(top.RexBlock, "alpha-3", "The endpoint lacks a test: add one and report again.")
+	eventually(t, "the builder is woken for what is missing", func() bool { return len(c.rex.typed(child.RexBlock)) > 0 })
+	if mail := c.prompt(child.RexBlock, WakeLine); !strings.Contains(mail, "The endpoint lacks a test: add one and report again.") {
+		t.Errorf("the builder was handed %q", mail)
+	}
+	c.must(child.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "The test is added."}, nil)
+	if mail := c.endTurn(top.RexBlock); !strings.Contains(mail, "report from alpha-3") || !strings.Contains(mail, "The test is added.") {
+		t.Errorf("the second report reached the asker as %q", mail)
+	}
+	c.must(child.RexBlock, "POST", "/v1/reply", api.ReplyRequest{Text: "Added, and reported."}, nil)
+	if a := <-answer; !a.Answered || a.Answer != "Added, and reported." {
+		t.Errorf("ask returned %+v", a)
+	}
+
+	// A builder that is still in a turn is told itself, and no clone of it.
+	c.hook(child.RexBlock, "start", `{"session_id":"alpha-session"}`)
+	c.rex.setState(child.RexBlock, rex.StatusWorking)
+	tabs := c.rex.tabs()
+	answer = c.ask(top.RexBlock, "alpha-3", "The test fails on an empty list: fix it and report again.")
+	eventually(t, "what is missing waits for the builder", func() bool { return c.waiting(child.Directive) == 1 })
+	if c.rex.tabs() != tabs {
+		t.Errorf("a clone was started for what the builder's work lacks")
+	}
+	if mail := c.endTurn(child.RexBlock); !strings.Contains(mail, "The test fails on an empty list: fix it and report again.") {
+		t.Errorf("the builder was handed %q", mail)
+	}
+	c.must(child.RexBlock, "POST", "/v1/reply", api.ReplyRequest{Text: "Fixed."}, nil)
+	<-answer
 }
 
 func TestWhatARequestNeeds(t *testing.T) {
@@ -416,6 +458,21 @@ func TestBudgets(t *testing.T) {
 	if text.Text != top.Directive+": requests 4 deep, 3 drones at once, sizes up to l, efforts up to high" {
 		t.Errorf("budget answered %q", text.Text)
 	}
+
+	// By default the budget allows the Queen's directive and four requests,
+	// each from the one before.
+	deep := c.newDirective("deep work")
+	c.must("", "POST", "/v1/budget", api.BudgetRequest{Directive: deep.Directive}, &text)
+	if text.Text != deep.Directive+": requests 5 deep, 20 drones at once, sizes up to l, efforts up to high" {
+		t.Errorf("the default budget is %q", text.Text)
+	}
+	block := deep.RexBlock
+	for _, level := range []string{"second", "third", "fourth", "fifth"} {
+		block = c.request(block, "alpha", "none", level+" level down").RexBlock
+	}
+	if code := c.call(block, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Name: "sixth-level", Text: "sixth level"}, nil); code != http.StatusConflict {
+		t.Errorf("a request at depth 6 answered %d", code)
+	}
 }
 
 func TestTheCubeSetsTheDefaultBudget(t *testing.T) {
@@ -458,21 +515,6 @@ func TestAReportReachesABusyAskerAtTheEndOfItsTurn(t *testing.T) {
 		}
 	}
 	if d, _ := c.srv.Store.Drone("drone-1"); d.Activity == store.ActivityIdle {
-
-	// By default the budget allows the Queen's directive and four requests,
-	// each from the one before.
-	deep := c.newDirective("deep work")
-	c.must("", "POST", "/v1/budget", api.BudgetRequest{Directive: deep.Directive}, &text)
-	if text.Text != deep.Directive+": requests 5 deep, 20 drones at once, sizes up to l, efforts up to high" {
-		t.Errorf("the default budget is %q", text.Text)
-	}
-	block := deep.RexBlock
-	for _, level := range []string{"second", "third", "fourth", "fifth"} {
-		block = c.request(block, "alpha", "none", level+" level down").RexBlock
-	}
-	if code := c.call(block, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Name: "sixth-level", Text: "sixth level"}, nil); code != http.StatusConflict {
-		t.Errorf("a request at depth 6 answered %d", code)
-	}
 		t.Error("a drone that was handed mail is idle")
 	}
 	// The next end of turn has nothing to hand over.

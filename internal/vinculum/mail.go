@@ -396,6 +396,11 @@ func (s *Server) addressee(ctx context.Context, asker store.Drone, target string
 	// A working drone is not interrupted: a clone of it answers. A drone
 	// that has not had its first prompt has no conversation to clone.
 	to := addressee{directive: directive}
+	// A drone that has reported is asked itself by its asker: what its work
+	// lacks is for it to do, and a clone changes no files.
+	if d, err := s.Home.Directive(directive); err == nil && d.Parent == asker.Directive && d.State == home.StateDelivered {
+		return to, nil
+	}
 	holder, err := s.Store.Holder(directive)
 	if err != nil || holder.SessionID == "" || holder.RexBlock == "" || holder.Activity == store.ActivityStarting {
 		return to, nil

@@ -303,7 +303,7 @@ Every body starts with the same one-line prompt: run `borg brief` and follow it.
 The session-start hook has by then told the body what borg is; without that, a body may take the brief for untrusted tool output and decline it.
 The brief is the vinculum's answer: what borg's words mean, how to use borg, one line per area, the directive's record, the assignment, and the shared-tree rules where they apply.
 It says that the Queen reads what reaches her inbox as Markdown, and to write that as the drone writes in its terminal, in short paragraphs, with a list where there are several things. The brief of a drone the Queen started adds that the first line of a question to her is its title there.
-In a cube with areas, the brief of a drone the Queen started also says when to hand work to other drones: work of another area, parts that can run at once, and work long enough to keep the drone from her or to fill its context. Where the line runs is the drone's to judge.
+In a cube with areas, the brief of a drone the Queen started gives it the part of the one who plans and decides. It reads what the work touches, decides, and writes the plan into the record. It hands the building to other drones with requests whose text is that plan, parts that do not depend on each other at once, and a part that needs planning of its own to a drone at its own size and effort. It checks each report against the plan, and tells a drone whose build falls short what is missing with `borg ask`. What is quicker done than written as a plan it does itself.
 The same command serves a fresh body, a hand over and a drone after a compact.
 
 ### Delivery
@@ -331,7 +331,7 @@ The vinculum knows its own wake line, so anything else submitted in a drone's te
 `borg ask` waits up to 100 seconds for the answer; a later answer arrives as mail.
 
 - **To an area:** a fresh body of the area starts for the one question.
-- **To a drone, by its designation or as `asker`:** a drone that is working is not interrupted. A clone of it answers, where the harness can clone and the budget has room. Otherwise the question arrives as mail, and the drone answers with `borg reply`.
+- **To a drone, by its designation or as `asker`:** a drone that is working is not interrupted. A clone of it answers, where the harness can clone and the budget has room. Otherwise the question arrives as mail, and the drone answers with `borg reply`. A drone that has reported gets its asker's question itself, also while it works: what its work lacks is for it to do, and a clone changes no files.
 
 - **To the Queen, as `queen`, or as `asker` from a directive she started:** the question becomes an inbox item and the command returns at once. Only a drone at the top asks her; a drone below asks its asker.
 
@@ -622,6 +622,7 @@ Several cubes side by side, shown together in the inbox.
 - The words of a directive go to the namer's API whole, whatever harness and vendor the directive's drone runs on.
 - With a model named outright that lacks the effort, a Codex or agy drone does not start. The Queen names a lower effort.
 - Mail for a drone whose harness reported an error waits until someone prompts the drone: the vinculum wakes a drone only at rest.
+- A drone that works on what its asker found missing after its report holds a delivered directive: it does not count in the budget, and `borg ls` and its asker's brief show its request as delivered.
 - A model named without a harness runs on the first subscription's harness at each start. After the order of the list changes, that may be a harness that does not have the model.
 - A named model that no subscription of its harness has for a size spends the first of them, and a review of its work avoids that one's vendor, which may not be the model's.
 - An area that names only a model runs it on its asker's harness, which in a cube with several vendors may be one that does not have that model.
