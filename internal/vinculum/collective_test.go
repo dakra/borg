@@ -172,6 +172,42 @@ func TestARequestStartsADroneOfTheAreaWithItsAssignment(t *testing.T) {
 	}
 }
 
+func TestTheQueensDroneIsToldWhenToHandWorkOver(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	const reasons = "- Reasons to hand work over: it belongs to another area; parts of it do not depend on each other and can run at once, " +
+		"a drone to each part; it is long enough to keep you from the Queen or to fill your context. " +
+		"Do yourself what is quicker done than explained. " +
+		"Your harness's own subagents are part of you, with no record and no terminal the Queen can look into: " +
+		"they suit a search or a second look. Where the line runs is yours to judge.\n"
+
+	top := c.newDirective("Ship the feature.")
+	brief := c.brief(top.RexBlock)
+	for _, want := range []string{
+		"- You need not do all of the work yourself: `borg request AREA --workspace W TEXT` starts a drone in an area. TEXT is all it knows",
+		"A report is its drone's claim: check it before you pass it on to the Queen.\n",
+		reasons,
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the brief of the Queen's drone lacks %q:\n%s", want, brief)
+		}
+	}
+
+	var ofAlpha api.Started
+	c.must("block:queen", "POST", "/v1/new", api.NewRequest{Words: "Fix alpha.", Area: "alpha", Dir: c.work, Model: "haiku"}, &ofAlpha)
+	if brief := c.brief(ofAlpha.RexBlock); !strings.Contains(brief, "starts a drone in an area, your own included. ") {
+		t.Errorf("the brief of the Queen's drone in an area does not say that its own area takes a request:\n%s", brief)
+	}
+
+	// A requested drone builds what it is assigned.
+	child := c.request(top.RexBlock, "alpha", "none", "Add the endpoint.")
+	brief = c.brief(child.RexBlock)
+	if !strings.Contains(brief, "- Work that belongs to another area goes to that area: `borg request AREA --workspace W TEXT` starts a drone there. TEXT is all it knows") ||
+		strings.Contains(brief, "You need not do all") || strings.Contains(brief, "Reasons to hand work over") {
+		t.Errorf("the brief of a requested drone:\n%s", brief)
+	}
+}
+
 func TestWhatARequestNeeds(t *testing.T) {
 	c := newCube(t)
 	c.twoAreas()

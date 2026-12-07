@@ -2,7 +2,7 @@
 
 Borg lets one person work through many coding-agent sessions at once.
 
-You are the Queen. You give a directive to a drone: a Claude Code, Codex, pi or Antigravity (`agy`) session in a Rex terminal. The drone hands parts of the work to other drones, by area, and they report back to it. What needs you waits in one inbox: questions, lasting steps to approve, and results.
+You are the Queen. You give a directive to a drone: a Claude Code, Codex, pi or Antigravity (`agy`) session in a Rex terminal. The drone decides what it does itself and what it hands to other drones, by area: they work at once and report back to it. What needs you waits in one inbox: questions, lasting steps to approve, and results.
 
 [VISION.md](VISION.md) says what borg is for. [PLAN.md](PLAN.md) says how it is built, describes every command and file, and lists under "Open" what does not work yet.
 
