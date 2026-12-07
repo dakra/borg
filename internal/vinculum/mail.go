@@ -597,12 +597,18 @@ func (s *Server) questionTurnEnded(drone store.Drone) string {
 		return fmt.Sprintf("You have not answered question %d. Answer it with `borg reply TEXT`; "+
 			"if you cannot answer it, say so and why in that reply.", drone.Question)
 	}
-	s.answerFor(drone, "ended its turn without an answer")
+	s.answerAndRetire(drone, "ended its turn without an answer")
+	return ""
+}
+
+// answerAndRetire answers the question of a body that will not answer it
+// itself, and closes the body's tab after a while.
+func (s *Server) answerAndRetire(drone store.Drone, why string) {
+	s.answerFor(drone, why)
 	if err := s.Store.SetActivity(drone.Designation, store.ActivityRetiring); err != nil {
 		s.logf("retire %s: %v", drone.Designation, err)
 	}
 	s.retireAfter(drone, s.RetireAfter)
-	return ""
 }
 
 // answerFor answers the question of a body that will not answer it itself,

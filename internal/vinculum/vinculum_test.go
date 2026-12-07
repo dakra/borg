@@ -33,6 +33,7 @@ type fakeRex struct {
 	started []rex.StartOptions
 	closed  []string
 	state   map[string]string // by block: what its program reports; done when unset
+	says    map[string]string // by block: its program's own words about its state
 	pasted  []pasted
 	labels  []string          // of the sessions
 	killed  []string          // sessions
@@ -168,7 +169,7 @@ func (f *fakeRex) Status(ctx context.Context, session, block string) (rex.Status
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if state, ok := f.state[block]; ok {
-		return rex.Status{State: state}, nil
+		return rex.Status{State: state, Msg: f.says[block]}, nil
 	}
 	return rex.Status{State: rex.StatusDone}, nil
 }

@@ -81,8 +81,11 @@ func (s *Server) drop(directive, drone, why string, kinds ...string) {
 	}
 }
 
-// watchBlocked keeps the inbox in line with the drones that wait for a
-// person in their terminal, such as at a harness's own dialog.
+// watchBlocked tells of the drones that do not go on by themselves. One that
+// waits for a person in its terminal, such as at a harness's own dialog, is
+// in the inbox while it waits. An error that a drone's harness reports is
+// told once while it stands, to whoever the drone answers to; a body that is
+// retiring answers to nobody any more.
 func (s *Server) watchBlocked(ctx context.Context) {
 	drones, err := s.Store.Drones(true)
 	if err != nil {
@@ -96,22 +99,74 @@ func (s *Server) watchBlocked(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if status.State != rex.StatusBlocked {
-			s.drop(d.Directive, d.Designation, "it no longer waits", store.ItemBlocked)
-			continue
+		still := func() bool {
+			live, err := s.Store.DroneByBlock(d.RexBlock)
+			return err == nil && live.Designation == d.Designation
 		}
-		what := status.Msg
-		if what == "" {
-			what = "its harness asks something"
+		state := status.State
+		if state != rex.StatusBlocked && (state != rex.StatusError || d.Activity == store.ActivityRetiring) {
+			state = ""
 		}
-		s.notice(store.ItemBlocked, d.Directive, d.Designation,
-			d.Designation+" waits for you in its terminal: "+firstLine(what, 80),
-			"The drone cannot go on until someone answers in its terminal. Its harness says: "+what,
-			func() bool {
-				live, err := s.Store.DroneByBlock(d.RexBlock)
-				return err == nil && live.Designation == d.Designation
-			})
+		s.mailMu.Lock()
+		was := s.halted[d.Designation]
+		if state == "" {
+			delete(s.halted, d.Designation)
+		} else {
+			if s.halted == nil {
+				s.halted = map[string]string{}
+			}
+			s.halted[d.Designation] = state
+		}
+		s.mailMu.Unlock()
+		if state == "" || was != "" && was != state {
+			s.drop(d.Directive, d.Designation, "it no longer waits for that", store.ItemBlocked)
+		}
+		switch {
+		case state == rex.StatusBlocked:
+			what := status.Msg
+			if what == "" {
+				what = "its harness asks something"
+			}
+			s.notice(store.ItemBlocked, d.Directive, d.Designation,
+				d.Designation+" waits for you in its terminal: "+firstLine(what, 80),
+				"The drone cannot go on until someone answers in its terminal. Its harness says: "+what, still)
+		case state == rex.StatusError && was != state:
+			s.harnessFailed(d, status.Msg, still)
+		}
 	}
+}
+
+// harnessFailed tells whoever a drone answers to that its harness reported
+// an error: the drone that waits for its answer, the drone that requested
+// its directive, or the Queen.
+func (s *Server) harnessFailed(d store.Drone, says string, still func() bool) {
+	s.logf("the harness of %s reported an error", d.Designation)
+	if d.Question != 0 {
+		s.answerAndRetire(d, "got an error from its harness")
+		return
+	}
+	if says != "" {
+		says = " It says: " + says
+	}
+	asker := ""
+	if dir, err := s.Home.Directive(d.Directive); err == nil {
+		asker = dir.Parent
+	}
+	if asker == "" {
+		s.notice(store.ItemBlocked, d.Directive, d.Designation,
+			"the harness of "+d.Designation+" reported an error",
+			"Its terminal shows what went wrong."+says+
+				" In that state the drone is not woken for its mail, and it may not go on until someone prompts it there.", still)
+		return
+	}
+	if !still() {
+		return
+	}
+	s.tell(asker, 0, fmt.Sprintf("The harness of %s, the drone of your request %s, reported an error.%s "+
+		"In that state a drone is not woken for its mail, and it may not go on by itself. "+
+		"What went wrong shows in its terminal, where only the Queen can look. "+
+		"Close the request with `borg close %s` and request the work again, or tell whoever you answer to that it waits.",
+		d.Designation, d.Directive, says, d.Directive))
 }
 
 func (s *Server) inbox(ctx context.Context, c caller, req api.InboxRequest) (api.Inbox, error) {

@@ -218,7 +218,7 @@ The Rex tab's label carries the designation.
 - Such a session holds only what is put in it: the vinculum closes the shell tab a new session comes with, and ends the session when it holds no tab any more. A Rex server holds at most 64 sessions.
 - A tab opens without taking focus.
 - A `borg` call identifies its drone by `REX_BLOCK`.
-- Each harness reports its state to Rex: `working`, `done`, `idle`, `blocked` or `error`. A drone is at rest in `done` or `idle`. A `blocked` drone waits for a person, such as at Codex's folder trust dialog.
+- Each harness reports its state to Rex: `working`, `done`, `idle`, `blocked` or `error`. A drone is at rest in `done` or `idle`. A `blocked` drone waits for a person, such as at Codex's folder trust dialog. In `error` a turn has failed, such as on a model that the account does not offer.
 - One `rex events --all` stream carries the state changes of every Rex session.
 
 ### Environment
@@ -234,7 +234,7 @@ The Rex tab's label carries the designation.
   - A push is refused in every repository. Branches are protected in the repositories that hold the drone's directory and its area's projects. The drone's own branch is the branch of its worktree; a drone without a worktree has none.
 - Connectors are off. An area's `connectors = true` switches them on for its drones.
 - The SSH agent and the GitHub token stay. An area's `ssh = false` and `github = false` remove them: `borg drone-exec` starts the harness without `SSH_AUTH_SOCK` and without the token variables, and `GH_TOKEN` holds a placeholder, which `gh` uses before the token it has stored.
-- A drone runs without permission prompts. A drone that reports itself blocked becomes an inbox item.
+- A drone runs without permission prompts. A drone that reports itself blocked becomes an inbox item. An error that a drone's harness reports is told once while it stands: as an inbox item where the Queen started the directive, by mail to the drone that requested it otherwise. A body that was started for a question has the question answered for it, and its tab closes. Of a body that is done, having handed over or answered its question, nothing is told.
 
 ### The four harnesses
 
@@ -598,6 +598,7 @@ Several cubes side by side, shown together in the inbox.
 - A mark on a subscription as exhausted is kept per cube, also where several cubes spend the subscription.
 - An area names no size or effort of its own. Its drones run at what the request names.
 - With a model named outright that lacks the effort, a Codex or agy drone does not start. The Queen names a lower effort.
+- Mail for a drone whose harness reported an error waits until someone prompts the drone: the vinculum wakes a drone only at rest.
 - A model named without a harness runs on the first subscription's harness at each start. After the order of the list changes, that may be a harness that does not have the model.
 - A named model that no subscription of its harness has for a size spends the first of them, and a review of its work avoids that one's vendor, which may not be the model's.
 - An area that names only a model runs it on its asker's harness, which in a cube with several vendors may be one that does not have that model.

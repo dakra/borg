@@ -137,6 +137,7 @@ type Server struct {
 	wakes   map[string]*wake        // by directive: the wakes typed for its waiting mail
 	waiters map[int64]chan struct{} // by question: closed when its answer arrives
 	nudged  map[string]bool         // by designation: bodies reminded to answer their question
+	halted  map[string]string       // by designation: blocked or error, where its harness reported that on the last look
 }
 
 func (s *Server) now() time.Time {

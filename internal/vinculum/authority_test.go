@@ -883,6 +883,122 @@ func TestADroneThatWaitsForAPersonIsInTheInbox(t *testing.T) {
 	}
 }
 
+func TestAnErrorOfADronesHarnessReachesWhoeverItAnswersTo(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	top := c.new(api.NewRequest{})
+	child := c.request(top.RexBlock, "alpha", "none", "do it")
+	ctx := context.Background()
+	fail := func(block, says string) {
+		c.rex.mu.Lock()
+		c.rex.says = map[string]string{block: says}
+		c.rex.mu.Unlock()
+		c.rex.setState(block, rex.StatusError)
+		c.srv.watchBlocked(ctx)
+		c.srv.watchBlocked(ctx)
+	}
+	goOn := func(block string) {
+		c.rex.setState(block, rex.StatusWorking)
+		c.srv.watchBlocked(ctx)
+	}
+
+	// A requested drone: its asker is told once, and nothing waits for the Queen.
+	fail(child.RexBlock, "the model is not offered")
+	if n := c.waiting(top.Directive); n != 1 {
+		t.Fatalf("%d mails wait for the asker", n)
+	}
+	want := "The harness of alpha-2, the drone of your request " + child.Directive + ", reported an error. It says: the model is not offered " +
+		"In that state a drone is not woken for its mail, and it may not go on by itself. " +
+		"What went wrong shows in its terminal, where only the Queen can look. " +
+		"Close the request with `borg close " + child.Directive + "` and request the work again, or tell whoever you answer to that it waits."
+	if mail := c.endTurn(top.RexBlock); !strings.Contains(mail, "what became of your request\n\n"+want) {
+		t.Errorf("the asker was told %q", mail)
+	}
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("an error of a requested drone is in the inbox: %+v", items)
+	}
+
+	// An error that comes up again is told again, but not of a body that has handed over.
+	goOn(child.RexBlock)
+	fail(child.RexBlock, "")
+	if n := c.waiting(top.Directive); n != 1 {
+		t.Errorf("%d mails wait for the asker after a second error", n)
+	}
+	goOn(child.RexBlock)
+	if err := c.srv.Store.SetActivity("alpha-2", store.ActivityRetiring); err != nil {
+		t.Fatal(err)
+	}
+	fail(child.RexBlock, "")
+	if n := c.waiting(top.Directive); n != 1 {
+		t.Errorf("%d mails wait for the asker after an error of a body that has handed over", n)
+	}
+
+	// A drone the Queen started is in her inbox, until she closes the item
+	// or the drone goes on.
+	const title = "the harness of drone-1 reported an error"
+	fail(top.RexBlock, "")
+	items := c.items()
+	if len(items) != 1 || items[0].Kind != store.ItemBlocked || items[0].Drone != "drone-1" || items[0].Title != title ||
+		items[0].Body != "Its terminal shows what went wrong. In that state the drone is not woken for its mail, and it may not go on until someone prompts it there." {
+		t.Fatalf("an error of the Queen's drone gives %+v", items)
+	}
+	// A vinculum that starts anew finds the item and leaves it.
+	c.stop()
+	c.start()
+	c.srv.watchBlocked(ctx)
+	if again := c.items(); len(again) != 1 || again[0].ID != items[0].ID {
+		t.Fatalf("after a restart the inbox holds %+v", again)
+	}
+	if _, code := c.answer(items[0].ID, "", ""); code != http.StatusOK {
+		t.Fatalf("closing the item answered %d", code)
+	}
+	c.srv.watchBlocked(ctx)
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("an item she closed is back while the error stands: %+v", items)
+	}
+	goOn(top.RexBlock)
+	fail(top.RexBlock, "")
+	if items := c.items(); len(items) != 1 {
+		t.Fatalf("a second error of the Queen's drone gives %+v", items)
+	}
+	goOn(top.RexBlock)
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("a drone that goes on is still in the inbox: %+v", items)
+	}
+
+	// The item says what the drone waits for now.
+	c.rex.setState(top.RexBlock, rex.StatusBlocked)
+	c.srv.watchBlocked(ctx)
+	fail(top.RexBlock, "")
+	if items := c.items(); len(items) != 1 || items[0].Title != title {
+		t.Errorf("a blocked drone whose harness then fails gives %+v", items)
+	}
+	c.rex.setState(top.RexBlock, rex.StatusBlocked)
+	c.srv.watchBlocked(ctx)
+	if items := c.items(); len(items) != 1 || !strings.Contains(items[0].Title, "waits for you in its terminal") {
+		t.Errorf("a failed drone that then waits for a person gives %+v", items)
+	}
+}
+
+func TestAQuestionIsAnsweredForABodyWhoseHarnessFails(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	top := c.newDirective("work")
+	answer := c.ask(top.RexBlock, "alpha", "Anyone there?")
+	eventually(t, "the body is known by its block", func() bool { return c.rex.blockOf("alpha-2") != "" })
+
+	body := c.rex.blockOf("alpha-2")
+	c.rex.setState(body, rex.StatusError)
+	c.srv.watchBlocked(context.Background())
+	if a := <-answer; !a.Answered || !strings.Contains(a.Answer, "No answer: alpha-2 got an error from its harness.") {
+		t.Errorf("ask returned %+v", a)
+	}
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("the error of a body that answers a question is in the inbox: %+v", items)
+	}
+	eventually(t, "the body's tab closes", func() bool { return c.rex.isClosed(body) })
+}
+
 func TestToolCalls(t *testing.T) {
 	c := newCube(t)
 	c.twoAreas()

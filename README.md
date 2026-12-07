@@ -96,6 +96,8 @@ Each cube has a daemon, the vinculum. It starts with the first `borg` command fo
 
 Claude Code asks whether it trusts a repository it has not seen. Such a drone shows as blocked until you answer in its terminal.
 
+A drone whose harness reports an error, such as on a model that your account does not offer, waits in your inbox as well. When another drone asked for its work, that drone is told instead.
+
 ## Areas
 
 An area is a part of your work that drones address by name, such as a project or a service. `borg area add` in a project starts a drone there that looks at it and proposes its area. You can also ask a drone you talk to: "add an area for every project in ~/src". A proposal waits in your inbox with the exact file, and is written when you accept. An area is changed the same way, and you are shown the diff.
