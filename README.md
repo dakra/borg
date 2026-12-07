@@ -34,11 +34,11 @@ borg setup
 - the size and effort of a directive you start: `l high`;
 - the size and effort of a drone that a drone asks for: `l high`, or the directive's where that is lower.
 
-"Models" below says what a size and an effort are. pi runs the models of several vendors, so it is asked about first, and is listed only with the vendors you name for it, the preferred one first. With several it is listed once for each, as `pi-openai` and so on. `--yes` takes the answers without asking.
+"Models" below says what a size and an effort are. pi runs the models of several vendors, so it is asked about first, and is listed only with the vendors you name for it, the preferred one first. With several it is listed once for each, as `pi-openai` and so on. `--yes` takes the answers without asking. The file defines your accounts, and holds a commented-out `use` line that names them all.
 
 When you have no cube and nothing is missing, it asks whether to make one, and goes on as `borg cube init` does below.
 
-Once the file is there, `borg setup` leaves it as it is and checks it against the machine: each subscription's harness, its config directory and its sign-in, also in the lists of your cubes. It fails when one of these is missing, or Rex or git. For a harness that is installed, not signed out and not listed it shows the lines to add. agy has no command that says whether it is signed in.
+Once the file is there, `borg setup` leaves it as it is and checks it against the machine: each subscription's harness, its config directory and its sign-in, also those that your cubes use. It fails when one of these is missing for a subscription that drones use, or Rex or git is. For a harness that is installed, not signed out and not listed it shows the lines to add. agy has no command that says whether it is signed in.
 
 ## A first cube
 
@@ -49,15 +49,18 @@ cd ~/src
 borg cube init
 ```
 
-`borg cube init` checks that Rex, git and a harness are there, and says what is missing. Then it asks three things, each with an answer that Enter takes:
+`borg cube init` checks that Rex, git and a harness are there, and says what is missing. Then it asks four things, each with an answer that Enter takes:
 
 - the directory the cube's drones start in: the one you are in;
 - the cube's name: that directory's name, `src` here;
-- the directory for the cube's records, its home, which borg keeps: `~/.local/share/borg/src`.
+- the directory for the cube's records, its home, which borg keeps: `~/.local/share/borg/src`;
+- the accounts its drones run on, in the order they are tried: those that `~/.config/borg/subscriptions.toml` uses.
+
+It writes the answer to the last into `subscriptions.toml` in the cube's home, as a line `use = [...]`. Where it is the default, the line is commented out, and the cube follows `~/.config/borg/subscriptions.toml` as you change it.
 
 It makes the cube and starts a drone in that directory which helps you set it up: it looks at what is there, asks which projects become areas, and proposes them. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-src` when you are in none.
 
-`--yes` takes the answers without asking, and `--no-guide` starts no drone. `borg cube add NAME HOME [--dir DIR]` makes a cube without any of this, or registers a home that exists.
+`--yes` takes the answers without asking, `--dir`, `--home` and `--use` name them, and `--no-guide` starts no drone. `borg cube add NAME HOME [--dir DIR]` makes a cube without any of this, or registers a home that exists.
 
 ## A first directive
 
@@ -139,15 +142,20 @@ borg new --harness codex "…"            # Codex, at the size and effort of any
 borg new --model sonnet "…"             # one model, by its name
 ```
 
-A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. A `subscriptions.toml` says otherwise, and lists your accounts. `borg setup` writes the one in `~/.config/borg`, and you change it by hand:
+A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. A `subscriptions.toml` says otherwise, and defines your accounts. `borg setup` writes the one in `~/.config/borg`, and you change it by hand:
 
 ```toml
 size = "xl"                   # a directive you start
 effort = "xhigh"
+use = ["max"]                 # the accounts drones run on, in the order they are tried; all without it
 
 [request]                     # a drone that a drone asks for
 size = "l"
 effort = "high"
+
+[[subscription]]
+name = "max"
+harness = "claude"
 
 [[subscription]]
 name = "work"
@@ -156,7 +164,7 @@ config = "~/.claude-work"     # Claude Code's config directory for this account
 models = { xl = "opus" }      # this account's largest model
 ```
 
-Borg reads the file in the cube's home, and for what that one leaves open the file in `~/.config/borg`. So your own accounts and what you like to run on go in `~/.config/borg/subscriptions.toml`, and a cube that spends other accounts lists them in its own file. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
+Borg reads the file in the cube's home, and for what that one leaves open the file in `~/.config/borg`. Your accounts are defined in `~/.config/borg/subscriptions.toml` only, and an account that `use` leaves out is defined and not used, like `work` above. A cube that spends other accounts names them in its own file, `use = ["work"]`, which `borg cube init` writes. Both files are read anew for each drone. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
 
 A drone asks for no larger a model and no higher an effort than those of the directive you started, unless you allow it:
 

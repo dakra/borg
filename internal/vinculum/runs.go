@@ -240,10 +240,12 @@ func runOf(d store.Drone) run {
 }
 
 // vendorOf returns the vendor whose model a drone runs on, or "" when that
-// is not known.
+// is not known. Its subscription may be one the cube no longer uses.
 func vendorOf(subs home.Subscriptions, d store.Drone) string {
-	if sub, ok := subs.Find(d.Subscription); ok {
-		return sub.Vendor
+	for _, sub := range subs.Catalogue {
+		if sub.Name == d.Subscription {
+			return sub.Vendor
+		}
 	}
 	return home.VendorOf(d.Harness)
 }

@@ -301,17 +301,9 @@ func settleSetup(found []onMachine, q *asker) (setupPlan, error) {
 
 	_, err = q.settle("The harnesses your drones run in, the preferred one first", strings.Join(def, " "),
 		func(answer string) (string, error) {
-			list := words(answer)
-			if len(list) == 0 {
-				return "", fmt.Errorf("name at least one of %s", strings.Join(names, ", "))
-			}
-			for i, name := range list {
-				if !slices.Contains(names, name) {
-					return "", fmt.Errorf("%q is not one of %s", name, strings.Join(names, ", "))
-				}
-				if slices.Contains(list[:i], name) {
-					return "", fmt.Errorf("%s is named twice", name)
-				}
+			list, err := namesOf(answer, names)
+			if err != nil {
+				return "", err
 			}
 			plan.list = nil
 			for _, name := range list {
@@ -368,13 +360,18 @@ func (p setupPlan) file() string {
 size = %q
 effort = %q
 
+# The accounts below that drones run on, in the order they are tried, where
+# a cube's own subscriptions.toml names none. An account left out of it is
+# defined and not used. Without it, all are used, in the order below.
+# use = [%s]
+
 # A drone that a drone asks for.
 [request]
 size = %q
 effort = %q
 
 # Your accounts. A drone runs on the first one that has a model of its size.
-`, p.directive.Size, p.directive.Effort, p.request.Size, p.request.Effort)
+`, p.directive.Size, p.directive.Effort, quoted(names(p.list)), p.request.Size, p.request.Effort)
 	for _, sub := range p.list {
 		b.WriteString(subscriptionLines(sub) + "\n")
 	}
@@ -413,9 +410,10 @@ func (s *scan) runsAt(subs home.Subscriptions, at home.At) string {
 }
 
 // check prints each subscription of a list with what this machine has for
-// it, and returns those a drone cannot run on, each as a sentence. of says
-// whose list it is, as the end of "the subscription NAME".
-func (s *scan) check(out io.Writer, list []home.Subscription, of string) []string {
+// it, and returns those of them that used names and a drone cannot run on,
+// each as a sentence. of says whose list it is, as the end of "the
+// subscription NAME".
+func (s *scan) check(out io.Writer, list []home.Subscription, used []string, of string) []string {
 	var lacks []string
 	for _, sub := range list {
 		var state string
@@ -441,7 +439,7 @@ func (s *scan) check(out io.Writer, list []home.Subscription, of string) []strin
 			state, bad = fmt.Sprintf("%s, in %s, %s", sub.Harness, sub.Config, says), says.signedOut()
 		}
 		fmt.Fprintf(out, "  %s: %s\n", sub.Name, state)
-		if bad {
+		if bad && slices.Contains(used, sub.Name) {
 			lacks = append(lacks, fmt.Sprintf("the subscription %s%s: %s", sub.Name, of, state))
 		}
 	}
@@ -451,8 +449,8 @@ func (s *scan) check(out io.Writer, list []home.Subscription, of string) []strin
 // cmdSetup looks at what this machine has for drones to run on. Where
 // borg's config directory has no subscriptions.toml, it asks the Queen what
 // her drones run on and writes one. Where it has one, that file and the
-// lists of her cubes are checked against the machine. With no cube yet and
-// nothing missing, it asks whether to make one.
+// subscriptions her cubes use are checked against the machine. With no cube
+// yet and nothing missing, it asks whether to make one.
 func cmdSetup(e *env, args []string) error {
 	if inDrone() {
 		return errQueenOnly
@@ -520,7 +518,7 @@ func cmdSetup(e *env, args []string) error {
 		fmt.Fprintf(out, "Where nothing else is named, a directive runs on %s, and a drone that a drone asks for on %s.\n",
 			s.runsAt(subs, plan.directive), s.runsAt(subs, plan.request))
 		// She may have listed a harness that is signed out.
-		lacks = append(lacks, s.check(io.Discard, subs.List, "")...)
+		lacks = append(lacks, s.check(io.Discard, subs.List, names(subs.List), "")...)
 	case err != nil:
 		return err
 	default:
@@ -533,17 +531,20 @@ func cmdSetup(e *env, args []string) error {
 		}
 		fmt.Fprintf(out, "\n%s:\n  a directive of yours runs at the size %s and the effort %s; a drone that a drone asks for, at %s and %s\n",
 			path, subs.Size, subs.Effort, subs.Request.Size, subs.Request.Effort)
+		if written.Use != nil {
+			fmt.Fprintf(out, "  a cube without a use of its own runs on %s, in this order\n", strings.Join(names(subs.List), ", "))
+		}
 		if len(written.List) == 0 {
 			fmt.Fprintln(out, "  it lists no subscriptions, so the built-in one holds:")
 		}
-		lacks = append(lacks, s.check(out, subs.List, "")...)
+		lacks = append(lacks, s.check(out, subs.Catalogue, names(subs.List), "")...)
 
 		// The harnesses that could be listed: each with its first account
 		// that is signed in, or that the harness says nothing about.
 		var unlisted string
 		var add []home.Subscription
 		for _, h := range found {
-			listed := slices.ContainsFunc(subs.List, func(sub home.Subscription) bool { return sub.Harness == h.name })
+			listed := slices.ContainsFunc(subs.Catalogue, func(sub home.Subscription) bool { return sub.Harness == h.name })
 			i := slices.IndexFunc(h.accounts, func(a account) bool { return a.state.signedIn() || !a.state.said })
 			if h.installed && !listed && i >= 0 {
 				unlisted += fmt.Sprintf("  %s %s\n", h.name, h.state())
@@ -551,12 +552,15 @@ func cmdSetup(e *env, args []string) error {
 			}
 		}
 		if len(add) > 0 {
-			lead := "To list one, add its lines to the file:"
+			lead := "To list one, add its lines to the file"
 			if len(written.List) == 0 {
-				lead = "To list one, add its lines to the file after those of the built-in subscription, whose place a list in the file takes:"
-				add = append(slices.Clone(subs.List), add...)
+				lead += " after those of the built-in subscription, whose place a list in the file takes"
+				add = append(slices.Clone(subs.Catalogue), add...)
 			}
-			fmt.Fprintf(out, "\nInstalled, and not on the list:\n%s%s\n", unlisted, lead)
+			if written.Use != nil {
+				lead += ", and its name to use"
+			}
+			fmt.Fprintf(out, "\nInstalled, and not on the list:\n%s%s:\n", unlisted, lead)
 			for _, sub := range add {
 				fmt.Fprintf(out, "\n%s", indent(subscriptionLines(sub)))
 			}
@@ -564,14 +568,19 @@ func cmdSetup(e *env, args []string) error {
 	}
 
 	for _, name := range reg.Names() {
-		own, err := home.ReadSubscriptionsFile(filepath.Join(reg.Cubes[name].Home, home.SubscriptionsFile))
+		file := filepath.Join(reg.Cubes[name].Home, home.SubscriptionsFile)
+		uses, err := home.ReadSubscriptions(file, path)
+		var own home.Subscriptions
+		if err == nil {
+			own, err = home.ReadSubscriptionsFile(file)
+		}
 		switch {
 		case err != nil:
 			fmt.Fprintf(out, "\nThe cube %s: %v\n", name, err)
 			lacks = append(lacks, fmt.Sprintf("the cube %s: %v", name, err))
-		case len(own.List) > 0:
-			fmt.Fprintf(out, "\nThe cube %s has a list of its own:\n", name)
-			lacks = append(lacks, s.check(out, own.List, " of the cube "+name)...)
+		case own.Use != nil:
+			fmt.Fprintf(out, "\nThe cube %s uses %s:\n", name, strings.Join(own.Use, ", "))
+			lacks = append(lacks, s.check(out, uses.List, own.Use, " of the cube "+name)...)
 		}
 	}
 

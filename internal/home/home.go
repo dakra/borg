@@ -152,6 +152,16 @@ func (h *Home) SetDir(dir string) error {
 	return h.commit("Cube: its directory")
 }
 
+// WriteSubscriptions writes the cube's subscriptions.toml and commits it.
+func (h *Home) WriteSubscriptions(content string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.write(SubscriptionsFile, content); err != nil {
+		return err
+	}
+	return h.commit("Cube: its subscriptions")
+}
+
 // Path returns the absolute path of a file in the home.
 func (h *Home) Path(elem ...string) string {
 	return filepath.Join(append([]string{h.Dir}, elem...)...)

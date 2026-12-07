@@ -150,7 +150,8 @@ func TestAHarnessSaysWhetherItIsSignedIn(t *testing.T) {
 		t.Errorf("the harnesses were asked again with %q", got)
 	}
 
-	// A subscription is checked against the machine.
+	// A subscription is checked against the machine. One that is used,
+	// and that a drone cannot run on, is a lack.
 	work := t.TempDir()
 	standIn(t, bin, "agy")
 	list := []home.Subscription{ownAccount(t, "claude", ""), ownAccount(t, "claude", ""), ownAccount(t, "agy", ""), ownAccount(t, "agy", "")}
@@ -158,14 +159,13 @@ func TestAHarnessSaysWhetherItIsSignedIn(t *testing.T) {
 	list[1].Name, list[1].Config = "gone", filepath.Join(work, "none")
 	list[3].Name, list[3].Config = "gem", work
 	var said bytes.Buffer
-	lacks := s.check(&said, list, " of the cube t")
+	lacks := s.check(&said, list, []string{"work", "gone", "agy"}, " of the cube t")
 	if want := "  work: claude, in " + work + ", is signed in\n  gone: its config directory, " + work + "/none, is not there\n" +
 		"  agy: agy does not say whether it is signed in\n  gem: names a config directory, and agy takes none\n"; said.String() != want {
 		t.Errorf("the list is said to be:\n%s\nwant:\n%s", said.String(), want)
 	}
 	if want := []string{
 		"the subscription gone of the cube t: its config directory, " + work + "/none, is not there",
-		"the subscription gem of the cube t: names a config directory, and agy takes none",
 	}; !slices.Equal(lacks, want) {
 		t.Errorf("the list lacks %q\nwant           %q", lacks, want)
 	}
@@ -392,7 +392,8 @@ func TestSetup(t *testing.T) {
 	}
 	written := read(shared)
 	if !strings.Contains(written, "size = \"l\"\neffort = \"high\"\n") || !strings.Contains(written, "[[subscription]]\nname = \"claude\"\nharness = \"claude\"\n") ||
-		strings.Count(written, "\n[[subscription]]") != 1 || !strings.Contains(out, indent(written)) {
+		strings.Count(written, "\n[[subscription]]") != 1 || !strings.Contains(written, "\n# defined and not used. Without it, all are used, in the order below.\n# use = [\"claude\"]\n\n") ||
+		!strings.Contains(out, indent(written)) {
 		t.Errorf("it wrote:\n%s\nand printed:\n%s", written, out)
 	}
 
@@ -478,25 +479,40 @@ models = { s = "x" }
 		t.Errorf("borg setup with a file that has no list printed, %v:\n%s\nwant:\n%s", err, out, want)
 	}
 
-	// A cube's own list is checked as well; a cube's file that has none is
-	// not.
-	w.write(shared, "[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
+	// A subscription that no use names is checked, and is no lack. A
+	// cube's own use is checked as well; a cube's file without one is not.
+	w.write(shared, "use = [\"max\"]\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n[[subscription]]\nname = \"team\"\nharness = \"codex\"\n")
 	own := filepath.Join(w.home, home.SubscriptionsFile)
 	w.write(own, "size = \"s\"\n")
-	if out, err := setup(config, bin); err != nil || strings.Contains(out, "The cube t") {
-		t.Errorf("with a cube's file that has no list: %v\n%s", err, out)
+	out, err = setup(config, bin)
+	if want := machine + shared + ":\n  a directive of yours runs at the size l and the effort high; a drone that a drone asks for, at l and high\n" +
+		"  a cube without a use of its own runs on max, in this order\n  max: claude is signed in\n  team: codex is not signed in\n\n" +
+		"Installed, and not on the list:\n  pi is signed in for the models of anthropic\nTo list one, add its lines to the file, and its name to use:\n\n" +
+		"  [[subscription]]\n  name = \"pi\"\n  harness = \"pi\"\n  vendor = \"anthropic\"\n"; err != nil || out != want {
+		t.Errorf("borg setup with a subscription that is not used printed, %v:\n%s\nwant:\n%s", err, out, want)
 	}
-	w.write(own, "[[subscription]]\nname = \"team\"\nharness = \"codex\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
-	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t has a list of its own:\n  team: codex is not signed in\n  max: claude is signed in\n") ||
+	w.write(own, "use = [\"team\", \"max\"]\n")
+	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t uses team, max:\n  team: codex is not signed in\n  max: claude is signed in\n") ||
 		!strings.HasSuffix(out, "borg: this machine is not ready:\n  the subscription team of the cube t: codex is not signed in\n") {
-		t.Errorf("with a cube's own list: %v\n%s", err, out)
+		t.Errorf("with a cube's own use: %v\n%s", err, out)
 	}
-	w.write(own, "size = \"huge\"\n")
-	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t: "+own+`: the size, "huge", is not one of s, m, l, xl`) {
-		t.Errorf("with a cube's file that cannot be read: %v\n%s", err, out)
+	for content, why := range map[string]string{
+		"use = [\"nope\"]\n": own + ": use names nope, and " + shared + " defines no subscription of that name\n",
+		"[[subscription]]\nname = \"mine\"\nharness = \"claude\"\n": own + ": the block of the subscription mine belongs in " + shared +
+			", and a cube names the subscriptions it uses with use = [\"mine\"]\n",
+		"size = \"huge\"\n": own + `: the size, "huge", is not one of s, m, l, xl` + "\n",
+	} {
+		w.write(own, content)
+		if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t: "+why) {
+			t.Errorf("with a cube's file that says %q: %v\n%s", content, err, out)
+		}
 	}
 	if err := os.Remove(own); err != nil {
 		t.Fatal(err)
+	}
+	w.write(shared, "use = [\"nope\"]\n")
+	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "borg: "+shared+": use names nope, and "+shared+" defines no subscription of that name\n") {
+		t.Errorf("with a use of a subscription that is not defined: %v\n%s", err, out)
 	}
 	w.write(shared, "size = \"huge\"\n")
 	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "borg: "+shared+`: the size, "huge", is not one of s, m, l, xl`) {

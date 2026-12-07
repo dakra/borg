@@ -17,9 +17,9 @@ For the Queen:
                                your drones run in, and at what size and effort,
                                and writes subscriptions.toml in borg's config
                                directory; --yes takes its own answers. After
-                               that it checks the file, and the lists of your
-                               cubes, against the machine. With no cube yet, it
-                               asks whether to make one
+                               that it checks the file, and the subscriptions
+                               your cubes use, against the machine. With no
+                               cube yet, it asks whether to make one
   borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
            [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]
            [--worktree] [--grant GRANT]… [WORDS]
@@ -66,8 +66,9 @@ For the Queen:
                                once, and the highest size and effort a request
                                may name
   borg subscription            what drones run on: the size and effort of one
-                               that names none, and the subscriptions with
-                               their models and their state
+                               that names none, and the subscriptions the cube
+                               uses, in its order, with their models and their
+                               state
   borg subscription NAME exhausted [--for 5h] | available
                                say that a subscription's quota ran out, or is back
   borg usage [DIRECTIVE]       the bodies that were started and how long they
@@ -78,11 +79,15 @@ For the Queen:
                                not expire; --remove takes the pin away
   borg presence BLOCK|--none   say which drone's terminal you are in
   borg watch                   the stream of changes
-  borg cube init [NAME] [--dir DIR] [--home HOME] [--yes] [--no-guide]
+  borg cube init [NAME] [--dir DIR] [--home HOME] [--use SUBSCRIPTIONS]
+           [--yes] [--no-guide]
                                make a cube for the current directory, and start
                                a drone there that helps you set it up. It asks
-                               for the name, the directory and where the cube's
-                               records go; --yes takes its own answers
+                               for the name, the directory, where the cube's
+                               records go and the subscriptions it uses, of
+                               those in borg's config directory; --use names
+                               them, separated by spaces or commas, and --yes
+                               takes its own answers
   borg cube add NAME HOME [--dir DIR]
                                create a cube, or register an existing home
   borg cube set-dir NAME DIR | --none

@@ -28,10 +28,13 @@ func TestSizesAndEffortsFromTheCommandLine(t *testing.T) {
 		}
 	}
 	// The file in borg's config directory says what the cube's own leaves
-	// open.
-	w.write(filepath.Join(filepath.Dir(w.home), "config", "subscriptions.toml"), "size = \"xl\"\n[request]\neffort = \"medium\"\n")
-	w.write(filepath.Join(w.home, "subscriptions.toml"), `
-size = "m"
+	// open, and defines the subscriptions.
+	w.write(filepath.Join(w.home, "subscriptions.toml"), "size = \"m\"\n")
+	w.write(filepath.Join(filepath.Dir(w.home), "config", "subscriptions.toml"), `
+size = "xl"
+
+[request]
+effort = "medium"
 
 [[subscription]]
 name = "max"

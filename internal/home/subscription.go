@@ -28,17 +28,27 @@ type At struct {
 // drone for which none is named, and the subscriptions whose models they
 // run on. It is read from subscriptions.toml in the cube's home, then, for
 // what that file leaves open, from the file of that name in borg's config
-// directory, and last from what is built in. The Queen writes both files
-// by hand.
+// directory, and last from what is built in. `borg setup` writes the file
+// in the config directory and `borg cube init` a cube's, and the Queen
+// changes both by hand. Only the file in the config directory defines
+// subscriptions: it is the catalogue, and a cube names those it uses.
 type Subscriptions struct {
 	// Size and Effort are those of a directive the Queen starts.
 	Size   string `toml:"size"`
 	Effort string `toml:"effort"`
 	// Request holds those of a drone that a drone asks for.
 	Request At `toml:"request"`
+	// Use names the subscriptions of the catalogue that drones run on, in
+	// the order they are tried; nil for all of them, in the catalogue's
+	// order. It is taken whole from one file.
+	Use []string `toml:"use"`
 	// List holds the subscriptions in the order they are used: a body
-	// comes from the first one that fits. It is taken whole from one file.
+	// comes from the first one that fits. In one file by itself it holds
+	// those the file defines.
 	List []Subscription `toml:"subscription"`
+	// Catalogue holds every subscription that is defined, in the order of
+	// its file, also those that Use leaves out.
+	Catalogue []Subscription `toml:"-"`
 }
 
 // Subscription is one account with one harness.
@@ -118,17 +128,44 @@ func (h *Home) Subscriptions(shared string) (Subscriptions, error) {
 }
 
 // ReadSubscriptions reads what drones run on from a cube's file, then from
-// the shared one, then from what is built in.
+// the shared one, then from what is built in. The subscriptions are those
+// that the shared file defines, else the built-in one, and of them those
+// that the first file with a use names.
 func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
-	var s Subscriptions
-	for _, path := range []string{cube, shared} {
-		file, err := ReadSubscriptionsFile(path)
-		if err != nil {
-			return s, err
-		}
-		s.fill(file)
+	s, meta, err := decode(cube)
+	if err != nil {
+		return s, err
 	}
+	if len(s.List) > 0 {
+		name := s.List[0].Name
+		return s, fmt.Errorf("%s: the block of the subscription %s belongs in %s, and a cube names the subscriptions it uses with use = [%q]",
+			cube, name, shared, name)
+	}
+	if err := s.verify(cube, meta); err != nil {
+		return s, err
+	}
+	file, err := ReadSubscriptionsFile(shared)
+	if err != nil {
+		return s, err
+	}
+	of := cube
+	if s.Use == nil {
+		of = shared
+	}
+	s.fill(file)
 	s.fill(builtIn())
+	s.Catalogue = s.List
+	if s.Use == nil {
+		return s, nil
+	}
+	s.List = nil
+	for _, name := range s.Use {
+		i := slices.IndexFunc(s.Catalogue, func(sub Subscription) bool { return sub.Name == name })
+		if i < 0 {
+			return s, fmt.Errorf("%s: use names %s, and %s defines no subscription of that name", of, name, shared)
+		}
+		s.List = append(s.List, s.Catalogue[i])
+	}
 	return s, nil
 }
 
@@ -136,28 +173,43 @@ func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 // open is empty. A file that does not exist, or whose path is empty, leaves
 // everything open.
 func ReadSubscriptionsFile(path string) (Subscriptions, error) {
-	var s Subscriptions
-	if path == "" {
-		return s, nil
-	}
-	content, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
+	s, meta, err := decode(path)
 	if err != nil {
 		return s, err
 	}
+	return s, s.verify(path, meta)
+}
+
+// decode reads one file without looking at what it says.
+func decode(path string) (Subscriptions, toml.MetaData, error) {
+	var s Subscriptions
+	if path == "" {
+		return s, toml.MetaData{}, nil
+	}
+	content, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, toml.MetaData{}, nil
+	}
+	if err != nil {
+		return s, toml.MetaData{}, err
+	}
 	meta, err := toml.Decode(string(content), &s)
 	if err != nil {
-		return s, fmt.Errorf("%s: %w", path, err)
+		return s, meta, fmt.Errorf("%s: %w", path, err)
 	}
+	return s, meta, nil
+}
+
+// verify reports what is wrong with a file that decode read, and completes
+// its subscriptions.
+func (s *Subscriptions) verify(path string, meta toml.MetaData) error {
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
-		return s, fmt.Errorf("%s: %q is not a setting", path, unknown[0].String())
+		return fmt.Errorf("%s: %q is not a setting", path, unknown[0].String())
 	}
 	if err := s.check(); err != nil {
-		return s, fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	return s, nil
+	return nil
 }
 
 // fill takes from another file what s leaves open.
@@ -168,6 +220,9 @@ func (s *Subscriptions) fill(from Subscriptions) {
 		if *into == "" {
 			*into = value
 		}
+	}
+	if s.Use == nil {
+		s.Use = from.Use
 	}
 	if len(s.List) == 0 {
 		s.List = from.List
@@ -182,6 +237,14 @@ func (s *Subscriptions) check() error {
 		}
 		if at.Effort != "" && !slices.Contains(harness.Efforts, at.Effort) {
 			return fmt.Errorf("the effort%s, %q, is not one of %s", what, at.Effort, strings.Join(harness.Efforts, ", "))
+		}
+	}
+	if s.Use != nil && len(s.Use) == 0 {
+		return errors.New("use names no subscription: name those drones run on, or leave use out for all of them")
+	}
+	for i, name := range s.Use {
+		if slices.Contains(s.Use[:i], name) {
+			return fmt.Errorf("use names %s twice", name)
 		}
 	}
 	for i := range s.List {

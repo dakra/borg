@@ -6,11 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dakra/borg/internal/cubes"
+	"github.com/dakra/borg/internal/home"
 )
 
 // program puts a program that does nothing in a directory.
@@ -68,7 +71,15 @@ func TestCubeInit(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	for _, name := range []string{"my-work", "two", "three", "four", "on-codex"} {
+	read := func(path string) string {
+		t.Helper()
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(content)
+	}
+	for _, name := range []string{"my-work", "two", "three", "four", "on-codex", "on-max", "on-plus"} {
 		t.Cleanup(func() { w.queen("vinculum", "stop", "--cube", name).Run() })
 	}
 
@@ -106,11 +117,43 @@ func TestCubeInit(t *testing.T) {
 	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-codex"); err == nil || !strings.Contains(out, shared+`: the size, "huge", is not one of s, m, l, xl`) {
 		t.Errorf("with a file that cannot be read: %v\n%s", err, out)
 	}
-	w.write(shared, "effort = \"xhigh\"\n[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n")
+	w.write(shared, "effort = \"xhigh\"\n[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
 	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-codex"); err != nil {
 		t.Errorf("on a machine with the harness of the first subscription: %v\n%s", err, out)
 	}
 	if out := w.must(w.queen("ls", "--cube", "on-codex")); !strings.Contains(out, "codex/gpt-6.2-sol xhigh (l, plus)") {
+		t.Errorf("the drone that helps runs on:\n%s", out)
+	}
+	// The cube's file names the subscriptions it uses: commented out where
+	// they are those of the shared file, which the cube then follows.
+	if got, want := read(filepath.Join(data, "borg", "on-codex", "subscriptions.toml")), "# This cube uses the accounts that "+tilde(shared)+" names.\n"+
+		"# For a list of its own, in the order they are tried:\n# use = [\"plus\", \"max\"]\n"; got != want {
+		t.Errorf("the cube's subscriptions.toml is:\n%s\nwant:\n%s", got, want)
+	}
+	// The drone that helps runs on the first one the cube uses.
+	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-max", "--use", "max"); err == nil || !strings.Contains(out, "runs in claude, which is not on your PATH") {
+		t.Errorf("without the harness of the cube's first subscription: %v\n%s", err, out)
+	}
+	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-max", "--use", "max", "--no-guide"); err != nil {
+		t.Errorf("with a subscription of its own: %v\n%s", err, out)
+	}
+	if got, want := read(filepath.Join(data, "borg", "on-max", "subscriptions.toml")), "# The accounts of "+tilde(shared)+
+		" that this cube uses, in the order they are tried.\nuse = [\"max\"]\n"; got != want {
+		t.Errorf("the cube's subscriptions.toml is:\n%s\nwant:\n%s", got, want)
+	}
+	if out := w.must(w.queen("subscription", "--cube", "on-max")); !strings.HasPrefix(out, "a directive of yours") || !strings.Contains(out, "\nmax  claude") || strings.Contains(out, "plus") {
+		t.Errorf("borg subscription of the cube printed:\n%s", out)
+	}
+	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-none", "--use", "nope", "--no-guide"); err == nil || !strings.Contains(out, `"nope" is not one of plus, max`) {
+		t.Errorf("with a subscription that is not defined: %v\n%s", err, out)
+	}
+	// A cube is made whose first subscription runs in a harness that is
+	// there, also where the shared file's first does not.
+	w.write(shared, "effort = \"xhigh\"\nuse = [\"max\", \"plus\"]\n[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
+	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-plus", "--use", "plus"); err != nil {
+		t.Errorf("with the harness of the cube's first subscription, and not of the shared file's: %v\n%s", err, out)
+	}
+	if out := w.must(w.queen("ls", "--cube", "on-plus")); !strings.Contains(out, "codex/gpt-6.2-sol xhigh (l, plus)") {
 		t.Errorf("the drone that helps runs on:\n%s", out)
 	}
 	if err := os.Remove(shared); err != nil {
@@ -187,7 +230,7 @@ func TestCubeInitAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	work, full, taken := filepath.Join(root, "Work"), filepath.Join(root, "full"), filepath.Join(root, "taken")
-	for _, dir := range []string{work, filepath.Join(full, "sub"), taken} {
+	for _, dir := range []string{work, filepath.Join(full, "sub"), taken, filepath.Join(root, "config")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -203,28 +246,41 @@ func TestCubeInitAsks(t *testing.T) {
 	if err := reg.Add("taken", filepath.Join(root, "h")); err != nil {
 		t.Fatal(err)
 	}
+	shared := filepath.Join(root, "config", home.SubscriptionsFile)
+	if err := os.WriteFile(shared, []byte("use = [\"claude\", \"claude2\"]\n[[subscription]]\nname = \"claude\"\nharness = \"claude\"\n"+
+		"[[subscription]]\nname = \"claude2\"\nharness = \"claude\"\nconfig = \"~/.claude2\"\n"+
+		"[[subscription]]\nname = \"work\"\nharness = \"claude\"\nconfig = \"~/.claude-work\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := home.ReadSubscriptions("", shared)
+	if err != nil {
+		t.Fatal(err)
+	}
 	asked := func(given cubePlan, typed string) (cubePlan, string, error) {
 		var out bytes.Buffer
-		plan, err := settleCube(reg, given, &asker{in: bufio.NewReader(strings.NewReader(typed)), out: &out})
+		plan, err := settleCube(reg, given, subs, &asker{in: bufio.NewReader(strings.NewReader(typed)), out: &out})
 		return plan, out.String(), err
 	}
 
-	// Enter takes the answer in brackets.
-	plan, out, err := asked(cubePlan{}, "\n\n\n")
-	if want := (cubePlan{name: "work", dir: work, home: filepath.Join(root, "d", "borg", "work")}); err != nil || plan != want {
-		t.Errorf("with Enter three times the cube is %+v, %v", plan, err)
+	// Enter takes the answer in brackets. The subscriptions are those the
+	// shared file uses.
+	plan, out, err := asked(cubePlan{}, "\n\n\n\n")
+	if want := (cubePlan{name: "work", dir: work, home: filepath.Join(root, "d", "borg", "work"), use: []string{"claude", "claude2"}}); err != nil || !reflect.DeepEqual(plan, want) {
+		t.Errorf("with Enter four times the cube is %+v, %v", plan, err)
 	}
 	if want := "Directory where its drones start [" + work + "]: Name of the cube [work]: " +
-		"Directory for its records, which borg keeps [" + filepath.Join(root, "d", "borg", "work") + "]: "; out != want {
+		"Directory for its records, which borg keeps [" + filepath.Join(root, "d", "borg", "work") + "]: " +
+		"Your subscriptions: claude, claude2, work.\nSubscriptions its drones run on, in the order they are tried [claude claude2]: "; out != want {
 		t.Errorf("it asked %q\nwant     %q", out, want)
 	}
 
 	// An answer that cannot be is asked for again, with the reason.
-	plan, out, err = asked(cubePlan{}, "nowhere\n"+full+"\nNot A Name\ntaken\nmine\n"+full+"\n"+filepath.Join(root, "records")+"\n")
-	if want := (cubePlan{name: "mine", dir: full, home: filepath.Join(root, "records")}); err != nil || plan != want {
+	plan, out, err = asked(cubePlan{}, "nowhere\n"+full+"\nNot A Name\ntaken\nmine\n"+full+"\n"+filepath.Join(root, "records")+"\nnope\nwork work\nwork, claude\n")
+	if want := (cubePlan{name: "mine", dir: full, home: filepath.Join(root, "records"), use: []string{"work", "claude"}}); err != nil || !reflect.DeepEqual(plan, want) {
 		t.Errorf("with answers that cannot be the cube is %+v, %v", plan, err)
 	}
-	for _, why := range []string{filepath.Join(work, "nowhere") + " is not a directory", `cube name "Not A Name": use lower-case`, "cube taken is already registered", full + " is not empty"} {
+	for _, why := range []string{filepath.Join(work, "nowhere") + " is not a directory", `cube name "Not A Name": use lower-case`, "cube taken is already registered", full + " is not empty",
+		`"nope" is not one of claude, claude2, work`, "work is named twice"} {
 		if !strings.Contains(out, "  "+why) {
 			t.Errorf("it does not say %q:\n%s", why, out)
 		}
@@ -235,10 +291,13 @@ func TestCubeInitAsks(t *testing.T) {
 	}
 
 	// What was named is not asked for.
-	plan, out, err = asked(cubePlan{name: "named", dir: full}, "~/records\n")
-	if want := (cubePlan{name: "named", dir: full, home: filepath.Join(root, "records")}); err != nil || plan != want ||
-		strings.Contains(out, "Name of the cube") || strings.Contains(out, "drones start") {
-		t.Errorf("with the name and the directory named the cube is %+v, %v, after %q", plan, err, out)
+	plan, out, err = asked(cubePlan{name: "named", dir: full, use: []string{"work"}}, "~/records\n")
+	if want := (cubePlan{name: "named", dir: full, home: filepath.Join(root, "records"), use: []string{"work"}}); err != nil || !reflect.DeepEqual(plan, want) ||
+		strings.Contains(out, "Name of the cube") || strings.Contains(out, "drones start") || strings.Contains(out, "subscriptions") {
+		t.Errorf("with the name, the directory and the subscriptions named the cube is %+v, %v, after %q", plan, err, out)
+	}
+	if _, _, err := asked(cubePlan{name: "named", dir: full, use: []string{"nope"}}, "~/records\n"); err == nil || err.Error() != `"nope" is not one of claude, claude2, work` {
+		t.Errorf("with a subscription named that is not defined: %v", err)
 	}
 	// Input that ends makes nothing.
 	if _, _, err := asked(cubePlan{}, "\n"); err == nil || !strings.Contains(err.Error(), "nothing was made") {
@@ -247,11 +306,11 @@ func TestCubeInitAsks(t *testing.T) {
 
 	// Without her to ask, the answers in brackets are taken, and one that
 	// cannot be is an error.
-	if plan, err := settleCube(reg, cubePlan{}, nil); err != nil || plan.name != "work" || plan.dir != work {
+	if plan, err := settleCube(reg, cubePlan{}, subs, nil); err != nil || plan.name != "work" || plan.dir != work || !slices.Equal(plan.use, []string{"claude", "claude2"}) {
 		t.Errorf("without asking the cube is %+v, %v", plan, err)
 	}
 	t.Chdir(taken)
-	if _, err := settleCube(reg, cubePlan{}, nil); err == nil || !strings.Contains(err.Error(), "cube taken is already registered") {
+	if _, err := settleCube(reg, cubePlan{}, subs, nil); err == nil || !strings.Contains(err.Error(), "cube taken is already registered") {
 		t.Errorf("without asking, in a directory whose name is taken: %v", err)
 	}
 }

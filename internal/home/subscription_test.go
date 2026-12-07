@@ -61,7 +61,8 @@ func TestSubscriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(own, `
+	// The file in borg's config directory defines the subscriptions.
+	write(shared, `
 [[subscription]]
 name = "work"
 harness = "claude"
@@ -103,12 +104,12 @@ models = { s = "qwen" }
 	if _, ok := s.Find("none"); ok {
 		t.Error("a subscription that is not listed was found")
 	}
-	if s.Size != "l" || s.Harness() != "claude" {
-		t.Errorf("with a list of its own a drone runs at %+v", s)
+	if s.Size != "l" || s.Harness() != "claude" || len(s.Catalogue) != 3 {
+		t.Errorf("with the shared file's subscriptions a drone runs at %+v", s)
 	}
 
-	// What the cube's file leaves open, the shared one says: each setting
-	// by itself, and the list as a whole.
+	// What the cube's file leaves open, the shared one says, each setting
+	// by itself.
 	write(shared, `
 size = "xl"
 effort = "xhigh"
@@ -117,35 +118,68 @@ effort = "medium"
 [[subscription]]
 name = "plus"
 harness = "codex"
+[[subscription]]
+name = "max"
+harness = "claude"
 `)
-	if s, err = h.Subscriptions(shared); err != nil {
-		t.Fatal(err)
-	}
-	if s.Size != "xl" || s.Effort != "xhigh" || s.Request != (At{Size: "l", Effort: "medium"}) || len(s.List) != 3 || s.List[0].Name != "work" {
-		t.Errorf("with a shared file a drone runs at %+v", s)
-	}
 	write(own, "effort = \"low\"\n[request]\nsize = \"s\"\n")
 	if s, err = h.Subscriptions(shared); err != nil {
 		t.Fatal(err)
 	}
-	if s.Size != "xl" || s.Effort != "low" || s.Request != (At{Size: "s", Effort: "medium"}) {
+	if s.Size != "xl" || s.Effort != "low" || s.Request != (At{Size: "s", Effort: "medium"}) || names(s.List) != "plus max" || s.Harness() != "codex" {
 		t.Errorf("the cube's file over the shared one gives %+v", s)
 	}
 	// One file by itself is read as it is written.
-	if s, err := ReadSubscriptionsFile(own); err != nil || s.Size != "" || s.Effort != "low" || s.Request != (At{Size: "s"}) || len(s.List) != 0 {
+	if s, err := ReadSubscriptionsFile(own); err != nil || s.Size != "" || s.Effort != "low" || s.Request != (At{Size: "s"}) || len(s.List) != 0 || s.Use != nil {
 		t.Errorf("the cube's file by itself is %+v, %v", s, err)
 	}
-	if s, err := ReadSubscriptionsFile(shared); err != nil || len(s.List) != 1 || s.List[0].Models["l"] != "gpt-6.2-sol" {
+	if s, err := ReadSubscriptionsFile(shared); err != nil || len(s.List) != 2 || s.List[0].Models["l"] != "gpt-6.2-sol" {
 		t.Errorf("the shared file by itself is %+v, %v", s, err)
 	}
 	if s, err := ReadSubscriptionsFile(filepath.Join(dir, "none.toml")); err != nil || s.Size != "" || len(s.List) != 0 {
 		t.Errorf("a file that is not there is %+v, %v", s, err)
 	}
-	if len(s.List) != 1 || s.List[0].Name != "plus" || s.List[0].Vendor != "openai" || s.List[0].Models["l"] != "gpt-6.2-sol" || s.Harness() != "codex" {
-		t.Errorf("the shared list is %+v", s.List)
-	}
 	if s, err := h.Subscriptions(""); err != nil || s.Size != "l" || s.Effort != "low" || s.List[0].Name != "claude" {
 		t.Errorf("without a shared file: %+v, %v", s, err)
+	}
+
+	// use names the subscriptions that drones run on, in its order: the
+	// cube's file first, then the shared one. The others are defined and
+	// not used.
+	for _, c := range []struct{ shared, own, list string }{
+		{"", "", "plus max"},
+		{`use = ["max"]`, "", "max"},
+		{`use = ["max"]`, `use = ["plus"]`, "plus"},
+		{"", `use = ["max", "plus"]`, "max plus"},
+	} {
+		write(own, c.own+"\n")
+		write(shared, c.shared+"\n[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
+		s, err := h.Subscriptions(shared)
+		if err != nil || names(s.List) != c.list || names(s.Catalogue) != "plus max" {
+			t.Errorf("with %q over %q the subscriptions are %v of %v, %v", c.own, c.shared, names(s.List), names(s.Catalogue), err)
+		}
+	}
+	// Without a subscription defined, use names the built-in one.
+	write(own, "")
+	write(shared, "use = [\"claude\"]\n")
+	if s, err := h.Subscriptions(shared); err != nil || names(s.List) != "claude" {
+		t.Errorf("use of the built-in subscription gives %v, %v", names(s.List), err)
+	}
+	// A cube's file defines none, also where the block is wrong, and names
+	// only what is defined.
+	write(own, "[[subscription]]\nname = \"work\"\nmodel = \"x\"\n")
+	if _, err := h.Subscriptions(shared); err == nil ||
+		err.Error() != own+": the block of the subscription work belongs in "+shared+`, and a cube names the subscriptions it uses with use = ["work"]` {
+		t.Errorf("a cube's file with a subscription gives %v", err)
+	}
+	write(own, "use = [\"claude\", \"nope\"]\n")
+	if _, err := h.Subscriptions(shared); err == nil || err.Error() != own+": use names nope, and "+shared+" defines no subscription of that name" {
+		t.Errorf("a cube's use of a subscription that is not defined gives %v", err)
+	}
+	write(own, "")
+	write(shared, "use = [\"nope\"]\n")
+	if _, err := h.Subscriptions(shared); err == nil || err.Error() != shared+": use names nope, and "+shared+" defines no subscription of that name" {
+		t.Errorf("a shared use of a subscription that is not defined gives %v", err)
 	}
 
 	// A file that is wrong is named with what is wrong in it.
@@ -156,7 +190,6 @@ harness = "codex"
 	if _, err := h.Subscriptions(shared); err == nil || !strings.Contains(err.Error(), shared+`: the size, "huge", is not one of s, m, l, xl`) {
 		t.Errorf("a shared file with a size that is none gives %v", err)
 	}
-	write(shared, "")
 	for want, content := range map[string]string{
 		"names no vendor, and pi runs the models of several": "[[subscription]]\nname = \"a\"\nharness = \"pi\"\nmodels = { s = \"x\" }",
 		"names no harness": "[[subscription]]\nname = \"a\"\nmodels = { s = \"x\" }",
@@ -170,11 +203,22 @@ harness = "codex"
 		`the effort of a request, "huge", is not one of`:                                  "[request]\neffort = \"huge\"",
 		`"default" is not a setting`:                                                      "default = \"l\"",
 		`"subscription.model" is not a setting`:                                           "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodel = \"x\"",
-		own + ": toml: ":                                                                  "[[subscription",
+		"use names no subscription: name those drones run on, or leave use out":           "use = []",
+		"use names a twice":                                                               "use = [\"a\", \"b\", \"a\"]",
+		shared + ": toml: ":                                                               "[[subscription",
 	} {
-		write(own, content)
+		write(shared, content)
 		if _, err := h.Subscriptions(shared); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want an error with %q, got %v", want, err)
 		}
 	}
+}
+
+// names returns the names of subscriptions, joined by spaces.
+func names(list []Subscription) string {
+	var of []string
+	for _, sub := range list {
+		of = append(of, sub.Name)
+	}
+	return strings.Join(of, " ")
 }

@@ -36,10 +36,19 @@ vendor = "anthropic"
 models = { s = "", m = "", l = "", xl = "github-copilot/claude-fable" }
 `
 
-// subscriptions writes the cube's subscriptions.toml, as the Queen does.
+// subscriptions writes the subscriptions.toml of borg's config directory,
+// as the Queen does.
 func (c *cube) subscriptions(content string) {
 	c.t.Helper()
-	if err := os.WriteFile(filepath.Join(c.dir, "subscriptions.toml"), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(c.shared, []byte(content), 0o644); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// uses writes the cube's own subscriptions.toml.
+func (c *cube) uses(content string) {
+	c.t.Helper()
+	if err := os.WriteFile(filepath.Join(c.dir, home.SubscriptionsFile), []byte(content), 0o644); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -379,9 +388,8 @@ func TestWithoutAFileDronesRunOnWhatIsBuiltIn(t *testing.T) {
 	// The file in borg's config directory says what the cube's leaves
 	// open: the orchestrator the Queen talks to is the strongest, and what
 	// it asks for is cheaper.
-	if err := os.WriteFile(c.shared, []byte("size = \"xl\"\neffort = \"xhigh\"\n[request]\neffort = \"medium\"\n[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	c.subscriptions("size = \"xl\"\neffort = \"xhigh\"\nuse = [\"plus\"]\n[request]\neffort = \"medium\"\n" +
+		"[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
 	queens := c.new(api.NewRequest{Words: "orchestrate"})
 	if got := c.runsOn(queens.Drone); got != "codex gpt-6.2-astra xhigh plus xl" {
 		t.Errorf("with a shared file a directive of hers runs on %q", got)
@@ -399,9 +407,9 @@ func TestWithoutAFileDronesRunOnWhatIsBuiltIn(t *testing.T) {
 	if _, code, _ := c.requestAt(queens.RexBlock, api.RequestRequest{Area: "alpha", Effort: "max"}); code != http.StatusConflict {
 		t.Errorf("a request above the top drone's effort answered %d", code)
 	}
-	// The cube's own file goes first, setting by setting, and its list as
+	// The cube's own file goes first, setting by setting, and its use as
 	// a whole.
-	c.subscriptions("effort = \"low\"\n[request]\nsize = \"s\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n")
+	c.uses("effort = \"low\"\nuse = [\"max\"]\n[request]\nsize = \"s\"\n")
 	own := c.new(api.NewRequest{Words: "own"})
 	if got := c.runsOn(own.Drone); got != "claude fable low max xl" {
 		t.Errorf("with a file of its own a directive runs on %q", got)
@@ -416,7 +424,7 @@ func TestWithoutAFileDronesRunOnWhatIsBuiltIn(t *testing.T) {
 	c.subscriptions("[[subscription]]\nname = \"max\"\n")
 	for what, req := range map[string]api.NewRequest{"a directive": {}, "a directive whose harness is named": {Harness: "claude"}, "a directive whose model is named": {Model: "opus"}} {
 		req.Dir, req.Words = c.work, "x"
-		if _, why := c.refused("block:queen", "/v1/new", req); !strings.Contains(why, filepath.Join(c.dir, "subscriptions.toml")+": the subscription max names no harness") {
+		if _, why := c.refused("block:queen", "/v1/new", req); !strings.Contains(why, c.shared+": the subscription max names no harness") {
 			t.Errorf("with a list that cannot be read, %s answered %q", what, why)
 		}
 	}
@@ -616,6 +624,90 @@ func TestAnExhaustedSubscriptionIsPassedOver(t *testing.T) {
 	}
 	if said := c.mark("plus", "exhausted", "2d"); !strings.Contains(said, c.srv.now().Add(48*time.Hour).Local().Format("2006-01-02 15:04")) {
 		t.Errorf("a mark for two days answered %q", said)
+	}
+}
+
+func TestACubeRunsOnTheSubscriptionsItUses(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	// The Queen defines her accounts once. A cube that names none uses
+	// all but work.
+	c.subscriptions(`use = ["max", "spare", "plus"]
+[[subscription]]
+name = "max"
+harness = "claude"
+[[subscription]]
+name = "spare"
+harness = "claude"
+config = "/accounts/spare"
+[[subscription]]
+name = "work"
+harness = "claude"
+config = "/accounts/work"
+[[subscription]]
+name = "plus"
+harness = "codex"
+[[subscription]]
+name = "copilot"
+harness = "pi"
+vendor = "openai"
+`)
+	listed := func() string {
+		t.Helper()
+		var subs api.Subscriptions
+		c.must("block:queen", "POST", "/v1/subscription", api.SubscriptionRequest{}, &subs)
+		var names []string
+		for _, sub := range subs.List {
+			names = append(names, sub.Name)
+		}
+		return strings.Join(names, " ")
+	}
+	if got := listed(); got != "max spare plus" {
+		t.Errorf("the cube's subscriptions are %q", got)
+	}
+	if code, why := c.refused("block:queen", "/v1/subscription", api.SubscriptionRequest{Name: "work", State: "exhausted"}); code != http.StatusNotFound {
+		t.Errorf("a mark on a subscription the cube does not use answered %d %q", code, why)
+	}
+	c.mark("max", "exhausted", "")
+	c.mark("spare", "exhausted", "")
+	if got := c.runsOn(c.new(api.NewRequest{}).Drone); got != "codex gpt-6.2-sol high plus l" {
+		t.Errorf("with max and spare exhausted a directive runs on %q", got)
+	}
+
+	// A drone keeps the vendor of its subscription after the cube stops
+	// using it.
+	c.uses("use = [\"copilot\"]\n")
+	builder := c.new(api.NewRequest{Words: "on copilot"})
+	c.uses("use = [\"work\"]\n")
+	if review, code, why := c.requestAt(builder.RexBlock, api.RequestRequest{Area: "alpha", Review: true}); code != http.StatusOK || c.runsOn(review.Drone) != "claude opus high work l" {
+		t.Errorf("a review asked from copilot, which the cube no longer uses, answered %d %q", code, why)
+	}
+
+	// A cube for work uses work alone, which has no other vendor for a
+	// review.
+	if got := listed(); got != "work" {
+		t.Errorf("the work cube's subscriptions are %q", got)
+	}
+	top := c.new(api.NewRequest{Words: "for work"})
+	if got := c.runsOn(top.Drone); got != "claude opus high work l" || c.startOf(top.Drone).Env["CLAUDE_CONFIG_DIR"] != "/accounts/work" {
+		t.Errorf("a directive of the work cube runs on %q in %q", got, c.startOf(top.Drone).Env["CLAUDE_CONFIG_DIR"])
+	}
+	if review, code, why := c.requestAt(top.RexBlock, api.RequestRequest{Area: "alpha", Review: true}); review.Drone != "" || code != http.StatusConflict ||
+		!strings.Contains(why, "no body of another vendor than anthropic at the size l is left: work is anthropic's") {
+		t.Errorf("a review in the work cube answered %d %q", code, why)
+	}
+
+	// What the cube's file cannot say stops every start.
+	own := filepath.Join(c.dir, home.SubscriptionsFile)
+	for content, want := range map[string]string{
+		"use = [\"work\", \"nope\"]\n": own + ": use names nope, and " + c.shared + " defines no subscription of that name",
+		"[[subscription]]\nname = \"mine\"\nharness = \"claude\"\n": own + ": the block of the subscription mine belongs in " + c.shared +
+			", and a cube names the subscriptions it uses with use = [\"mine\"]",
+	} {
+		c.uses(content)
+		if code, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, Words: "x"}); code != http.StatusConflict || why != want {
+			t.Errorf("with %q a directive answered %d %q", content, code, why)
+		}
 	}
 }
 

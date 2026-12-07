@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dakra/borg/internal/api"
@@ -26,27 +27,29 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	o := newOpts()
 	dir := o.str("dir", "d")
 	records := o.str("home")
+	use := o.str("use")
 	yes := o.flag("yes", "y")
 	noGuide := o.flag("no-guide")
 	guideHarness := o.str("harness")
 	model := o.str("model", "m")
 	rest, err := o.parse(args)
 	if err != nil || len(rest) > 1 {
-		return errors.New("usage: borg cube init [NAME] [--dir DIR] [--home HOME] [--yes] [--no-guide] [--harness HARNESS] [--model MODEL]")
+		return errors.New("usage: borg cube init [NAME] [--dir DIR] [--home HOME] [--use SUBSCRIPTIONS] [--yes] [--no-guide] [--harness HARNESS] [--model MODEL]")
 	}
-	given := cubePlan{dir: *dir, home: *records}
+	given := cubePlan{dir: *dir, home: *records, use: words(*use)}
 	if len(rest) == 1 {
 		given.name = rest[0]
 	}
-	runsOn := ""
-	if !*noGuide {
-		subs, err := home.ReadSubscriptions("", sharedSubscriptions())
-		if err != nil {
-			return err
-		}
-		runsOn = cmp.Or(*guideHarness, subs.Harness())
+	shared := sharedSubscriptions()
+	subs, err := home.ReadSubscriptions("", shared)
+	if err != nil {
+		return err
 	}
-	if lacks := notReady(runsOn); len(lacks) > 0 {
+	guide := ""
+	if !*noGuide {
+		guide = *guideHarness
+	}
+	if lacks := notReady(guide); len(lacks) > 0 {
 		return errors.New("this machine is not ready for a cube:\n  " + strings.Join(lacks, "\n  "))
 	}
 	q := e.asker()
@@ -56,11 +59,26 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	if q != nil {
 		fmt.Fprint(q.out, "This makes a cube: one independent set of directives, areas and drones.\nEnter takes the answer in brackets.\n\n")
 	}
-	plan, err := settleCube(reg, given, q)
+	plan, err := settleCube(reg, given, subs, q)
 	if err != nil {
 		return err
 	}
+	// Without a harness named, the drone that helps runs in the harness of
+	// the cube's first subscription.
+	if !*noGuide && *guideHarness == "" {
+		i := slices.IndexFunc(subs.Catalogue, func(sub home.Subscription) bool { return sub.Name == plan.use[0] })
+		if lacks := notReady(subs.Catalogue[i].Harness); len(lacks) > 0 {
+			return errors.New("this machine is not ready for a cube:\n  " + strings.Join(lacks, "\n  "))
+		}
+	}
 	if err := addCube(reg, plan.name, plan.home, plan.dir); err != nil {
+		return err
+	}
+	h, err := home.Open(plan.home)
+	if err == nil {
+		err = h.WriteSubscriptions(useLines(plan.use, names(subs.List), shared))
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(e.stdout, "cube %s: its records are in %s, and its directives start in %s\n", plan.name, plan.home, plan.dir)
@@ -192,15 +210,17 @@ func (q *asker) settle(question, def string, check func(string) (string, error))
 // cubePlan is the cube that `borg cube init` makes.
 type cubePlan struct {
 	name string
-	dir  string // where its directives start
-	home string // where its records are kept
+	dir  string   // where its directives start
+	home string   // where its records are kept
+	use  []string // the subscriptions its drones run on, in the order they are tried
 }
 
 // settleCube completes given, which holds what the Queen named on the
 // command line. q asks her for the rest, each with an answer that Enter
 // takes; without q those answers are taken. They are the current
-// directory, its name, and a directory of that name under borg's data.
-func settleCube(reg *cubes.Registry, given cubePlan, q *asker) (cubePlan, error) {
+// directory, its name, a directory of that name under borg's data, and the
+// subscriptions that subs uses.
+func settleCube(reg *cubes.Registry, given cubePlan, subs home.Subscriptions, q *asker) (cubePlan, error) {
 	// settle returns one answer: the one she named, else the one she gives
 	// when asked, else def. check returns an answer as it is taken, or why
 	// it cannot be.
@@ -252,7 +272,78 @@ func settleCube(reg *cubes.Registry, given cubePlan, q *asker) (cubePlan, error)
 		}
 		return dir, nil
 	})
+	if err != nil {
+		return plan, err
+	}
+
+	all := names(subs.Catalogue)
+	if q != nil && given.use == nil {
+		fmt.Fprintf(q.out, "Your subscriptions: %s.\n", strings.Join(all, ", "))
+	}
+	_, err = settle("Subscriptions its drones run on, in the order they are tried", strings.Join(given.use, " "), strings.Join(names(subs.List), " "),
+		func(answer string) (string, error) {
+			use, err := namesOf(answer, all)
+			plan.use = use
+			return answer, err
+		})
 	return plan, err
+}
+
+// names returns the names of subscriptions.
+func names(list []home.Subscription) []string {
+	var of []string
+	for _, sub := range list {
+		of = append(of, sub.Name)
+	}
+	return of
+}
+
+// namesOf reads an answer that names some of names, at least one, each
+// once.
+func namesOf(answer string, names []string) ([]string, error) {
+	list := words(answer)
+	if len(list) == 0 {
+		return nil, fmt.Errorf("name at least one of %s", strings.Join(names, ", "))
+	}
+	for i, name := range list {
+		if !slices.Contains(names, name) {
+			return nil, fmt.Errorf("%q is not one of %s", name, strings.Join(names, ", "))
+		}
+		if slices.Contains(list[:i], name) {
+			return nil, fmt.Errorf("%s is named twice", name)
+		}
+	}
+	return list, nil
+}
+
+// useLines returns a new cube's subscriptions.toml, which names the
+// subscriptions it uses. Where they are those of the shared file, the line
+// is commented out, so that the cube follows that file.
+func useLines(use, shared []string, sharedPath string) string {
+	line := "use = [" + quoted(use) + "]\n"
+	if slices.Equal(use, shared) {
+		return "# This cube uses the accounts that " + tilde(sharedPath) + " names.\n# For a list of its own, in the order they are tried:\n# " + line
+	}
+	return "# The accounts of " + tilde(sharedPath) + " that this cube uses, in the order they are tried.\n" + line
+}
+
+// quoted returns names as the items of a TOML array.
+func quoted(names []string) string {
+	items := make([]string, len(names))
+	for i, name := range names {
+		items[i] = strconv.Quote(name)
+	}
+	return strings.Join(items, ", ")
+}
+
+// tilde writes a path below the user's home directory with a leading ~.
+func tilde(path string) string {
+	if dir, err := os.UserHomeDir(); err == nil {
+		if rest, ok := strings.CutPrefix(path, dir+string(filepath.Separator)); ok {
+			return "~/" + rest
+		}
+	}
+	return path
 }
 
 // absolute returns a path as an absolute one. A leading ~ is the user's
