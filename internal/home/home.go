@@ -56,7 +56,7 @@ type Budget struct {
 }
 
 // DefaultBudget applies where neither the directive nor the cube sets one.
-var DefaultBudget = Budget{Depth: 3, Bodies: 6}
+var DefaultBudget = Budget{Depth: 5, Bodies: 20}
 
 // Over returns b with every limit it leaves open taken from base.
 func (b *Budget) Over(base Budget) Budget {

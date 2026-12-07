@@ -202,8 +202,8 @@ func TestADroneIsPickedByItsSize(t *testing.T) {
 
 	// The Queen raises the ceiling.
 	var text api.Text
-	c.must("block:queen", "POST", "/v1/budget", api.BudgetRequest{Directive: top.Directive, Size: "xl", Effort: "xhigh", Bodies: 20}, &text)
-	if !strings.HasSuffix(text.Text, "20 drones at once, sizes up to xl, efforts up to xhigh") {
+	c.must("block:queen", "POST", "/v1/budget", api.BudgetRequest{Directive: top.Directive, Size: "xl", Effort: "xhigh", Bodies: 30}, &text)
+	if !strings.HasSuffix(text.Text, "30 drones at once, sizes up to xl, efforts up to xhigh") {
 		t.Errorf("budget answered %q", text.Text)
 	}
 	for what, req := range map[string]api.BudgetRequest{"a size": {Size: "huge"}, "an effort": {Effort: "huge"}} {

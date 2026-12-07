@@ -384,12 +384,8 @@ func TestBudgets(t *testing.T) {
 	c.twoAreas()
 	top := c.newDirective("work")
 
-	// Depth: the Queen's directive, a request, and a request from that.
 	second := c.request(top.RexBlock, "alpha", "none", "second level")
 	third := c.request(second.RexBlock, "beta", "none", "third level")
-	if code := c.call(third.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Name: "fourth-level", Text: "fourth level"}, nil); code != http.StatusConflict {
-		t.Errorf("a request at depth 4 answered %d", code)
-	}
 
 	// Bodies: the Queen sets the ceiling of a directive of her own.
 	var text api.Text
@@ -400,7 +396,7 @@ func TestBudgets(t *testing.T) {
 		t.Errorf("a drone's budget answered %d", code)
 	}
 	c.must("", "POST", "/v1/budget", api.BudgetRequest{Directive: top.Directive, Bodies: 3}, &text)
-	if text.Text != top.Directive+": requests 3 deep, 3 drones at once, sizes up to l, efforts up to high" {
+	if text.Text != top.Directive+": requests 5 deep, 3 drones at once, sizes up to l, efforts up to high" {
 		t.Errorf("budget answered %q", text.Text)
 	}
 	if code := c.call(top.RexBlock, "POST", "/v1/request", api.RequestRequest{Area: "beta", Workspace: "none", Name: "one-too-many", Text: "one too many"}, nil); code != http.StatusConflict {
@@ -462,6 +458,21 @@ func TestAReportReachesABusyAskerAtTheEndOfItsTurn(t *testing.T) {
 		}
 	}
 	if d, _ := c.srv.Store.Drone("drone-1"); d.Activity == store.ActivityIdle {
+
+	// By default the budget allows the Queen's directive and four requests,
+	// each from the one before.
+	deep := c.newDirective("deep work")
+	c.must("", "POST", "/v1/budget", api.BudgetRequest{Directive: deep.Directive}, &text)
+	if text.Text != deep.Directive+": requests 5 deep, 20 drones at once, sizes up to l, efforts up to high" {
+		t.Errorf("the default budget is %q", text.Text)
+	}
+	block := deep.RexBlock
+	for _, level := range []string{"second", "third", "fourth", "fifth"} {
+		block = c.request(block, "alpha", "none", level+" level down").RexBlock
+	}
+	if code := c.call(block, "POST", "/v1/request", api.RequestRequest{Area: "alpha", Workspace: "none", Name: "sixth-level", Text: "sixth level"}, nil); code != http.StatusConflict {
+		t.Errorf("a request at depth 6 answered %d", code)
+	}
 		t.Error("a drone that was handed mail is idle")
 	}
 	// The next end of turn has nothing to hand over.

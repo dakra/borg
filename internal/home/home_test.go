@@ -330,7 +330,7 @@ func TestBudgetOver(t *testing.T) {
 	if got := none.Over(DefaultBudget); got != DefaultBudget {
 		t.Errorf("no budget over the default = %+v", got)
 	}
-	if got := (&Budget{Bodies: 9}).Over(DefaultBudget); got != (Budget{Depth: 3, Bodies: 9}) {
+	if got := (&Budget{Bodies: 9}).Over(DefaultBudget); got != (Budget{Depth: DefaultBudget.Depth, Bodies: 9}) {
 		t.Errorf("a budget that sets only bodies = %+v", got)
 	}
 }
