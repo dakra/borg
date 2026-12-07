@@ -25,7 +25,7 @@ case \"$1\" in
       --cube) fail \"$3\"; fail \"inbox-$3\"; cat \"$dir/inbox-$3.json\" ;;
       *) fail \"item-$2\"; cat \"$dir/item-$2.json\" ;;
     esac ;;
-  answer|new|area) fail \"$1\"; cat \"$dir/$1.out\" ;;
+  answer|new|area|close) fail \"$1\"; cat \"$dir/$1.out\" ;;
 esac
 "
   "A shell script that stands in for the borg program.")
@@ -890,6 +890,65 @@ In full each carries a draft and a seal that name its ID."
     (should-not borg-mode)))
 
 ;;; Terminals
+
+(ert-deftest borg-test-a-directive-is-closed-after-a-question ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 12 "question" "Which port?" '(directive . "d1")
+                                       '(drone . "drone-1"))
+                      (borg-test--item 13 "result" "Done." '(directive . "d9")))
+    (borg-test--write "close.out" "Closed d1-api.")
+    (borg-overview)
+    (borg-test--until (and (= (borg--waiting) 2)
+                           (borg--cube-directives (car borg--cubes))))
+    (with-current-buffer "*borg*"
+      (let (asked)
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) nil)))
+          (borg-test--goto "alpha-2  blocked")
+          (borg-close)
+          (borg-test--goto "  d3  open")
+          (borg-close '(4)))
+        (should (equal asked '("Close the directive d3 and end its drones, without the teardown command? "
+                               "Close the directive d1-api and end its drones? ")))
+        (should-not (borg-test--calls "close")))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (borg-test--goto "alpha-2  blocked")
+        (borg-close)
+        (borg-test--until (borg-test--calls "close"))
+        (borg-test--goto "  d3  open")
+        (borg-close '(4))
+        (borg-test--until (= (length (borg-test--calls "close")) 2))
+        (goto-char (point-min))
+        (should-error (borg-close) :type 'user-error)))
+    (should (equal (borg-test--calls "close")
+                   '("close d1-api --cube work" "close --no-teardown d3 --cube work")))
+    ;; On an item it is the item's directive, also one that borg does
+    ;; not list.
+    (borg-inbox)
+    (with-current-buffer "*borg-inbox*"
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (borg-test--goto "12 question")
+        (borg-close)
+        (borg-test--until (member "close d1 --cube work" (borg-test--calls)))
+        (borg-test--goto "13 result")
+        (borg-close)
+        (borg-test--until (member "close d9 --cube work" (borg-test--calls)))))))
+
+(ert-deftest borg-test-a-close-that-borg-refuses-says-why ()
+  (borg-test--with-borg
+    (borg-test--write "fail-close" "the teardown failed: still busy")
+    (borg-overview)
+    (borg-test--until (and borg--cubes (borg--cube-directives (car borg--cubes))))
+    (let ((reads (length (borg-test--calls "ls")))
+          messages)
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (push (apply #'format-message format args) messages))))
+        (with-current-buffer "*borg*"
+          (borg-test--goto "  d3  open")
+          (borg-close))
+        (borg-test--until (member "borg: the teardown failed: still busy" messages)))
+      ;; Its drones may have ended all the same.
+      (borg-test--until (> (length (borg-test--calls "ls")) reads)))))
 
 (ert-deftest borg-test-a-terminal-is-shown-with-rexel ()
   (let ((terminal (generate-new-buffer "*terminal*"))

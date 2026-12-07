@@ -12,9 +12,9 @@
 ;; `borg-inbox' shows what waits for you in all your cubes: questions,
 ;; lasting steps to approve with exactly what they would do, and the
 ;; results of your directives.  `borg-overview' shows the directives with
-;; their drones, and the areas.  From both you jump to a drone's terminal,
-;; and `borg-new' starts a directive.  `borg-area-add' starts a drone that
-;; proposes an area for a directory.
+;; their drones, and the areas.  From both you jump to a drone's terminal
+;; and close a directive, and `borg-new' starts a directive.
+;; `borg-area-add' starts a drone that proposes an area for a directory.
 ;;
 ;; `borg-mode' keeps these buffers current, shows in the mode line how
 ;; many items wait for you, and notifies you when a directive is parked on
@@ -546,6 +546,7 @@ keep the mark, and keep what each window shows above its point."
   "RET" #'borg-visit
   "c" #'borg-new
   "i" #'borg-inbox
+  "k" #'borg-close
   "o" #'borg-overview)
 
 (define-derived-mode borg-section-mode magit-section-mode "Borg"
@@ -597,7 +598,8 @@ the step would do.
          (concat " \\<borg-inbox-mode-map>\\[borg-accept] accept"
                  "  \\[borg-accept-all] accept all  \\[borg-refuse] refuse"
                  "  \\[borg-answer] answer in words  \\[borg-show-draft] diff"
-                 "  \\[borg-visit] terminal  \\[borg-new] new directive"))))
+                 "  \\[borg-visit] terminal  \\[borg-close] close"
+                 "  \\[borg-new] new directive"))))
 
 ;;;###autoload
 (defun borg-inbox ()
@@ -1045,13 +1047,31 @@ The words are written in a buffer, from which the answer goes."
   (setq header-line-format
         (substitute-command-keys
          (concat " \\<borg-overview-mode-map>\\[borg-visit] terminal"
-                 "  \\[borg-new] new directive  \\[borg-inbox] inbox"))))
+                 "  \\[borg-new] new directive  \\[borg-close] close"
+                 "  \\[borg-inbox] inbox"))))
 
 ;;;###autoload
 (defun borg-overview ()
   "Show your directives with their drones, and the areas."
   (interactive)
   (borg--show "*borg*" #'borg-overview-mode))
+
+(defun borg-close (&optional no-teardown)
+  "Close the directive at point and everything requested under it.
+Its drones end and its worktrees are removed, each after the teardown
+command of its area.  With a prefix argument NO-TEARDOWN, they are
+removed without it."
+  (interactive "P")
+  (pcase-let* ((`(,cube . ,directive) (or (borg--at 'borg-directive-section)
+                                          (user-error "No directive here")))
+               (id (alist-get 'id directive)))
+    (when (y-or-n-p (format "Close the directive %s and end its drones%s? " id
+                            (if no-teardown ", without the teardown command" "")))
+      (borg--call `("close" ,@(and no-teardown '("--no-teardown")) ,id
+                    "--cube" ,(borg--cube-name cube))
+                  (lambda (_ok text)
+                    (message "borg: %s" text)
+                    (borg--read cube))))))
 
 (defun borg--insert-overview ()
   "Insert the directives and the areas of every cube."
