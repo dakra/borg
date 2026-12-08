@@ -628,7 +628,7 @@ the step would do.
                  "  \\[borg-accept-all] accept all  \\[borg-refuse] refuse"
                  "  \\[borg-answer] answer in words  \\[borg-show-draft] diff"
                  "  \\[borg-visit] terminal  \\[borg-close] close"
-                 "  \\[borg-new] new directive"))))
+                 "  \\[borg-new] new directive  \\[borg-overview] overview"))))
 
 ;;;###autoload
 (defun borg-inbox ()
