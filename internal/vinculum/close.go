@@ -26,6 +26,13 @@ func (s *Server) closeDirective(ctx context.Context, c caller, req api.CloseRequ
 	}
 	by := "the Queen"
 	if c.drone != nil {
+		if c.drone.Question == 0 && d.ID == c.drone.Directive {
+			closes := "the Queen's accepting it closes the directive"
+			if d.Parent != "" {
+				closes = "your asker closes the directive"
+			}
+			return api.Text{}, errorf(http.StatusForbidden, "%s is your own directive: report with `borg report`, and %s", d.ID, closes)
+		}
 		if c.drone.Question != 0 || d.Parent != c.drone.Directive {
 			return api.Text{}, errorf(http.StatusForbidden,
 				"%s is not a directive you requested: you close your own requests, and the Queen closes yours", d.ID)

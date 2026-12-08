@@ -162,9 +162,11 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	b.WriteString("- Mail from the collective reaches you attached to a prompt or at the end of a turn. It needs no acknowledgement; act on it.\n")
 	b.WriteString("- A lasting step is the Queen's to allow: ask for it with `borg act`, as described under \"Lasting steps\".\n")
 	if fromQueen {
-		b.WriteString("- When the request is met, run `borg report` with the result and the evidence that it is met. It goes to her inbox; tell her in your reply as well.\n")
+		b.WriteString("- When the request is met, run `borg report` with the result and the evidence that it is met. " +
+			"When she calls it off, report that and what is left. The report goes to her inbox, and her accepting it closes the directive; tell her in your reply as well.\n")
 	} else {
-		fmt.Fprintf(&b, "- When the assignment is met, run `borg report` with the result and the evidence that it is met. It goes to %s. Then end your turn.\n", d.Asker)
+		fmt.Fprintf(&b, "- When the assignment is met, run `borg report` with the result and the evidence that it is met. "+
+			"When it is called off, report that and what is left. The report goes to %s. Then end your turn.\n", d.Asker)
 	}
 	b.WriteString("- When your context is nearly full, or when you are asked to hand over: write what matters with `borg note`, " +
 		"then run `borg handover`. A fresh body starts from the record, and this terminal closes.\n")

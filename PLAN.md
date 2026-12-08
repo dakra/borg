@@ -374,7 +374,7 @@ Names are provisional.
 | `borg reply [--to N]` | The answer to a question: question N, or the only one open |
 | `borg request AREA --workspace W --name NAME` | Real work: a child directive, with a name, size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, and `--review` asks for a drone of another vendor than the asker's |
 | `borg mail` | Fetch what is waiting |
-| `borg report` | The result to the asker, with the evidence that the request is met |
+| `borg report` | The result to the asker, with the evidence that the request is met, or that it was called off and what is left |
 | `borg note` | Add a decision or the state of the work to the directive's record |
 | `borg learn AREA --checked FILE` | Add an entry to an area, with what it was checked against: a file, or words. `--expires` names its last day. Also for the Queen, whose entry needs no `--checked` |
 | `borg expire AREA ENTRY --why TEXT` | Take an entry out that no longer holds. Also for the Queen |

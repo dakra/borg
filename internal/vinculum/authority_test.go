@@ -577,8 +577,13 @@ func TestARequestedWorktreeLandsThroughItsAsker(t *testing.T) {
 	if _, code := c.close(child.RexBlock, top.Directive); code != http.StatusForbidden {
 		t.Errorf("a drone closing its asker's directive answered %d", code)
 	}
-	if _, code := c.close(child.RexBlock, d.ID); code != http.StatusForbidden {
-		t.Errorf("a drone closing its own directive answered %d", code)
+	if code, why := c.refused(child.RexBlock, "/v1/close", api.CloseRequest{Directive: d.ID}); code != http.StatusForbidden ||
+		why != d.ID+" is your own directive: report with `borg report`, and your asker closes the directive" {
+		t.Errorf("a drone closing its own directive answered %d %q", code, why)
+	}
+	if code, why := c.refused(top.RexBlock, "/v1/close", api.CloseRequest{Directive: top.Directive}); code != http.StatusForbidden ||
+		why != top.Directive+" is your own directive: report with `borg report`, and the Queen's accepting it closes the directive" {
+		t.Errorf("the Queen's drone closing its own directive answered %d %q", code, why)
 	}
 
 	acted := c.act(top.RexBlock, api.ActRequest{Action: "land", Directive: d.ID})
