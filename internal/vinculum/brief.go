@@ -517,8 +517,8 @@ func (s *Server) prompted(drone store.Drone, prompt string) string {
 
 // herWords records what the Queen said to a drone, verbatim: typed into its
 // terminal, or answered from her inbox. When the drone holds its directive,
-// a delivered directive is open again, and the asker of a requested
-// directive is told what she said.
+// a delivered directive is open again until its drone reports again, which
+// it is told, and the asker of a requested directive is told what she said.
 func (s *Server) herWords(directive, designation, words string, holds bool) {
 	if err := s.Home.AppendWords(directive, designation, words, s.now()); err != nil {
 		s.logf("record the Queen's words for %s: %v", designation, err)
@@ -536,7 +536,24 @@ func (s *Server) herWords(directive, designation, words string, holds bool) {
 		if _, err := s.Home.UpdateDirective(d.ID, "open again", func(d *home.Directive) { d.State = home.StateOpen }); err != nil {
 			s.logf("reopen %s: %v", d.ID, err)
 		}
-		s.drop(d.ID, "", "the Queen spoke to its drone", store.ItemResult)
+		why := fmt.Sprintf("The Queen's words to %s came after the report, so the directive is open again until its drone reports again.", designation)
+		if d.Parent == "" {
+			s.drop(d.ID, "", "the Queen spoke to its drone", store.ItemResult)
+			why += " Its result is out of her inbox."
+		}
+		if err := s.Home.AppendRecord(d.ID, "vinculum", "open again", why, s.now()); err != nil {
+			s.logf("record that %s is open again: %v", d.ID, err)
+		}
+		if _, err := s.send(store.Message{
+			Kind: store.KindVinculum, Sender: "vinculum", ToDirective: d.ID,
+			Body: "The Queen's words came after your report, so your directive is open again, and nothing closes it until you report again. " +
+				"When you are done with what she said, run `borg report`, also when your earlier report still stands.",
+		}); err != nil {
+			s.logf("tell %s that it is open again: %v", d.ID, err)
+		}
+		if d.Parent == "" {
+			s.leftAlone(d.ID)
+		}
 	}
 	if d.Parent != "" {
 		if _, err := s.send(store.Message{

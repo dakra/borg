@@ -13,6 +13,7 @@ const (
 	ItemResult   = "result"   // the result of a directive she started
 	ItemStuck    = "stuck"    // mail that could not be handed to a drone
 	ItemBlocked  = "blocked"  // a drone that waits for a person in its terminal
+	ItemGone     = "gone"     // an open directive she started that no drone holds
 )
 
 // How an item was closed.

@@ -300,6 +300,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/budget", handle(s, queenOnly, s.budget))
 	mux.HandleFunc("POST /v1/subscription", handle(s, queenOnly, s.subscription))
 	mux.HandleFunc("POST /v1/usage", handle(s, queenOnly, s.usage))
+	mux.HandleFunc("POST /v1/record", handle(s, queenOnly, s.record))
 	mux.HandleFunc("POST /v1/grant", handle(s, queenOnly, s.grant))
 	mux.HandleFunc("POST /v1/act", handle(s, droneOnly, s.act))
 	mux.HandleFunc("POST /v1/settle", handle(s, droneOnly, s.settle))

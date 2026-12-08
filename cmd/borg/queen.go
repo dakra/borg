@@ -632,6 +632,66 @@ func cmdUsage(e *env, args []string) error {
 	return nil
 }
 
+// cmdRecord shows what happened in a directive, oldest first.
+func cmdRecord(e *env, args []string) error {
+	o := newOpts()
+	cube := o.str("cube")
+	asJSON := o.flag("json")
+	rest, err := o.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errors.New("usage: borg record DIRECTIVE")
+	}
+	c, err := connect(*cube, queenWait)
+	if err != nil {
+		return err
+	}
+	var r api.Record
+	if err := c.call(context.Background(), "POST", "/v1/record", api.RecordRequest{Directive: rest[0]}, &r); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(e, r)
+	}
+	fmt.Fprintf(e.stdout, "%s is %s.\n", r.Directive, r.State)
+	for _, entry := range r.Entries {
+		fmt.Fprintf(e.stdout, "\n%s  %s\n", entry.At.Local().Format("2006-01-02 15:04"), entryHeading(entry))
+		if entry.Text != "" {
+			fmt.Fprintln(e.stdout, entry.Text)
+		}
+	}
+	return nil
+}
+
+// entryHeading says what an entry of a directive's record is, and for an
+// inbox item what became of it.
+func entryHeading(entry api.Entry) string {
+	switch {
+	case entry.Item != nil:
+		// The text of a question is all of it, and its title the start.
+		i := entry.Item
+		heading := fmt.Sprintf("item %d, %s from %s", i.ID, i.Kind, i.Drone)
+		if entry.Text == "" {
+			heading += ": " + i.Title
+		}
+		heading += "\n"
+		switch {
+		case i.Closed.IsZero():
+			return heading + "It waits for you."
+		case i.Verdict == "moot" && i.Answer != "":
+			return heading + fmt.Sprintf("moot %s: %s", i.Closed.Local().Format("2006-01-02 15:04"), i.Answer)
+		}
+		return heading + i.Verdict + " " + i.Closed.Local().Format("2006-01-02 15:04")
+	case entry.Kind == "started" || entry.Kind == "ended":
+		return entry.Who + " " + entry.Kind
+	case entry.Kind == "words":
+		return entry.Who
+	}
+	return entry.Who + ", " + entry.Kind
+}
+
 // cmdPresence tells every cube whose vinculum runs which terminal the Queen
 // is in. It starts no vinculum and fails for none that is down: an editor
 // calls it on every change of window.

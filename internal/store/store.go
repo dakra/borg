@@ -92,6 +92,8 @@ var migrations = []string{
 	`ALTER TABLE drones RENAME COLUMN level TO size;
 	UPDATE drones SET size = '';
 	ALTER TABLE drones ADD COLUMN effort TEXT NOT NULL DEFAULT '';`,
+
+	`ALTER TABLE drones ADD COLUMN ended_why TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens the database at path, creating and migrating it as needed.
@@ -201,20 +203,21 @@ type Drone struct {
 	Activity  string    `json:"activity"`
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at,omitzero"`
+	EndedWhy  string    `json:"ended_why,omitempty"` // why it ended, where that was recorded
 }
 
 // ErrNoDrone is returned when no drone matches.
 var ErrNoDrone = errors.New("no such drone")
 
 const droneColumns = `id, designation, directive, harness, model, subscription, size, effort, config, dir, host, rex_session, rex_block,
-	session_id, transcript, predecessor, question, clone_of, outside, state, activity, started_at, ended_at`
+	session_id, transcript, predecessor, question, clone_of, outside, state, activity, started_at, ended_at, ended_why`
 
 func scanDrone(row interface{ Scan(...any) error }) (Drone, error) {
 	var d Drone
 	var started, ended string
 	err := row.Scan(&d.ID, &d.Designation, &d.Directive, &d.Harness, &d.Model, &d.Subscription, &d.Size, &d.Effort, &d.Config, &d.Dir, &d.Host,
 		&d.RexSession, &d.RexBlock, &d.SessionID, &d.Transcript, &d.Predecessor,
-		&d.Question, &d.CloneOf, &d.Outside, &d.State, &d.Activity, &started, &ended)
+		&d.Question, &d.CloneOf, &d.Outside, &d.State, &d.Activity, &started, &ended, &d.EndedWhy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNoDrone
 	}
@@ -290,10 +293,11 @@ func (s *Store) Mark(designation, what string) (bool, error) {
 	return n > 0, err
 }
 
-// End marks a drone as ended and reports whether it was live until now.
-func (s *Store) End(designation string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(`UPDATE drones SET state = 'ended', ended_at = ? WHERE designation = ? AND state = 'live'`,
-		at.Format(time.RFC3339), designation)
+// End marks a drone as ended, for the reason why, and reports whether it
+// was live until now.
+func (s *Store) End(designation, why string, at time.Time) (bool, error) {
+	res, err := s.db.Exec(`UPDATE drones SET state = 'ended', ended_at = ?, ended_why = ? WHERE designation = ? AND state = 'live'`,
+		at.Format(time.RFC3339), why, designation)
 	if err != nil {
 		return false, err
 	}

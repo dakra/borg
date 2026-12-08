@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,7 +36,7 @@ func TestDesignationsAreNeverReused(t *testing.T) {
 	if a.Designation != "drone-1" || b.Designation != "drone-2" {
 		t.Fatalf("designations %q, %q", a.Designation, b.Designation)
 	}
-	if ended, err := s.End(b.Designation, at.Add(time.Minute)); err != nil || !ended {
+	if ended, err := s.End(b.Designation, "retired", at.Add(time.Minute)); err != nil || !ended {
 		t.Fatalf("End = %v, %v", ended, err)
 	}
 	s.Close()
@@ -94,24 +95,24 @@ func TestDroneLifecycle(t *testing.T) {
 		t.Errorf("drone read back as\n%+v, want\n%+v", got, want)
 	}
 
-	if ended, err := s.End(d.Designation, at.Add(time.Hour)); err != nil || !ended {
+	if ended, err := s.End(d.Designation, "its terminal is gone", at.Add(time.Hour)); err != nil || !ended {
 		t.Fatalf("End = %v, %v", ended, err)
 	}
 	if _, err := s.DroneByBlock("block:1"); !errors.Is(err, ErrNoDrone) {
 		t.Errorf("an ended drone is still found by its block: %v", err)
 	}
 	ended, err := s.Drone(d.Designation)
-	if err != nil || ended.State != StateEnded || !ended.EndedAt.Equal(at.Add(time.Hour)) {
+	if err != nil || ended.State != StateEnded || !ended.EndedAt.Equal(at.Add(time.Hour)) || ended.EndedWhy != "its terminal is gone" {
 		t.Errorf("ended drone = %+v, %v", ended, err)
 	}
-	// Ending again keeps the first end time, and an ended drone's
-	// activity no longer changes.
-	if ended, _ := s.End(d.Designation, at.Add(2*time.Hour)); ended {
+	// Ending again keeps the first end time and reason, and an ended
+	// drone's activity no longer changes.
+	if ended, _ := s.End(d.Designation, "retired", at.Add(2*time.Hour)); ended {
 		t.Error("a second End reports that it ended the drone")
 	}
 	s.SetActivity(d.Designation, ActivityIdle)
 	again, _ := s.Drone(d.Designation)
-	if !again.EndedAt.Equal(at.Add(time.Hour)) || again.Activity != ActivityWorking {
+	if !again.EndedAt.Equal(at.Add(time.Hour)) || again.EndedWhy != "its terminal is gone" || again.Activity != ActivityWorking {
 		t.Errorf("after a second End: %+v", again)
 	}
 
@@ -235,7 +236,7 @@ func TestHolder(t *testing.T) {
 	if h, _ := s.Holder("d1"); h.Designation != second.Designation {
 		t.Errorf("Holder after a hand over = %s", h.Designation)
 	}
-	s.End(second.Designation, at)
+	s.End(second.Designation, "retired", at)
 	if _, err := s.Holder("d1"); !errors.Is(err, ErrNoDrone) {
 		t.Errorf("Holder with only a retiring drone left = %v", err)
 	}
@@ -282,7 +283,7 @@ func TestMigrationKeepsDrones(t *testing.T) {
 func TestALevelIsNoSize(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	old := migrations
-	migrations = migrations[:len(migrations)-1]
+	migrations = migrations[:slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "RENAME COLUMN level") })]
 	s := open(t, path)
 	if _, err := s.db.Exec(`INSERT INTO drones (designation, directive, harness, model, level, dir, state, activity, started_at)
 		VALUES ('drone-1', 'd1', 'claude', 'opus', 'high', '/w', 'live', 'idle', ?)`, at.Format(time.RFC3339)); err != nil {

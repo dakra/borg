@@ -845,6 +845,188 @@ func TestTheResultOfADirectiveWaitsInTheInbox(t *testing.T) {
 	}
 }
 
+func TestADroneTheQueenSpeaksToAfterItsReportIsToldToReportAgain(t *testing.T) {
+	c := newCube(t)
+	top := c.new(api.NewRequest{})
+	asked := <-c.ask(top.RexBlock, "queen", "Is the notice in the right place?")
+	if asked.Item == 0 {
+		t.Fatalf("the question answered %+v", asked)
+	}
+	c.must(top.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Shipped."}, nil)
+	result := c.items()[1]
+
+	// Her answer to what it asked before its report is her word to it.
+	if _, code := c.answer(asked.Item, "", "Looks good."); code != http.StatusOK {
+		t.Fatalf("her answer answered %d", code)
+	}
+	if d := c.directive(top.Directive); d.State != home.StateOpen {
+		t.Errorf("the directive is %s", d.State)
+	}
+	if item := c.item(result.ID); item.Verdict != store.VerdictMoot {
+		t.Errorf("the result is %+v", item)
+	}
+	mail := c.endTurn(top.RexBlock)
+	if !strings.Contains(mail, "Looks good.") ||
+		!strings.Contains(mail, "--- from the vinculum\n\nThe Queen's words came after your report, so your directive is open again, and nothing closes it until you report again.") ||
+		strings.Index(mail, "Looks good.") > strings.Index(mail, "from the vinculum") {
+		t.Errorf("the drone got %q", mail)
+	}
+	if record := c.file("directives", top.Directive, "record.md"); !strings.Contains(record,
+		"The Queen's words to drone-1 came after the report, so the directive is open again until its drone reports again. Its result is out of her inbox.") {
+		t.Errorf("the record does not say why it is open:\n%s", record)
+	}
+
+	// Her words in its terminal tell it the same.
+	c.must(top.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Shipped, as it was."}, nil)
+	if attached := c.prompt(top.RexBlock, "Why is it blue?"); !strings.Contains(attached, "run `borg report`, also when your earlier report still stands") {
+		t.Errorf("her words came with %q", attached)
+	}
+	if attached := c.prompt(top.RexBlock, "And green?"); strings.Contains(attached, "borg report") {
+		t.Errorf("her words to an open directive came with %q", attached)
+	}
+}
+
+func TestADirectiveWhoseDroneIsGoneIsInTheInbox(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	ctx := context.Background()
+	reconcile := func() {
+		t.Helper()
+		if err := c.srv.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(directive string) []api.Item {
+		t.Helper()
+		var out []api.Item
+		for _, i := range c.items() {
+			if i.Kind == store.ItemGone && i.Directive == directive {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	top := c.newDirective("work")
+	child := c.request(top.RexBlock, "alpha", "none", "do it")
+	done := c.newDirective("done")
+	c.must(done.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Done."}, nil)
+
+	// A requested directive's drone answers to its asker, and a result
+	// waits for her already.
+	c.rex.Close(ctx, "", child.RexBlock)
+	c.rex.Close(ctx, "", done.RexBlock)
+	reconcile()
+	if items := c.items(); len(items) != 1 || items[0].Kind != store.ItemResult {
+		t.Fatalf("the inbox holds %+v", items)
+	}
+
+	// A body that answers a question of the drone holds nothing.
+	c.srv.AskWait = 20 * time.Millisecond
+	<-c.ask(top.RexBlock, "beta", "Anyone there?")
+	eventually(t, "the body answers for top", func() bool {
+		drones, _ := c.srv.Store.Drones(true)
+		return slices.ContainsFunc(drones, func(d store.Drone) bool { return d.Directive == top.Directive && d.Question != 0 })
+	})
+	c.rex.Close(ctx, "", top.RexBlock)
+	reconcile()
+	reconcile()
+	items := gone(top.Directive)
+	if len(items) != 1 || items[0].Title != "no drone works on "+top.Directive+": drone-1 ended, its terminal is gone" {
+		t.Fatalf("the inbox holds %+v", c.items())
+	}
+	if body := c.item(items[0].ID).Body; !strings.Contains(body, "`borg handover "+top.Directive+"` gives it a fresh drone") {
+		t.Errorf("the notice says %q", body)
+	}
+
+	// A fresh drone takes it away, and closing the directive does.
+	var fresh api.Started
+	c.must("block:queen", "POST", "/v1/handover", api.HandoverRequest{Directive: top.Directive}, &fresh)
+	if items := gone(top.Directive); len(items) != 0 {
+		t.Errorf("after a fresh drone the inbox holds %+v", items)
+	}
+	c.rex.Close(ctx, "", fresh.RexBlock)
+	reconcile()
+	if items := gone(top.Directive); len(items) != 1 || items[0].Title != "no drone works on "+top.Directive+": "+fresh.Drone+" ended, its terminal is gone" {
+		t.Fatalf("after the fresh drone the inbox holds %+v", c.items())
+	}
+	c.must("block:queen", "POST", "/v1/close", api.CloseRequest{Directive: child.Directive}, nil)
+	c.must("block:queen", "POST", "/v1/close", api.CloseRequest{Directive: top.Directive}, nil)
+	if items := gone(top.Directive); len(items) != 0 {
+		t.Errorf("after the close the inbox holds %+v", items)
+	}
+
+	// A directive whose drone is gone, opened again by her words.
+	again := c.new(api.NewRequest{})
+	asked := <-c.ask(again.RexBlock, "queen", "Which port?")
+	c.must(again.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Shipped."}, nil)
+	c.rex.Close(ctx, "", again.RexBlock)
+	reconcile()
+	if items := gone(again.Directive); len(items) != 0 {
+		t.Fatalf("a directive whose result waits is in the inbox as gone: %+v", items)
+	}
+	c.answer(asked.Item, "", "8080")
+	if items := gone(again.Directive); len(items) != 1 || items[0].Title != "no drone works on "+again.Directive+": "+again.Drone+" ended, its terminal is gone" {
+		t.Errorf("after her answer the inbox holds %+v", c.items())
+	}
+}
+
+func TestTheRecordOfADirectiveTellsWhatHappened(t *testing.T) {
+	c := newCube(t)
+	advance := c.clock()
+	top := c.new(api.NewRequest{Words: "Make it blue."})
+	advance(time.Minute)
+	asked := <-c.ask(top.RexBlock, "queen", "Which blue?")
+	advance(time.Minute)
+	c.answer(asked.Item, "", "Navy.")
+	advance(time.Minute)
+	c.must(top.RexBlock, "POST", "/v1/note", api.NoteRequest{Kind: "decision", Text: "Navy, as she said."}, nil)
+	advance(time.Minute)
+	c.must(top.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "It is navy."}, nil)
+	advance(time.Minute)
+	c.prompt(top.RexBlock, "Why navy?")
+	if code := c.call(top.RexBlock, "POST", "/v1/record", api.RecordRequest{Directive: top.Directive}, nil); code != http.StatusForbidden {
+		t.Errorf("a drone asking for a record answered %d", code)
+	}
+	advance(time.Minute)
+	c.rex.Close(context.Background(), "", top.RexBlock)
+	if err := c.srv.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var r api.Record
+	c.must("block:queen", "POST", "/v1/record", api.RecordRequest{Directive: top.Directive}, &r)
+	if r.Directive != top.Directive || r.State != home.StateOpen {
+		t.Errorf("the record is of %s, %s", r.Directive, r.State)
+	}
+	var got []string
+	for _, e := range r.Entries {
+		line := e.Who + " " + e.Kind + ": " + e.Text
+		if e.Item != nil {
+			line += fmt.Sprintf(" (item %d, %s, %s %s)", e.Item.ID, e.Item.Kind, e.Item.Verdict, e.Item.Answer)
+		}
+		got = append(got, line)
+	}
+	want := []string{
+		"Queen words: Make it blue.",
+		"drone-1 started: claude, opus, l, high",
+		"drone-1 item: Which blue? (item 1, question, answered Navy.)",
+		"Queen to drone-1 words: Navy.",
+		"drone-1 decision: Navy, as she said.",
+		"drone-1 report: It is navy.",
+		"drone-1 item:  (item 2, result, moot the Queen spoke to its drone)",
+		"Queen to drone-1 words: Why navy?",
+		"vinculum open again: The Queen's words to drone-1 came after the report, so the directive is open again until its drone reports again. Its result is out of her inbox.",
+		"drone-1 ended: its terminal is gone",
+		"drone-1 item:  (item 3, gone,  )",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the record holds\n%s\nnot\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if code := c.call("block:queen", "POST", "/v1/record", api.RecordRequest{Directive: "nothing"}, nil); code != http.StatusNotFound {
+		t.Errorf("the record of no directive answered %d", code)
+	}
+}
+
 func TestADroneThatWaitsForAPersonIsInTheInbox(t *testing.T) {
 	c := newCube(t)
 	top := c.new(api.NewRequest{})

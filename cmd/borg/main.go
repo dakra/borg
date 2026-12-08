@@ -76,6 +76,9 @@ For the Queen:
                                say that a subscription's quota ran out, or is back
   borg usage [DIRECTIVE]       the bodies that were started and how long they
                                ran, by subscription and by directive
+  borg record DIRECTIVE        what happened in a directive, oldest first: what
+                               you and its asker said, its record, its inbox
+                               items and its drones
   borg area add [DIR]          start a drone in a directory, the current one
                                without DIR, which proposes an area for it
   borg pin AREA ENTRY          pin an entry of an area: it comes first and does
@@ -156,6 +159,7 @@ var commands = map[string]func(e *env, args []string) error{
 	"budget":       cmdBudget,
 	"subscription": cmdSubscription,
 	"usage":        cmdUsage,
+	"record":       cmdRecord,
 	"grant":        cmdGrant,
 	"inbox":        cmdInbox,
 	"answer":       cmdAnswer,

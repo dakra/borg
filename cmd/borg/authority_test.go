@@ -138,6 +138,26 @@ func TestALastingStepFromTheDronesCommandToTheQueensAnswer(t *testing.T) {
 	if out := w.must(w.queen("ls", "--all")); !strings.Contains(out, started.Directive+"  closed") {
 		t.Errorf("ls --all printed:\n%s", out)
 	}
+
+	// What happened.
+	record := w.must(w.queen("record", started.Directive))
+	for _, want := range []string{
+		started.Directive + " is closed.\n",
+		"  Queen\nChange main.txt\n",
+		"  drone-1 started\nclaude, opus, l, high\n",
+		"  item 1, approval from drone-1: commit on main: Change main\naccepted ",
+		"  item 2, approval from drone-1: run: echo one; echo two\nrefused ",
+		"  item 3, question from drone-1\nsettled ",
+		"  drone-1 ended\nits directive is closed\n",
+		"  vinculum, closed\nClosed by the Queen.\n",
+	} {
+		if !strings.Contains(record, want) {
+			t.Errorf("borg record lacks %q:\n%s", want, record)
+		}
+	}
+	if out, err := w.droneIn(repo, "record", started.Directive).CombinedOutput(); err == nil {
+		t.Errorf("a drone read a record:\n%s", out)
+	}
 }
 
 func TestGitRefusesADroneWhatIsTheQueensToAllow(t *testing.T) {

@@ -298,11 +298,15 @@ func (s *Server) startDirectiveBody(ctx context.Context, d home.Directive, runs 
 	if prefix == "" {
 		prefix = "drone"
 	}
-	return s.startBody(ctx, body{
+	drone, err := s.startBody(ctx, body{
 		Directive: d.ID, Prefix: prefix, Dir: d.Dir, Host: d.Host, run: runs,
 		Session: session, Shell: shell, Predecessor: predecessor,
 		Branch: d.Branch, Protect: s.projectsOf(d),
 	})
+	if err == nil {
+		s.drop(d.ID, "", "it has a drone again", store.ItemGone)
+	}
+	return drone, err
 }
 
 // projectsOf lists the project directories of a directive's area that lie
@@ -474,17 +478,22 @@ func reachLine(reach home.Reach) string {
 }
 
 // end marks a drone as ended and tells the watchers why. The question of a
-// body that ends without answering is answered for it.
-func (s *Server) end(d store.Drone, why string) {
-	if s.ended(d, why) && d.Question != 0 {
+// body that ends without answering is answered for it. It reports whether
+// the drone was live until now.
+func (s *Server) end(d store.Drone, why string) bool {
+	if !s.ended(d, why) {
+		return false
+	}
+	if d.Question != 0 {
 		s.answerFor(d, "ended: "+why)
 	}
+	return true
 }
 
 // ended marks a drone as ended and tells the watchers why. It reports
 // whether the drone was live until now.
 func (s *Server) ended(d store.Drone, why string) bool {
-	ended, err := s.Store.End(d.Designation, s.now())
+	ended, err := s.Store.End(d.Designation, why, s.now())
 	if err != nil {
 		s.logf("end %s: %v", d.Designation, err)
 	}
@@ -495,6 +504,40 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	s.logf("%s ended: %s", d.Designation, why)
 	s.drop(d.Directive, d.Designation, "the drone has ended", store.ItemBlocked)
 	return true
+}
+
+// leftAlone tells the Queen of an open directive she started that no drone
+// holds: nothing closes it by itself then. A fresh drone of the directive
+// takes the notice away.
+func (s *Server) leftAlone(id string) {
+	drones, err := s.Store.Drones(false)
+	if err != nil {
+		return
+	}
+	var last store.Drone
+	for _, dr := range drones {
+		if dr.Directive == id && dr.Question == 0 {
+			last = dr
+		}
+	}
+	if last.Designation == "" {
+		return
+	}
+	ended := last.Designation + " has ended"
+	if last.EndedWhy != "" {
+		ended = last.Designation + " ended, " + last.EndedWhy
+	}
+	s.notice(store.ItemGone, id, last.Designation,
+		"no drone works on "+id+": "+ended,
+		fmt.Sprintf("Nothing closes %s by itself now. `borg close %s` closes it, and `borg handover %s` gives it a fresh drone that goes on from its record.", id, id, id),
+		func() bool {
+			d, err := s.Home.Directive(id)
+			if err != nil || d.Parent != "" || d.State != home.StateOpen {
+				return false
+			}
+			_, err = s.Store.Holder(id)
+			return errors.Is(err, store.ErrNoDrone)
+		})
 }
 
 // runsAt records what a directive's bodies run on from now on: the model,
@@ -759,7 +802,9 @@ func (s *Server) reconcile(ctx context.Context) error {
 			blocks[d.Host] = live
 		}
 		if live != nil && !live[d.RexBlock] {
-			s.end(d, "its terminal is gone")
+			if s.end(d, "its terminal is gone") && d.Question == 0 {
+				s.leftAlone(d.Directive)
+			}
 		}
 	}
 	return nil

@@ -309,12 +309,12 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 // queenAnswers passes what the Queen answered to an inbox item on to the
 // drone that raised it, as her words.
 func (s *Server) queenAnswers(item store.Item, text string) {
-	s.herWords(item.Directive, item.Drone, text, true)
 	if _, err := s.send(store.Message{
 		Kind: store.KindQueen, Sender: "Queen", ToDirective: item.Directive, ReplyTo: item.ID, Body: text,
 	}); err != nil {
 		s.logf("pass the Queen's answer to item %d on: %v", item.ID, err)
 	}
+	s.herWords(item.Directive, item.Drone, text, true)
 }
 
 // claim marks an approval as being answered, so that it is carried out

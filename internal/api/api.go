@@ -207,8 +207,8 @@ type Inbox struct {
 	Items []Item `json:"items"`
 }
 
-// Item is one inbox item. Kind is question, approval, result, stuck or
-// blocked.
+// Item is one inbox item. Kind is question, approval, result, stuck,
+// blocked or gone.
 type Item struct {
 	ID        int64  `json:"id"`
 	Kind      string `json:"kind"`
@@ -229,6 +229,34 @@ type Item struct {
 	Closed  time.Time `json:"closed,omitzero"`
 	Verdict string    `json:"verdict,omitempty"`
 	Answer  string    `json:"answer,omitempty"`
+}
+
+// RecordRequest names the directive whose record is shown.
+type RecordRequest struct {
+	Directive string `json:"directive"`
+}
+
+// Record is what happened in a directive, oldest first: what the Queen and
+// its asker said, the entries of its record, its inbox items and its drones.
+type Record struct {
+	Directive string  `json:"directive"`
+	State     string  `json:"state"`
+	Entries   []Entry `json:"entries"`
+}
+
+// Entry is one thing that happened in a directive. Who is "Queen", "Queen
+// to DRONE", a drone or "vinculum". Kind is "words" for what the Queen or
+// the asker said, the kind of an entry of the record, such as "report",
+// "note" or "action", "item" for an inbox item, and "started" or "ended"
+// for a drone. Text is the words, the entry, the question of an item that
+// is one, what a drone runs on, and why it ended.
+type Entry struct {
+	At   time.Time `json:"at"`
+	Who  string    `json:"who"`
+	Kind string    `json:"kind"`
+	Text string    `json:"text,omitempty"`
+	// Item is the inbox item, without its body and draft.
+	Item *Item `json:"item,omitempty"`
 }
 
 // AnswerRequest is the Queen's answer to an inbox item.

@@ -283,6 +283,37 @@ func entry(at time.Time, who, text string) string {
 	return fmt.Sprintf("#### %s %s\n\n%s\n\n", at.Format(time.RFC3339), who, strings.TrimSpace(text))
 }
 
+// DirectiveEntry is one dated addition to a directive file. Who is "Queen", "Queen
+// to DRONE" or the asker in the words of a directive, and a drone or
+// "vinculum", a comma and the kind of the entry in its record.
+type DirectiveEntry struct {
+	At   time.Time
+	Who  string
+	Text string
+}
+
+// DirectiveEntries splits what Words or Record returned into its entries. A
+// heading that does not start with a time is a line of the entry it is in.
+func DirectiveEntries(text string) []DirectiveEntry {
+	var out []DirectiveEntry
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		if rest, ok := strings.CutPrefix(line, "#### "); ok {
+			stamp, who, _ := strings.Cut(strings.TrimSpace(rest), " ")
+			if at, err := time.Parse(time.RFC3339, stamp); err == nil {
+				out = append(out, DirectiveEntry{At: at, Who: who})
+				continue
+			}
+		}
+		if len(out) > 0 {
+			out[len(out)-1].Text += line
+		}
+	}
+	for i := range out {
+		out[i].Text = strings.TrimSpace(out[i].Text)
+	}
+	return out
+}
+
 // AppendWords adds words the Queen said to the directive, verbatim. to names
 // the drone she said them to.
 func (h *Home) AppendWords(id, to, words string, at time.Time) error {

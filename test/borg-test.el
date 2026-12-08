@@ -25,7 +25,7 @@ case \"$1\" in
       --cube) fail \"$3\"; fail \"inbox-$3\"; cat \"$dir/inbox-$3.json\" ;;
       *) fail \"item-$2\"; cat \"$dir/item-$2.json\" ;;
     esac ;;
-  answer|new|area|close) fail \"$1\"; cat \"$dir/$1.out\" ;;
+  answer|new|area|close|record) fail \"$1\"; cat \"$dir/$1.out\" ;;
 esac
 "
   "A shell script that stands in for the borg program.")
@@ -937,6 +937,93 @@ In full each carries a draft and a seal that name its ID."
     (should (stringp (cadr answer)))
     (should-error (borg-mode 1) :type 'user-error)
     (should-not borg-mode)))
+
+;;; The record of a directive
+
+(ert-deftest borg-test-the-record-of-a-directive-tells-what-happened ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 13 "result" "Done." '(directive . "d9")
+                                       '(drone . "drone-9")))
+    (borg-test--write
+     "record.out"
+     '((directive . "d1") (state . "open")
+       (entries
+        . [((at . "2026-12-06T13:12:41+01:00") (who . "Queen") (kind . "words")
+            (text . "Make it blue."))
+           ((at . "2026-12-06T13:12:41+01:00") (who . "drone-1") (kind . "started")
+            (text . "claude, opus, l, high"))
+           ((at . "2026-12-06T13:13:00+01:00") (who . "drone-1") (kind . "item")
+            (text . "Which blue?\n\nNavy or sky?")
+            (item . ((id . 1) (kind . "question") (title . "Which blue?") (drone . "drone-1")
+                     (closed . "2026-12-06T13:20:00+01:00") (verdict . "answered")
+                     (answer . "Navy."))))
+           ((at . "2026-12-06T13:30:00+01:00") (who . "drone-1") (kind . "report")
+            (text . "It is navy."))
+           ((at . "2026-12-06T13:30:01+01:00") (who . "drone-1") (kind . "item")
+            (item . ((id . 2) (kind . "result") (title . "result of d1") (drone . "drone-1")
+                     (closed . "2026-12-06T13:40:00+01:00") (verdict . "moot")
+                     (answer . "the Queen spoke to its drone"))))
+           ((at . "2026-12-06T13:50:00+01:00") (who . "drone-1") (kind . "ended")
+            (text . "its terminal is gone"))
+           ((at . "2026-12-06T13:50:00+01:00") (who . "drone-1") (kind . "item")
+            (item . ((id . 3) (kind . "gone") (drone . "drone-1")
+                     (title . "no drone works on d1: drone-1 ended, its terminal is gone"))))])))
+    (borg-overview)
+    (borg-test--until (and (= (borg--waiting) 1)
+                           (borg--cube-directives (car borg--cubes))))
+    (save-window-excursion
+      (with-current-buffer "*borg*"
+        (borg-test--goto "drone-1  idle")
+        (borg-record))
+      (set-buffer (window-buffer))
+      (should (equal (buffer-name) "*borg-record: work d1*"))
+      (borg-test--until (string-match-p "It is navy" (buffer-string)))
+      (should (member "record d1 --cube work --json" (borg-test--calls)))
+      (let ((time "[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\} [0-9]\\{2\\}:[0-9]\\{2\\}"))
+        (dolist (want (list "^d1  open\n\n"
+                            (concat "^  " time "  Queen\n      Make it blue\\.\n\n")
+                            (concat "^  " time "  drone-1 started\n      claude, opus, l, high\n\n")
+                            (concat "^  " time "  item 1, question from drone-1\n      answered " time
+                                    "\n      Which blue\\?\n\n      Navy or sky\\?\n\n")
+                            (concat "^  " time "  drone-1, report\n      It is navy\\.\n\n")
+                            (concat "^  " time "  item 2, result from drone-1: result of d1\n      moot "
+                                    time ": the Queen spoke to its drone\n\n")
+                            (concat "^  " time "  drone-1 ended\n      its terminal is gone\n\n")
+                            (concat "^  " time "  item 3, gone from drone-1: no drone works on d1:"
+                                    " drone-1 ended, its terminal is gone\n      It waits for you\\.\n")))
+          (should (string-match-p want (buffer-string)))))
+      ;; It is read again when asked, and when something happens.
+      (let ((reads (length (borg-test--calls "record"))))
+        (revert-buffer)
+        (borg-test--until (> (length (borg-test--calls "record")) reads))
+        (setq reads (length (borg-test--calls "record")))
+        (borg-test--event)
+        (borg-test--until (> (length (borg-test--calls "record")) reads)))
+      ;; What a reading reads after a later one began is not shown.
+      (borg-test--until (not (borg-test--calling)))
+      (borg-test--write "record.out" '((directive . "d1") (state . "closed") (entries . [])))
+      (borg--read-record (current-buffer))
+      (setq borg--record-read (list 'later))
+      (borg-test--until (not (borg-test--calling)))
+      (should (string-match-p "^d1  open\n" (buffer-string)))
+      (revert-buffer)
+      (borg-test--until (string-match-p "^d1  closed\n" (buffer-string)))
+      ;; It closes the directive it shows.
+      (let (asked)
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) nil)))
+          (goto-char (point-max))
+          (borg-close))
+        (should (equal asked '("Close the directive d1 and end its drones? ")))))
+
+    ;; Where a directive has no drone, RET shows its record.
+    (borg-test--write "fail-record" "borg: directive d9: not found\n")
+    (save-window-excursion
+      (borg-inbox)
+      (borg-test--goto "13 result")
+      (borg-visit)
+      (should (equal (buffer-name) "*borg-record: work d9*"))
+      (borg-test--until (string-match-p "directive d9: not found" (buffer-string)))
+      (should (member "record d9 --cube work --json" (borg-test--calls))))))
 
 ;;; Terminals
 

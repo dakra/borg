@@ -204,6 +204,37 @@ func TestRecord(t *testing.T) {
 	}
 }
 
+func TestTheEntriesOfADirectiveAreReadBack(t *testing.T) {
+	h := newHome(t)
+	first := "Fix the login.\n\n#### Not a time\n#### 2026 neither"
+	d, err := h.CreateDirective(Directive{Name: "x", State: StateOpen, Asker: AskerQueen, Dir: "/w", Harness: "claude", Created: at}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.AppendWords(d.ID, "drone-1", "And the logout.", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.AppendRecord(d.ID, "drone-1", "hand over", "Half done.\n\nThe rest is in the plan.", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	words, _ := h.Words(d.ID)
+	record, _ := h.Record(d.ID)
+	got := append(DirectiveEntries(words), DirectiveEntries(record)...)
+	want := []DirectiveEntry{
+		{At: at, Who: "Queen", Text: first},
+		{At: at.Add(time.Minute), Who: "Queen to drone-1", Text: "And the logout."},
+		{At: at.Add(time.Hour), Who: "drone-1, hand over", Text: "Half done.\n\nThe rest is in the plan."},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("entries = %+v", got)
+	}
+	for i := range want {
+		if !got[i].At.Equal(want[i].At) || got[i].Who != want[i].Who || got[i].Text != want[i].Text {
+			t.Errorf("entry %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestSlug(t *testing.T) {
 	for in, want := range map[string]string{
 		"Fix the login page, please! And more words": "fix-the-login-page-please",

@@ -23,6 +23,8 @@ const (
 	// KindConsolidate is the vinculum's call for a body that consolidates
 	// an area; Body names the area. The body's last line answers it.
 	KindConsolidate = "consolidate"
+	// KindVinculum is what the vinculum tells a drone of its own accord.
+	KindVinculum = "vinculum"
 )
 
 // Message is one piece of mail. Mail is addressed to a directive and
