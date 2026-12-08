@@ -84,6 +84,10 @@ with the name Rex has for their machine, nil for this one."
   "Seconds without input after which you count as away from every terminal."
   :type 'natnum)
 
+(defface borg-item-bar
+  '((t :inherit shadow))
+  "Face of the bar in the fringe beside what the inbox item at point says.")
+
 ;;; Calling borg
 
 (defun borg--call (args callback &optional input)
@@ -407,7 +411,10 @@ vinculum when it does not run, also one that was stopped."
 
 (defclass borg-cube-section (magit-section) ())
 (defclass borg-directive-section (magit-section) ())
-(defclass borg-item-section (magit-section) ())
+;; Only that an item has a face for its heading counts: with it, the
+;; sections that hold an item leave its highlight to the method for items.
+(defclass borg-item-section (magit-section)
+  ((heading-highlight-face :initform 'magit-section-highlight)))
 (defclass borg-drone-section (magit-section) ())
 
 ;; The value of a cube's section is the cube.  The others have a pair of
@@ -428,6 +435,28 @@ vinculum when it does not run, also one that was stopped."
 (cl-defmethod magit-section-ident-value ((section borg-drone-section))
   "Return the designation of the drone of SECTION."
   (alist-get 'designation (cdr (oref section value))))
+
+(define-fringe-bitmap 'borg-item-bar [#b00110000] nil nil '(top t))
+
+(cl-defmethod magit-section-highlight ((section borg-item-section))
+  "Highlight the heading of SECTION, and put a bar in the fringe beside its body.
+What the item says keeps its own faces."
+  (with-slots (start content end) section
+    (magit-section-highlight-range start (or content end))
+    (when content
+      ;; While the body is hidden, the line after the heading starts at
+      ;; the body's first character, and shows no bar.  The zero width
+      ;; keeps the prefix from being drawn as a space then.
+      (let ((bar (propertize " " 'display
+                             `((when (not (oref ,section hidden))
+                                 left-fringe borg-item-bar borg-item-bar)
+                               (space :width 0))))
+            (overlay (make-overlay content end nil t)))
+        (overlay-put overlay 'line-prefix bar)
+        ;; In place of the body's own, which indents a wrapped line.
+        (overlay-put overlay 'wrap-prefix (concat bar "      "))
+        (overlay-put overlay 'evaporate t)
+        (push overlay magit-section-highlight-overlays)))))
 
 (defun borg--section-at (class)
   "Return the section of CLASS that point is in, or nil."

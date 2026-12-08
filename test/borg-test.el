@@ -265,6 +265,55 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
           (inhibit-message t))
       (should (equal-including-properties (borg--fontify-markdown "**Postgres**") "**Postgres**")))))
 
+(ert-deftest borg-test-the-item-at-point-has-a-bar-beside-what-it-says ()
+  (borg-test--with-borg
+    (borg-test--inbox
+     (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1")
+                      '(body . "I recommend Postgres."))
+     (borg-test--item 16 "question" "Tabs or spaces?" '(directive . "d1")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 2))
+    (with-current-buffer "*borg-inbox*"
+      (cl-flet ((highlighted (text)
+                  (save-excursion
+                    (borg-test--goto text)
+                    (seq-some (lambda (overlay)
+                                (eq (overlay-get overlay 'font-lock-face) 'magit-section-highlight))
+                              (overlays-at (point)))))
+                (barred (where)
+                  (save-excursion
+                    (if (stringp where) (borg-test--goto where) (goto-char where))
+                    (pcase (and-let* ((prefix (get-char-property (point) 'line-prefix)))
+                             (get-text-property 0 'display prefix))
+                      (`((when ,shown left-fringe borg-item-bar borg-item-bar) . ,_)
+                       (eval shown t))))))
+        (borg-test--goto "15 question")
+        (magit-section-show (magit-current-section))
+        (magit-section-update-highlight t)
+        (should (highlighted "15 question"))
+        (should-not (barred "15 question"))
+        (should (barred "I recommend Postgres"))
+        (should-not (highlighted "I recommend Postgres"))
+        ;; Closed, the line after its heading, which starts where its body
+        ;; does, has no bar.  Opened again, the body has it again.
+        (let ((section (magit-current-section)))
+          (magit-section-hide section)
+          (should-not (barred (oref section content)))
+          (magit-section-show section)
+          (should (barred "I recommend Postgres")))
+        ;; From the heading of its directive, too.
+        (borg-test--goto "  d1")
+        (magit-section-update-highlight t)
+        (should (highlighted "15 question"))
+        (should (highlighted "16 question"))
+        (should (barred "I recommend Postgres"))
+        (should-not (highlighted "I recommend Postgres"))
+        ;; Another item takes it.
+        (borg-test--goto "16 question")
+        (magit-section-update-highlight t)
+        (should-not (highlighted "15 question"))
+        (should-not (barred "I recommend Postgres"))))))
+
 (ert-deftest borg-test-an-approval-opens-to-what-it-would-do ()
   (borg-test--with-borg
     (borg-test--approval)
