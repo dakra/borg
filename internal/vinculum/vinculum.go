@@ -157,6 +157,10 @@ type Server struct {
 	// submits by itself at times set, as its last stop hook said. mailMu
 	// guards it.
 	scheduled map[string][]harness.Scheduled
+	// errorHeld holds by designation the drones whose failed turn is looked
+	// at for its quota, or that wait for a body after their quota ran out:
+	// the error their harness shows is not told.
+	errorHeld map[string]bool
 }
 
 func (s *Server) now() time.Time {

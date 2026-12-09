@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -383,8 +384,9 @@ func TestExhausted(t *testing.T) {
 	if got, err := s.Exhausted(now); err != nil || len(got) != 0 {
 		t.Fatalf("Exhausted of a new store = %v, %v", got, err)
 	}
-	for name, until := range map[string]time.Time{"max": {}, "codex": now.Add(5 * time.Hour), "past": now.Add(-time.Minute)} {
-		if err := s.SetExhausted(name, until); err != nil {
+	maxMark, codex, past := Mark{Subscription: "max"}, Mark{Subscription: "codex"}, Mark{Subscription: "past"}
+	for m, until := range map[Mark]time.Time{maxMark: {}, codex: now.Add(5 * time.Hour), past: now.Add(-time.Minute)} {
+		if err := s.SetExhausted(m, until); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -392,7 +394,7 @@ func TestExhausted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if until, ok := got["max"]; len(got) != 2 || !ok || !until.IsZero() || !got["codex"].Equal(now.Add(5*time.Hour)) {
+	if until, ok := got[maxMark]; len(got) != 2 || !ok || !until.IsZero() || !got[codex].Equal(now.Add(5*time.Hour)) {
 		t.Errorf("Exhausted = %v", got)
 	}
 	// A mark with a time ends by itself, and a later mark replaces an
@@ -400,37 +402,100 @@ func TestExhausted(t *testing.T) {
 	if got, _ := s.Exhausted(now.Add(6 * time.Hour)); len(got) != 1 {
 		t.Errorf("six hours on, Exhausted = %v", got)
 	}
-	if err := s.SetExhausted("max", now.Add(time.Hour)); err != nil {
+	if err := s.SetExhausted(maxMark, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Exhausted(now.Add(2 * time.Hour)); len(got) != 1 || got["codex"].IsZero() {
+	if got, _ := s.Exhausted(now.Add(2 * time.Hour)); len(got) != 1 || got[codex].IsZero() {
 		t.Errorf("after a second mark, Exhausted = %v", got)
 	}
-	if err := s.SetAvailable("codex"); err != nil {
+	if err := s.SetAvailable(codex); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAvailable("never-marked"); err != nil {
+	if err := s.SetAvailable(Mark{Subscription: "never-marked"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Exhausted(now); len(got) != 1 || got["max"].IsZero() {
+	if got, _ := s.Exhausted(now); len(got) != 1 || got[maxMark].IsZero() {
 		t.Errorf("after codex is available again, Exhausted = %v", got)
 	}
 
 	// A mark whose time has come is taken off once; one without a time
 	// stays.
-	if err := s.SetExhausted("codex", time.Time{}); err != nil {
+	if err := s.SetExhausted(codex, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if back, err := s.Lapsed(now.Add(30 * time.Minute)); err != nil || !slices.Equal(back, []string{"past"}) {
+	if back, err := s.Lapsed(now.Add(30 * time.Minute)); err != nil || !slices.Equal(back, []Mark{past}) {
 		t.Errorf("before the time of max, Lapsed = %v, %v", back, err)
 	}
-	if back, err := s.Lapsed(now.Add(time.Hour)); err != nil || !slices.Equal(back, []string{"max"}) {
+	if back, err := s.Lapsed(now.Add(time.Hour)); err != nil || !slices.Equal(back, []Mark{maxMark}) {
 		t.Errorf("at its time, Lapsed = %v, %v", back, err)
 	}
 	if back, _ := s.Lapsed(now.Add(time.Hour)); len(back) != 0 {
 		t.Errorf("a second time, Lapsed = %v", back)
 	}
-	if got, _ := s.Exhausted(now); len(got) != 1 || !got["codex"].IsZero() {
+	if got, _ := s.Exhausted(now); len(got) != 1 || !got[codex].IsZero() {
 		t.Errorf("after max lapsed, Exhausted = %v", got)
+	}
+}
+
+func TestOneModelOfASubscriptionIsMarked(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	fable, opus, whole := Mark{"max", "fable"}, Mark{"max", "opus"}, Mark{Subscription: "max"}
+	for m, until := range map[Mark]time.Time{fable: now.Add(time.Hour), opus: now.Add(2 * time.Hour), whole: {}} {
+		if err := s.SetExhausted(m, until); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := s.Exhausted(now); len(got) != 3 || !got[fable].Equal(now.Add(time.Hour)) || !got[whole].IsZero() {
+		t.Errorf("Exhausted = %v", got)
+	}
+	if back, err := s.Lapsed(now.Add(time.Hour)); err != nil || !slices.Equal(back, []Mark{fable}) {
+		t.Errorf("at the time of fable, Lapsed = %v, %v", back, err)
+	}
+	// A model is taken off by itself, and the subscription takes every
+	// mark off.
+	if err := s.SetExhausted(fable, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAvailable(fable); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Exhausted(now); len(got) != 2 {
+		t.Errorf("after fable is available again, Exhausted = %v", got)
+	}
+	if err := s.SetAvailable(whole); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Exhausted(now); len(got) != 0 {
+		t.Errorf("after max is available again, Exhausted = %v", got)
+	}
+}
+
+// A database of an earlier borg keeps its marks, on every model.
+func TestTheMarksOfAnEarlierDatabaseStay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE exhausted;
+		CREATE TABLE exhausted (subscription TEXT PRIMARY KEY, until TEXT NOT NULL DEFAULT '');
+		INSERT INTO exhausted VALUES ('max', '');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations)-1)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.Exhausted(time.Now()); err != nil || len(got) != 1 || !got[Mark{Subscription: "max"}].IsZero() {
+		t.Errorf("after the migration, Exhausted = %v, %v", got, err)
 	}
 }

@@ -1,11 +1,17 @@
 package harness
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Claude is the adapter for Claude Code.
@@ -42,8 +48,12 @@ func (Claude) Argv(s Start) []string {
 		Matcher string    `json:"matcher,omitempty"`
 		Hooks   []command `json:"hooks"`
 	}
+	// Of the harnesses that speak Claude Code's hooks, only Claude Code
+	// runs StopFailure.
+	events := maps.Clone(claudeHooks)
+	events["StopFailure"] = EventFailed
 	hooks := map[string][]group{}
-	for name, event := range claudeHooks {
+	for name, event := range events {
 		g := group{Hooks: []command{{Type: "command", Command: "borg hook claude " + event}}}
 		if event == EventTool {
 			g.Matcher = claudeTools
@@ -151,6 +161,50 @@ func (Claude) Reply(event string, a Answer) string {
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// claudeTail is how much of the end of a transcript is read for the entry
+// of a turn that failed.
+const claudeTail = 64 << 10
+
+// claudeOutOfQuota reads the last entry of the model in a transcript, after
+// the last entry of the user's. When Claude Code ran out of the account's
+// quota, that is the message it wrote in the model's place, with when the
+// quota is back and whether a model other than the session's is left.
+func claudeOutOfQuota(transcript string) (Spent, bool) {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return Spent{}, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Spent{}, false
+	}
+	from := max(0, info.Size()-claudeTail)
+	tail := make([]byte, info.Size()-from)
+	if _, err := f.ReadAt(tail, from); err != nil && !errors.Is(err, io.EOF) {
+		return Spent{}, false
+	}
+	lines := bytes.Split(tail, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		var entry struct {
+			Type     string `json:"type"`
+			APIError string `json:"apiError"`
+			Quota    struct {
+				ResetsAt int64 `json:"resetsAt"`
+				Fallback bool  `json:"unifiedRateLimitFallbackAvailable"`
+			} `json:"quotaLimits"`
+		}
+		if json.Unmarshal(lines[i], &entry) != nil || entry.Type != "assistant" && entry.Type != "user" {
+			continue
+		}
+		if entry.Type == "user" || entry.APIError != "usage_limit_reached" || entry.Quota.ResetsAt == 0 {
+			return Spent{}, false
+		}
+		return Spent{Until: time.Unix(entry.Quota.ResetsAt, 0), OneModel: entry.Quota.Fallback}, true
+	}
+	return Spent{}, false
 }
 
 func claudeContext(hook, text string) any {

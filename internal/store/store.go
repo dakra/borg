@@ -94,6 +94,16 @@ var migrations = []string{
 	ALTER TABLE drones ADD COLUMN effort TEXT NOT NULL DEFAULT '';`,
 
 	`ALTER TABLE drones ADD COLUMN ended_why TEXT NOT NULL DEFAULT '';`,
+
+	`CREATE TABLE exhausted_by_model (
+		subscription TEXT NOT NULL,
+		model        TEXT NOT NULL DEFAULT '',
+		until        TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (subscription, model)
+	);
+	INSERT INTO exhausted_by_model (subscription, until) SELECT subscription, until FROM exhausted;
+	DROP TABLE exhausted;
+	ALTER TABLE exhausted_by_model RENAME TO exhausted;`,
 }
 
 // Open opens the database at path, creating and migrating it as needed.

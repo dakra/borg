@@ -533,6 +533,8 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 	case harness.EventStop:
 		s.schedule(drone.Designation, h.Scheduled)
 		answer.Continue = s.turnEnded(drone)
+	case harness.EventFailed:
+		s.failed(adapter, drone, h)
 	case harness.EventTool:
 		answer.Deny = s.toolCalled(drone, h)
 	}

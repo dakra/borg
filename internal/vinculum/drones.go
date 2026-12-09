@@ -545,6 +545,8 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	s.logf("%s ended: %s", d.Designation, why)
 	s.schedule(d.Designation, nil)
 	s.drop(d.Directive, d.Designation, "the drone has ended", store.ItemBlocked, store.ItemTurn)
+	s.dropSpent(d, "the drone has ended")
+	s.holdError(d.Designation, false)
 	return true
 }
 
@@ -762,6 +764,185 @@ func (s *Server) droneHandover(ctx context.Context, designation string, req api.
 		Text: fresh.Designation + " takes this directive over from the record. " +
 			"Say so in one line, then stop: do no more work here. This terminal closes after your reply.",
 	}, nil
+}
+
+// The harness may write a failed turn to its transcript only after its hook
+// ran, so the transcript is read this many times, this far apart.
+const (
+	failedReads = 10
+	failedPause = 200 * time.Millisecond
+)
+
+// failed handles a turn of a drone that ended on an error of the model's
+// API. Where the account ran out of quota, it is the vinculum's to find the
+// drone's work another body, and the error that the drone's harness shows
+// is not told. A transcript on another machine is not read, and a drone on
+// its harness's own account has no other to go to.
+func (s *Server) failed(adapter harness.Adapter, d store.Drone, h harness.Hook) {
+	if d.Host != "" || d.Subscription == "" {
+		return
+	}
+	if h.Transcript == "" {
+		h.Transcript = d.Transcript
+	}
+	s.holdError(d.Designation, true)
+	s.background.Go(func() {
+		for read := 1; read <= failedReads; read++ {
+			if read > 1 {
+				time.Sleep(failedPause)
+			}
+			if spent, out := harness.OutOfQuota(adapter, h); out {
+				if !s.outOfQuota(d, spent) {
+					s.holdError(d.Designation, false)
+				}
+				return
+			}
+		}
+		s.holdError(d.Designation, false)
+	})
+}
+
+// holdError keeps the error that a drone's harness shows from being told, or
+// lets it be told again.
+func (s *Server) holdError(designation string, hold bool) {
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	if !hold {
+		delete(s.errorHeld, designation)
+		return
+	}
+	if s.errorHeld == nil {
+		s.errorHeld = map[string]bool{}
+	}
+	s.errorHeld[designation] = true
+}
+
+// outOfQuota marks the model a drone runs on as exhausted until its quota is
+// back, or the drone's whole subscription where no other model of it is
+// left, and hands the drone's directive to a body from elsewhere. A drone
+// that answers a question leaves it to its asker to ask again. It reports
+// whether the drone was dealt with.
+func (s *Server) outOfQuota(d store.Drone, spent harness.Spent) bool {
+	if !spent.Until.After(s.now()) {
+		return false
+	}
+	m := store.Mark{Subscription: d.Subscription}
+	if spent.OneModel {
+		m.Model = d.Model
+	}
+	if err := s.exhausted(m, spent.Until); err != nil {
+		s.logf("mark %s as exhausted: %v", marked(m), err)
+		return false
+	}
+	why := "ran out of quota, and " + marked(m) + " is marked as exhausted" + untilText(spent.Until)
+	if d.Question != 0 {
+		s.answerAndRetire(d, why+": ask again, and another body answers")
+		return true
+	}
+	s.takeOver(d.Designation, d.Designation+" "+why+".")
+	return true
+}
+
+// spentTitle begins the title of the inbox item about a drone that ran out
+// of quota with no body to take its directive over.
+const spentTitle = noBodyTitle + "to take over from "
+
+// takeOver hands the directive of a drone that ran out of quota to a body
+// that is picked anew, records why, and returns the fresh body's
+// designation. With no body to be had the drone stays, and an item in the
+// Queen's inbox parks the directive until a subscription, or a model of one,
+// is available again, or she answers it, when it is tried anew.
+func (s *Server) takeOver(designation, why string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	s.bodies.Lock()
+	defer s.bodies.Unlock()
+	// What is not handed over, nor in the inbox, has its error told.
+	old, err := s.Store.Drone(designation)
+	if err != nil || old.State != store.StateLive || old.Activity == store.ActivityRetiring {
+		s.holdError(designation, false)
+		return ""
+	}
+	dir, err := s.Home.Directive(old.Directive)
+	if err != nil || dir.State == home.StateClosed {
+		s.holdError(designation, false)
+		return ""
+	}
+	runs, err := s.runFor(dir)
+	if none := (*noBody)(nil); errors.As(err, &none) {
+		s.noBodyToTakeOver(old, none.Error())
+		return ""
+	} else if err != nil {
+		s.noBodyToTakeOver(old, "no body could be picked: "+err.Error())
+		return ""
+	}
+	// The error its harness shows is not told of a drone that retires.
+	if err := s.Store.SetActivity(old.Designation, store.ActivityRetiring); err != nil {
+		s.logf("retire %s: %v", old.Designation, err)
+		s.holdError(designation, false)
+		return ""
+	}
+	prefix, _, _ := cutLast(old.Designation, "-")
+	fresh, err := s.startBody(ctx, body{
+		Directive: dir.ID, Prefix: prefix, Dir: dir.Dir, Host: dir.Host, run: runs,
+		Session: old.RexSession, Predecessor: old.Designation,
+		Branch: dir.Branch, Protect: s.projectsOf(dir),
+	})
+	if err != nil {
+		if err := s.Store.SetActivity(old.Designation, old.Activity); err != nil {
+			s.logf("keep %s: %v", old.Designation, err)
+		}
+		s.noBodyToTakeOver(old, "the body to take over did not start: "+err.Error())
+		return ""
+	}
+	if err := s.Home.AppendRecord(dir.ID, "vinculum", "hand over", why+" "+fresh.Designation+" takes over.", s.now()); err != nil {
+		s.logf("record the hand over of %s: %v", dir.ID, err)
+	}
+	s.logf("%s takes %s over from %s, which ran out of quota", fresh.Designation, dir.ID, old.Designation)
+	s.retireAfter(old, s.RetireAfter)
+	return fresh.Designation
+}
+
+// noBodyToTakeOver puts into the Queen's inbox that a drone ran out of quota
+// and why no body takes its directive over, unless that is open there
+// already.
+func (s *Server) noBodyToTakeOver(d store.Drone, why string) {
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	title := spentTitle + d.Designation
+	if open, err := s.Store.OpenItems(d.Directive); err == nil {
+		for _, i := range open {
+			if i.Kind == store.ItemQuestion && i.Title == title {
+				return
+			}
+		}
+	}
+	if _, err := s.addItem(store.Item{
+		Kind: store.ItemQuestion, Directive: d.Directive, Drone: d.Designation, Title: title, Outside: d.Outside,
+		Body: fmt.Sprintf("%s ran out of quota, and %s.\n\n"+
+			"When a subscription or a model of one is available again, this closes, and a fresh body takes the directive over. "+
+			"An answer here tries that at once, such as after a change to subscriptions.toml or cube.toml, and reaches the body that takes over as mail.",
+			d.Designation, why),
+	}); err != nil {
+		s.logf("inbox: %v", err)
+	}
+}
+
+// dropSpent closes what waits in the Queen's inbox for a body to take over
+// from a drone.
+func (s *Server) dropSpent(d store.Drone, why string) {
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	open, err := s.Store.OpenItems(d.Directive)
+	if err != nil {
+		s.logf("inbox: %v", err)
+		return
+	}
+	for _, i := range open {
+		if i.Kind == store.ItemQuestion && i.Title == spentTitle+d.Designation {
+			s.closeItem(i, store.VerdictMoot, why)
+		}
+	}
 }
 
 // retireAfter closes the tab of a drone that is done, after a delay: one

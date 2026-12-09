@@ -117,7 +117,7 @@ func (s *Server) pick(subs home.Subscriptions, harnessName, size, avoid string) 
 		if model == "" {
 			continue
 		}
-		switch why := s.unusable(sub, exhausted); {
+		switch why := s.unusable(sub, model, exhausted); {
 		case why == "" && avoid != "" && sub.Vendor == avoid:
 			none.Why = append(none.Why, sub.Name+" is "+avoid+"'s")
 		case why != "":
@@ -144,18 +144,35 @@ func (s *Server) pick(subs home.Subscriptions, harnessName, size, avoid string) 
 	}
 }
 
-// unusable says why no body can come from a subscription now, or "".
-func (s *Server) unusable(sub home.Subscription, exhausted map[string]time.Time) string {
-	until, out := exhausted[sub.Name]
-	switch problem := s.problem(sub); {
-	case problem != "":
+// unusable says why no body on a model can come from a subscription now, or
+// "".
+func (s *Server) unusable(sub home.Subscription, model string, exhausted map[store.Mark]time.Time) string {
+	if problem := s.problem(sub); problem != "" {
 		return sub.Name + " " + problem
-	case out && until.IsZero():
-		return sub.Name + " is exhausted"
-	case out:
-		return sub.Name + " is exhausted until " + until.Local().Format("2006-01-02 15:04")
+	}
+	for _, m := range []store.Mark{{Subscription: sub.Name}, {Subscription: sub.Name, Model: model}} {
+		if until, out := exhausted[m]; out {
+			return marked(m) + " is exhausted" + untilText(until)
+		}
 	}
 	return ""
+}
+
+// marked names what a mark is on: a subscription, or a model of it.
+func marked(m store.Mark) string {
+	if m.Model == "" {
+		return m.Subscription
+	}
+	return m.Model + " on " + m.Subscription
+}
+
+// untilText says until when a mark holds, or "" for one that holds until
+// the Queen says otherwise.
+func untilText(until time.Time) string {
+	if until.IsZero() {
+		return ""
+	}
+	return " until " + until.Local().Format("2006-01-02 15:04")
 }
 
 // named returns what a body runs on whose model was named outright: the
@@ -181,7 +198,7 @@ func (s *Server) named(subs home.Subscriptions, harnessName, model string) (run,
 			if sub.Harness != harnessName || has(sub) != with {
 				continue
 			}
-			if why := s.unusable(sub, exhausted); why != "" {
+			if why := s.unusable(sub, model, exhausted); why != "" {
 				none.Why = append(none.Why, why)
 				continue
 			}
@@ -409,9 +426,10 @@ func (s *Server) outOfBodies(asker store.Drone, none *noBody, what string) error
 }
 
 // bodiesBack tells the drones that found no body to ask again, and closes
-// what they put in the Queen's inbox: a subscription has quota once more.
-// It returns the drones it told.
-func (s *Server) bodiesBack(subscription string) []string {
+// what they put in the Queen's inbox: a subscription, or a model of it, has
+// quota once more. The directive of a drone that ran out of quota is handed
+// over anew instead. It returns the drones it told.
+func (s *Server) bodiesBack(m store.Mark) []string {
 	s.inboxMu.Lock()
 	open, err := s.Store.Items(true)
 	if err != nil {
@@ -420,40 +438,70 @@ func (s *Server) bodiesBack(subscription string) []string {
 	var waiting []store.Item
 	for _, i := range open {
 		// A body on one subscription comes back with that one alone.
-		if _, on, pinned := strings.Cut(i.Title, " on the subscription "); pinned && !strings.HasPrefix(on, subscription+" ") && on != subscription {
+		if _, on, pinned := strings.Cut(i.Title, " on the subscription "); pinned && !strings.HasPrefix(on, m.Subscription+" ") && on != m.Subscription {
 			continue
 		}
 		if i.Kind == store.ItemQuestion && strings.HasPrefix(i.Title, noBodyTitle) &&
-			s.closeItem(i, store.VerdictMoot, subscription+" is available again") {
+			s.closeItem(i, store.VerdictMoot, marked(m)+" is available again") {
 			waiting = append(waiting, i)
 		}
 	}
 	s.inboxMu.Unlock()
+	what := "The subscription " + m.Subscription
+	if m.Model != "" {
+		what = "The model " + m.Model + " on the subscription " + m.Subscription
+	}
 	var told []string
 	for _, i := range waiting {
-		s.tell(i.Directive, i.ID, "The subscription "+subscription+" is available again. Ask again for what found no body.")
+		if strings.HasPrefix(i.Title, spentTitle) {
+			s.takeOver(i.Drone, i.Drone+" ran out of quota, and "+marked(m)+" is available again.")
+			continue
+		}
+		s.tell(i.Directive, i.ID, what+" is available again. Ask again for what found no body.")
 		told = append(told, i.Drone)
 	}
 	return told
 }
 
-// lapse takes the mark off the subscriptions whose quota is back by now.
+// lapse takes off the marks whose quota is back by now. A model is not
+// available again while its whole subscription is marked.
 func (s *Server) lapse() {
-	names, err := s.Store.Lapsed(s.now())
+	marks, err := s.Store.Lapsed(s.now())
 	if err != nil {
 		s.logf("subscriptions: %v", err)
 	}
-	for _, name := range names {
-		s.available(name)
+	if len(marks) == 0 {
+		return
+	}
+	still, err := s.Store.Exhausted(s.now())
+	if err != nil {
+		s.logf("subscriptions: %v", err)
+	}
+	for _, m := range marks {
+		if _, held := still[store.Mark{Subscription: m.Subscription}]; m.Model != "" && held {
+			continue
+		}
+		s.available(m)
 	}
 }
 
-// available makes it known that a subscription has quota again, and returns
-// the drones that were told to ask again.
-func (s *Server) available(name string) []string {
-	s.publish("subscription.available", "", "", name)
-	s.logf("the subscription %s is available again", name)
-	return s.bodiesBack(name)
+// available makes it known that a subscription, or a model of it, has quota
+// again, and returns the drones that were told to ask again.
+func (s *Server) available(m store.Mark) []string {
+	s.publish("subscription.available", "", "", marked(m))
+	s.logf("%s is available again", marked(m))
+	return s.bodiesBack(m)
+}
+
+// exhausted marks a subscription, or a model of it, as having no quota left
+// until a time, or with the zero time until the Queen says otherwise.
+func (s *Server) exhausted(m store.Mark, until time.Time) error {
+	if err := s.Store.SetExhausted(m, until); err != nil {
+		return err
+	}
+	s.publish("subscription.exhausted", "", "", marked(m))
+	s.logf("%s is marked as exhausted%s", marked(m), untilText(until))
+	return nil
 }
 
 // span reads how long a subscription stays marked: a duration such as 5h or
@@ -494,8 +542,18 @@ func (s *Server) subscription(ctx context.Context, c caller, req api.Subscriptio
 		if !ok {
 			return out, errorf(http.StatusNotFound, "there is no subscription %q; `borg subscription` lists them", req.Name)
 		}
+		m := store.Mark{Subscription: sub.Name, Model: req.Model}
 		switch req.State {
 		case "exhausted":
+			var models []string
+			for _, size := range home.Sizes {
+				if model := sub.Models[size]; model != "" && !slices.Contains(models, model) {
+					models = append(models, model)
+				}
+			}
+			if m.Model != "" && !slices.Contains(models, m.Model) {
+				return out, errorf(http.StatusBadRequest, "%s has no model %q: its models are %s", sub.Name, m.Model, strings.Join(models, ", "))
+			}
 			var until time.Time
 			if req.For != "" {
 				d, err := span(req.For)
@@ -504,24 +562,32 @@ func (s *Server) subscription(ctx context.Context, c caller, req api.Subscriptio
 				}
 				until = s.now().Add(d)
 			}
-			if err := s.Store.SetExhausted(sub.Name, until); err != nil {
+			if err := s.exhausted(m, until); err != nil {
 				return out, err
 			}
-			s.publish("subscription.exhausted", "", "", sub.Name)
-			s.logf("the subscription %s is marked as exhausted", sub.Name)
-			out.Text = s.exhaustedText(sub.Name, until)
+			out.Text = s.exhaustedText(m, until)
 		case "available":
-			if err := s.Store.SetAvailable(sub.Name); err != nil {
+			marks, err := s.Store.Exhausted(s.now())
+			if err != nil {
 				return out, err
 			}
-			out.Text = sub.Name + " is available again.\n"
-			if told := s.available(sub.Name); len(told) > 0 {
+			if err := s.Store.SetAvailable(m); err != nil {
+				return out, err
+			}
+			whole := store.Mark{Subscription: sub.Name}
+			if until, held := marks[whole]; m.Model != "" && held {
+				out.Text = marked(m) + " has no mark of its own any more, and " + sub.Name + " stays marked as exhausted" + untilText(until) +
+					": `borg subscription " + sub.Name + " available` takes that off.\n"
+				break
+			}
+			out.Text = marked(m) + " is available again.\n"
+			if told := s.available(m); len(told) > 0 {
 				out.Text += "Told to ask again for the body they did not get: " + strings.Join(told, ", ") + ".\n"
 			}
 		default:
 			return out, errorf(http.StatusBadRequest, "say what became of %s: exhausted or available", sub.Name)
 		}
-	} else if req.State != "" || req.For != "" {
+	} else if req.State != "" || req.For != "" || req.Model != "" {
 		return out, errorf(http.StatusBadRequest, "name the subscription")
 	}
 
@@ -538,7 +604,13 @@ func (s *Server) subscription(ctx context.Context, c caller, req api.Subscriptio
 			Name: sub.Name, Harness: sub.Harness, Vendor: sub.Vendor, Config: sub.Config, Models: sub.Models,
 			Problem: s.problem(sub),
 		}
-		entry.Until, entry.Exhausted = exhausted[sub.Name]
+		entry.Until, entry.Exhausted = exhausted[store.Mark{Subscription: sub.Name}]
+		for m, until := range exhausted {
+			if m.Subscription == sub.Name && m.Model != "" {
+				entry.ExhaustedModels = append(entry.ExhaustedModels, api.ExhaustedModel{Model: m.Model, Until: until})
+			}
+		}
+		slices.SortFunc(entry.ExhaustedModels, func(a, b api.ExhaustedModel) int { return strings.Compare(a.Model, b.Model) })
 		for _, d := range live {
 			if d.Subscription == sub.Name {
 				entry.Live++
@@ -549,15 +621,16 @@ func (s *Server) subscription(ctx context.Context, c caller, req api.Subscriptio
 	return out, nil
 }
 
-// exhaustedText says what a mark on a subscription means, and which
-// directives have a drone that runs on it.
-func (s *Server) exhaustedText(name string, until time.Time) string {
+// exhaustedText says what a mark on a subscription, or on a model of it,
+// means, and which directives have a drone that runs on what is marked.
+func (s *Server) exhaustedText(m store.Mark, until time.Time) string {
 	var b strings.Builder
-	b.WriteString(name + " is marked as exhausted")
-	if !until.IsZero() {
-		b.WriteString(" until " + until.Local().Format("2006-01-02 15:04"))
+	b.WriteString(marked(m) + " is marked as exhausted" + untilText(until) + ".")
+	if m.Model == "" {
+		b.WriteString(" A new body comes from the next subscription that has a model of its size.\n")
+	} else {
+		b.WriteString(" A new body on " + m.Model + " comes from the next subscription that has a model of its size, and the other models of " + m.Subscription + " stay in use.\n")
 	}
-	b.WriteString(". A new body comes from the next subscription that has a model of its size.\n")
 	live, err := s.Store.Drones(true)
 	if err != nil {
 		return b.String()
@@ -565,11 +638,11 @@ func (s *Server) exhaustedText(name string, until time.Time) string {
 	var directives []string
 	movable, pinned := false, false
 	for _, d := range live {
-		if d.Subscription != name || d.Question != 0 || slices.Contains(directives, d.Directive) {
+		if d.Subscription != m.Subscription || (m.Model != "" && d.Model != m.Model) || d.Question != 0 || slices.Contains(directives, d.Directive) {
 			continue
 		}
 		directives = append(directives, d.Directive)
-		if of, err := s.Home.Directive(d.Directive); err == nil && of.Subscription == name {
+		if of, err := s.Home.Directive(d.Directive); err == nil && of.Subscription == m.Subscription {
 			pinned = true
 			fmt.Fprintf(&b, "  %s runs on it, for %s, a review that names it\n", d.Designation, d.Directive)
 			continue

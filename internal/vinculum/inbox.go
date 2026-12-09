@@ -104,10 +104,10 @@ func (s *Server) watchBlocked(ctx context.Context) {
 			return err == nil && live.Designation == d.Designation
 		}
 		state := status.State
-		if state != rex.StatusBlocked && (state != rex.StatusError || d.Activity == store.ActivityRetiring) {
+		s.mailMu.Lock()
+		if state != rex.StatusBlocked && (state != rex.StatusError || d.Activity == store.ActivityRetiring || s.errorHeld[d.Designation]) {
 			state = ""
 		}
-		s.mailMu.Lock()
 		was := s.halted[d.Designation]
 		if state == "" {
 			delete(s.halted, d.Designation)
@@ -424,6 +424,12 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 			return api.Text{}, errorf(http.StatusConflict, "item %d is closed", item.ID)
 		}
 		s.queenAnswers(item, text)
+		if strings.HasPrefix(item.Title, spentTitle) {
+			if fresh := s.takeOver(item.Drone, fmt.Sprintf("%s ran out of quota, and the Queen answered item %d.", item.Drone, item.ID)); fresh != "" {
+				return api.Text{Text: fmt.Sprintf("Answered. %s takes the directive over from %s, and gets it as mail.", fresh, item.Drone)}, nil
+			}
+			return api.Text{Text: fmt.Sprintf("Answered. Still no body takes over from %s: the one that does gets it as mail.", item.Drone)}, nil
+		}
 		return api.Text{Text: fmt.Sprintf("Answered. %s gets it as mail.", item.Drone)}, nil
 
 	case store.ItemApproval:

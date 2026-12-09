@@ -267,6 +267,14 @@ borg budget DIRECTIVE --size xl --effort max
 
 `borg subscription` shows what a cube runs on. PLAN.md has the rest under "Subscriptions".
 
+When a Claude Code drone runs out of its account's quota, borg marks what ran out as exhausted until the quota is back: the drone's model, where the account has other models left, or else the whole account. It hands the directive to a fresh body from the next account that has a model of its size, which carries on from the record. For Codex, pi and agy, and for drones on another machine, you mark an account yourself, and `borg handover DIRECTIVE --replace` moves a drone off it:
+
+```sh
+borg subscription max exhausted --model fable --for 14h   # one model of the account
+borg subscription max exhausted --for 5h                  # all of it
+borg subscription max available                           # all of it is back
+```
+
 ## What a drone may do
 
 A drone runs as your user account, without permission prompts. Nothing isolates it.

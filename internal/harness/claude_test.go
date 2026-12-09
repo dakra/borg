@@ -2,10 +2,14 @@ package harness
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestClaudeArgv(t *testing.T) {
@@ -42,7 +46,7 @@ func TestClaudeArgv(t *testing.T) {
 	if err := json.Unmarshal([]byte(value("--settings")), &settings); err != nil {
 		t.Fatal(err)
 	}
-	for hook, event := range map[string]string{"SessionStart": "start", "UserPromptSubmit": "prompt", "Stop": "stop"} {
+	for hook, event := range map[string]string{"SessionStart": "start", "UserPromptSubmit": "prompt", "Stop": "stop", "StopFailure": "failed"} {
 		groups := settings.Hooks[hook]
 		if len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Command != "borg hook claude "+event {
 			t.Errorf("hook %s = %+v", hook, groups)
@@ -95,6 +99,75 @@ func TestClaudeHooks(t *testing.T) {
 	for _, event := range []string{EventStart, EventPrompt, EventStop} {
 		if out := c.Reply(event, Answer{}); out != "" {
 			t.Errorf("empty answer to %s printed %q", event, out)
+		}
+	}
+}
+
+// The entries Claude Code 2.1.340 writes in place of the model's answer
+// when the account ran out of quota, without the fields borg does not read.
+const (
+	claudeModelSpent = `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your Fable limit · resets 9am (Europe/Berlin). /model to switch models."}]},"apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1796889600,"rateLimitType":"seven_day_overage_included"}},"quotaLimits":{"status":"rejected","resetsAt":1796889600,"unifiedRateLimitFallbackAvailable":true,"rateLimitType":"seven_day_overage_included"},"error":"rate_limit","isApiErrorMessage":true}`
+	claudeAllSpent   = `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 9pm (Europe/Berlin)"}]},"apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1796846400,"rateLimitType":"five_hour"}},"quotaLimits":{"status":"rejected","resetsAt":1796846400,"unifiedRateLimitFallbackAvailable":false,"rateLimitType":"five_hour"},"error":"rate_limit","isApiErrorMessage":true}`
+	claudeAnswer     = `{"type":"assistant","message":{"model":"claude-fable-5-2","role":"assistant","content":[{"type":"text","text":"Done."}]}}`
+	claudeSystem     = `{"type":"system","subtype":"turn_duration","durationMs":1200}`
+	claudePrompt     = `{"type":"user","message":{"role":"user","content":"Go on."}}`
+	claudeOverloaded = `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: overloaded"}]},"apiError":"overloaded","error":"server_error","isApiErrorMessage":true}`
+)
+
+func TestClaudeSaysWhenTheQuotaRanOut(t *testing.T) {
+	c := Claude{}
+	dir := t.TempDir()
+	transcript := func(name string, lines ...string) string {
+		path := filepath.Join(dir, name+".jsonl")
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	failed := func(path string) Hook {
+		return c.ParseHook(EventFailed, []byte(`{"session_id":"s1","transcript_path":"`+path+`","hook_event_name":"StopFailure","error":"rate_limit"}`))
+	}
+
+	// What ran out is the last answer of the model.
+	for name, want := range map[string]Spent{
+		"model": {Until: time.Unix(1796889600, 0), OneModel: true},
+		"all":   {Until: time.Unix(1796846400, 0)},
+	} {
+		lines := map[string]string{"model": claudeModelSpent, "all": claudeAllSpent}
+		path := transcript(name, claudeAnswer, lines[name], claudeSystem)
+		if got, out := OutOfQuota(c, failed(path)); !out || got != want {
+			t.Errorf("with the %s spent, OutOfQuota = %+v, %v", name, got, out)
+		}
+	}
+	for name, lines := range map[string][]string{
+		"an answer after the limit":  {claudeModelSpent, claudeAnswer},
+		"another error":              {claudeAnswer, claudeOverloaded},
+		"the limit of a turn before": {claudeModelSpent, claudeSystem, claudePrompt},
+		"no answer":                  {claudeSystem},
+		"a line that is cut":         {claudeModelSpent[:200]},
+	} {
+		if got, out := OutOfQuota(c, failed(transcript("other", lines...))); out {
+			t.Errorf("with %s, OutOfQuota = %+v", name, got)
+		}
+	}
+	// Only a failed turn ran out, of a transcript that is there.
+	path := transcript("model", claudeModelSpent)
+	if _, out := OutOfQuota(c, Hook{Event: EventStop, Transcript: path}); out {
+		t.Error("a turn that ended well ran out of quota")
+	}
+	if _, out := OutOfQuota(c, Hook{Event: EventFailed, Transcript: filepath.Join(dir, "none.jsonl")}); out {
+		t.Error("a transcript that is not there ran out of quota")
+	}
+	// A long transcript is read from its end.
+	long := strings.Repeat(claudeAnswer+"\n", 2*claudeTail/len(claudeAnswer))
+	if got, out := OutOfQuota(c, failed(transcript("long", long+claudeAllSpent))); !out || !got.Until.Equal(time.Unix(1796846400, 0)) {
+		t.Errorf("at the end of a long transcript, OutOfQuota = %+v, %v", got, out)
+	}
+	// Only Claude Code's transcript is read, also by the adapters that
+	// speak its hooks.
+	for _, a := range []Adapter{Codex{}, Fake{}, Pi{}} {
+		if _, out := OutOfQuota(a, Hook{Event: EventFailed, Transcript: path}); out {
+			t.Errorf("%T ran out of quota", a)
 		}
 	}
 }

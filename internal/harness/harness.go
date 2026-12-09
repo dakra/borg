@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Efforts are the reasoning efforts every harness takes, the lowest first.
@@ -26,6 +27,24 @@ func EffortOn(a Adapter, model, effort string) string {
 		return lowers.Effort(model, effort)
 	}
 	return effort
+}
+
+// Spent is the quota of an account that ran out.
+type Spent struct {
+	Until time.Time // when the quota is back
+	// OneModel says that only the session's model ran out, and that the
+	// account's other models are left.
+	OneModel bool
+}
+
+// OutOfQuota reports whether a turn ended because the session's account ran
+// out of quota. It is known only of a failed turn of Claude Code, from its
+// transcript, where that says when the quota is back.
+func OutOfQuota(a Adapter, h Hook) (Spent, bool) {
+	if _, ok := a.(Claude); !ok || h.Event != EventFailed || h.Transcript == "" {
+		return Spent{}, false
+	}
+	return claudeOutOfQuota(h.Transcript)
 }
 
 // Names lists the harnesses borg can start, the one first that drones run in
@@ -66,6 +85,7 @@ const (
 	EventStart  = "start"  // a session started, resumed or was compacted
 	EventPrompt = "prompt" // a prompt was submitted
 	EventStop   = "stop"   // a turn ended
+	EventFailed = "failed" // a turn ended on an error of the model's API
 	EventTool   = "tool"   // a tool is about to be called
 	// EventCompact is a compact reported by a harness whose hook for it
 	// can add no text. The others report a compact as a start.

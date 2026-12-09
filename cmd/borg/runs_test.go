@@ -140,6 +140,18 @@ models = { s = "" }
 	if out := w.must(w.queen("subscription", "max", "available")); out != "max is available again.\n" {
 		t.Errorf("the mark printed %q", out)
 	}
+	// One model of it.
+	if out := w.must(w.queen("subscription", "max", "exhausted", "--model", "opus", "--for", "5h")); !strings.Contains(out, "opus on max is marked as exhausted until ") ||
+		!strings.Contains(out, "and the other models of max stay in use") {
+		t.Errorf("the mark of a model printed %q", out)
+	}
+	if out := w.must(w.queen("subscription")); !strings.Contains(out, "\nmax  claude, anthropic  available  drones now: 1\n  s   haiku\n  m   sonnet\n  l   opus  exhausted until ") ||
+		!strings.Contains(out, "\n  xl  opus  exhausted until ") {
+		t.Errorf("borg subscription printed:\n%s", out)
+	}
+	if out := w.must(w.queen("subscription", "max", "available", "--model", "opus")); out != "opus on max is available again.\n" {
+		t.Errorf("the mark of a model printed %q", out)
+	}
 	for _, args := range [][]string{{"subscription", "max"}, {"subscription", "max", "broken"}, {"subscription", "none", "exhausted"}, {"subscription", "max", "exhausted", "--for", "soon"}} {
 		if out, err := w.queen(args...).CombinedOutput(); err == nil {
 			t.Errorf("borg %s ended well: %s", strings.Join(args, " "), out)

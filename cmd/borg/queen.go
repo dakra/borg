@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -583,24 +584,25 @@ func cmdPin(e *env, args []string) error {
 	return nil
 }
 
-// cmdSubscription shows the cube's subscriptions, or marks one as exhausted
-// or as available again.
+// cmdSubscription shows the cube's subscriptions, or marks one, or one of
+// its models, as exhausted or as available again.
 func cmdSubscription(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")
 	span := o.str("for")
+	model := o.str("model")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
-	req := api.SubscriptionRequest{For: *span}
+	req := api.SubscriptionRequest{For: *span, Model: *model}
 	switch len(rest) {
 	case 0:
 	case 2:
 		req.Name, req.State = rest[0], rest[1]
 	default:
-		return errors.New("usage: borg subscription [NAME exhausted [--for 5h] | NAME available]")
+		return errors.New("usage: borg subscription [NAME exhausted [--model MODEL] [--for 5h] | NAME available [--model MODEL]]")
 	}
 	c, err := connect(*cube, queenWait)
 	if err != nil {
@@ -630,9 +632,22 @@ func cmdSubscription(e *env, args []string) error {
 			state = "exhausted until " + sub.Until.Local().Format("2006-01-02 15:04")
 		}
 		fmt.Fprintf(e.stdout, "\n%s  %s, %s  %s  drones now: %d\n", sub.Name, sub.Harness, sub.Vendor, state, sub.Live)
+		spent := map[string]string{}
+		for _, m := range sub.ExhaustedModels {
+			spent[m.Model] = "  exhausted"
+			if !m.Until.IsZero() {
+				spent[m.Model] += " until " + m.Until.Local().Format("2006-01-02 15:04")
+			}
+		}
 		for _, size := range subs.Sizes {
 			if model := sub.Models[size]; model != "" {
-				fmt.Fprintf(e.stdout, "  %-3s %s\n", size, model)
+				fmt.Fprintf(e.stdout, "  %-3s %s%s\n", size, model, spent[model])
+			}
+		}
+		// A model that was named outright is of no size.
+		for _, m := range sub.ExhaustedModels {
+			if !slices.Contains(slices.Collect(maps.Values(sub.Models)), m.Model) {
+				fmt.Fprintf(e.stdout, "  %-3s %s%s\n", "", m.Model, spent[m.Model])
 			}
 		}
 	}

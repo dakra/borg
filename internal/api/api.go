@@ -393,12 +393,16 @@ type BudgetRequest struct {
 }
 
 // SubscriptionRequest asks for the cube's subscriptions, or with a name and
-// a state marks one.
+// a state marks one, or one of its models.
 type SubscriptionRequest struct {
 	Name string `json:"name,omitempty"`
 	// State is "exhausted" for a subscription whose quota ran out, or
 	// "available" for one whose quota is back.
 	State string `json:"state,omitempty"`
+	// Model, when set, is the one model of the subscription that the
+	// state is about. A subscription that is available without one has
+	// quota for every model.
+	Model string `json:"model,omitempty"`
 	// For is how long an exhausted subscription stays marked, such as 5h
 	// or 2d; empty for until it is marked available.
 	For string `json:"for,omitempty"`
@@ -434,10 +438,19 @@ type Subscription struct {
 	Models    map[string]string `json:"models"`
 	Exhausted bool              `json:"exhausted"`
 	Until     time.Time         `json:"until,omitzero"` // when its quota is back, if that is known
+	// ExhaustedModels are the models that are marked by themselves, by
+	// name.
+	ExhaustedModels []ExhaustedModel `json:"exhausted_models,omitempty"`
 	// Problem says why no body can come from the subscription as it is
 	// written.
 	Problem string `json:"problem,omitempty"`
 	Live    int    `json:"live"` // drones that run on it now
+}
+
+// ExhaustedModel is a model of a subscription that has no quota left.
+type ExhaustedModel struct {
+	Model string    `json:"model"`
+	Until time.Time `json:"until,omitzero"` // when its quota is back, if that is known
 }
 
 // UsageRequest asks what was used: by the whole cube, or under one

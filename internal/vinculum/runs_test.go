@@ -1,6 +1,9 @@
 package vinculum
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1254,5 +1257,342 @@ models = { s = "" }
 	}
 	if _, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, Words: "x", Size: "s"}); why != "no body at the size s is on the list: no subscription names a model of that size" {
 		t.Errorf("at a size no subscription has, a new directive answered %q", why)
+	}
+}
+
+// twoAccounts is two accounts of Claude Code.
+const twoAccounts = `
+[[subscription]]
+name = "max"
+harness = "claude"
+config = "/accounts/max"
+
+[[subscription]]
+name = "spare"
+harness = "claude"
+config = "/accounts/spare"
+`
+
+// markModel says that the quota of one model of a subscription ran out, or
+// is back.
+func (c *cube) markModel(name, model, state, span string) string {
+	c.t.Helper()
+	var out api.Subscriptions
+	c.must("block:queen", "POST", "/v1/subscription", api.SubscriptionRequest{Name: name, Model: model, State: state, For: span}, &out)
+	return out.Text
+}
+
+// runsOut ends a drone's turn as Claude Code does when the account ran out
+// of quota: for the drone's model alone, or for every model of it.
+func (c *cube) runsOut(block string, resets time.Time, oneModel bool) {
+	c.t.Helper()
+	entry := fmt.Sprintf(`{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your limit"}]},`+
+		`"apiError":"usage_limit_reached","quotaLimits":{"status":"rejected","resetsAt":%d,"unifiedRateLimitFallbackAvailable":%t},"error":"rate_limit","isApiErrorMessage":true}`,
+		resets.Unix(), oneModel)
+	transcript := filepath.Join(c.t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(transcript, []byte(entry+"\n"), 0o644); err != nil {
+		c.t.Fatal(err)
+	}
+	input, _ := json.Marshal(map[string]string{"session_id": "s", "transcript_path": transcript, "hook_event_name": "StopFailure", "error": "rate_limit"})
+	if out := c.hook(block, "failed", string(input)); out != "" {
+		c.t.Errorf("the hook of a failed turn printed %q", out)
+	}
+}
+
+func TestAModelOfASubscriptionIsPassedOver(t *testing.T) {
+	c := newCube(t)
+	c.clock()
+	c.subscriptions(twoAccounts)
+	before := c.new(api.NewRequest{Size: "xl", Words: "before"})
+	opus := c.new(api.NewRequest{Size: "l", Words: "opus"})
+
+	until := c.srv.now().Add(5 * time.Hour).Local().Format("2006-01-02 15:04")
+	said := c.markModel("max", "fable", "exhausted", "5h")
+	for _, want := range []string{
+		"fable on max is marked as exhausted until " + until + ". A new body on fable comes from the next subscription that has a model of its size, and the other models of max stay in use.\n",
+		"  " + before.Drone + " runs on it, for " + before.Directive + "\n",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the mark answered without %q:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, opus.Drone) {
+		t.Errorf("a drone on another model is named:\n%s", said)
+	}
+	var subs api.Subscriptions
+	c.must("block:queen", "POST", "/v1/subscription", api.SubscriptionRequest{}, &subs)
+	if max := subs.List[0]; max.Exhausted || len(max.ExhaustedModels) != 1 || max.ExhaustedModels[0].Model != "fable" || max.ExhaustedModels[0].Until.IsZero() {
+		t.Errorf("max is %+v", max)
+	}
+
+	// Fable comes from the next account, also where it is named, and the
+	// other models of max stay in use.
+	for _, tc := range []struct {
+		req  api.NewRequest
+		want string
+	}{
+		{api.NewRequest{Size: "xl"}, "claude fable high spare xl"},
+		{api.NewRequest{Model: "fable"}, "claude fable high spare"},
+		{api.NewRequest{Size: "l"}, "claude opus high max l"},
+	} {
+		if got := c.runsOn(c.new(tc.req).Drone); got != tc.want {
+			t.Errorf("%+v runs on %q", tc.req, got)
+		}
+	}
+	c.markModel("spare", "fable", "exhausted", "")
+	if _, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, Words: "x", Size: "xl"}); why != "no body at the size xl is left: fable on max is exhausted until "+until+"; fable on spare is exhausted" {
+		t.Errorf("with fable spent on both, a new directive answered %q", why)
+	}
+
+	// A model is available again by itself, and a subscription with every
+	// model of it.
+	if said := c.markModel("spare", "fable", "available", ""); said != "fable on spare is available again.\n" {
+		t.Errorf("the mark answered %q", said)
+	}
+	if got := c.runsOn(c.new(api.NewRequest{Size: "xl"}).Drone); got != "claude fable high spare xl" {
+		t.Errorf("with fable on spare back, a directive runs on %q", got)
+	}
+	// While the whole subscription is marked, its models stay out with it.
+	c.markModel("max", "opus", "exhausted", "")
+	c.mark("max", "exhausted", "")
+	if said := c.markModel("max", "opus", "available", ""); said != "opus on max has no mark of its own any more, and max stays marked as exhausted: `borg subscription max available` takes that off.\n" {
+		t.Errorf("the mark answered %q", said)
+	}
+	c.markModel("max", "opus", "exhausted", "")
+	if said := c.mark("max", "available", ""); said != "max is available again.\n" {
+		t.Errorf("the mark answered %q", said)
+	}
+	var after api.Subscriptions
+	c.must("block:queen", "POST", "/v1/subscription", api.SubscriptionRequest{}, &after)
+	if max := after.List[0]; max.Exhausted || len(max.ExhaustedModels) != 0 {
+		t.Errorf("after max is available again, it is %+v", max)
+	}
+
+	for what, req := range map[string]api.SubscriptionRequest{
+		"a model it does not have": {Name: "max", Model: "gpt-6.2-sol", State: "exhausted"},
+		"a model without a name":   {Model: "fable", State: "exhausted"},
+	} {
+		if code := c.call("block:queen", "POST", "/v1/subscription", req, nil); code != http.StatusBadRequest {
+			t.Errorf("a mark of %s answered %d", what, code)
+		}
+	}
+	if _, why := c.refused("block:queen", "/v1/subscription", api.SubscriptionRequest{Name: "max", Model: "gpt-6.2-sol", State: "exhausted"}); why != `max has no model "gpt-6.2-sol": its models are haiku, sonnet, opus, fable` {
+		t.Errorf("a mark of a model it does not have answered %q", why)
+	}
+}
+
+func TestADroneThatRunsOutOfQuotaIsHandedOver(t *testing.T) {
+	c := newCube(t)
+	advance := c.clock()
+	c.subscriptions(twoAccounts)
+	top := c.new(api.NewRequest{Size: "xl", Words: "Ship it."})
+	if got := c.runsOn(top.Drone); got != "claude fable high max xl" {
+		t.Fatalf("the directive runs on %q", got)
+	}
+	c.must(top.RexBlock, "POST", "/v1/note", api.NoteRequest{Kind: "state", Text: "Half done."}, nil)
+
+	// Only its model ran out: it is passed over until it is back, and a
+	// body on it comes from the next account.
+	resets := c.srv.now().Add(10 * time.Hour)
+	c.runsOut(top.RexBlock, resets, true)
+	eventually(t, "a fresh body takes the directive over", func() bool { return c.rex.blockOf("drone-2") != "" })
+	if got := c.runsOn("drone-2"); got != "claude fable high spare xl" {
+		t.Errorf("the fresh body runs on %q", got)
+	}
+	if got := c.startOf("drone-2").Session; got != c.startOf(top.Drone).Session {
+		t.Errorf("the fresh body opened in session %q", got)
+	}
+	eventually(t, "the old tab closes", func() bool { return c.rex.isClosed(top.RexBlock) })
+	eventually(t, "the old drone is ended", func() bool {
+		d, _ := c.srv.Store.Drone(top.Drone)
+		return d.State == store.StateEnded
+	})
+	fresh := c.rex.blockOf("drone-2")
+	why := "drone-1 ran out of quota, and fable on max is marked as exhausted until " + resets.Local().Format("2006-01-02 15:04") + ". drone-2 takes over."
+	if record := c.file("directives", top.Directive, "record.md"); !strings.Contains(record, " vinculum, hand over\n\n"+why) {
+		t.Errorf("the record lacks why it was handed over:\n%s", record)
+	}
+	if brief := c.brief(fresh); !strings.Contains(brief, "over from drone-1") || !strings.Contains(brief, "Half done.") {
+		t.Errorf("the fresh body's brief:\n%s", brief)
+	}
+	if got := c.runsOn(c.new(api.NewRequest{Size: "l", Words: "Look."}).Drone); got != "claude opus high max l" {
+		t.Errorf("another model of max is passed over: a directive runs on %q", got)
+	}
+
+	// Every model of the next account ran out too: nothing is left at the
+	// size, the drone stays, and the Queen is told.
+	soon := c.srv.now().Add(2 * time.Hour)
+	c.runsOut(fresh, soon, false)
+	eventually(t, "the Queen is told", func() bool { return len(c.items()) == 1 })
+	item := c.items()[0]
+	if item.Kind != "question" || item.Drone != "drone-2" || item.Title != "No body left to take over from drone-2" {
+		t.Errorf("the item is %+v", item)
+	}
+	if body := c.item(item.ID).Body; !strings.Contains(body, "drone-2 ran out of quota, and no body at the size xl is left: "+
+		"fable on max is exhausted until "+resets.Local().Format("2006-01-02 15:04")+"; spare is exhausted until "+soon.Local().Format("2006-01-02 15:04")+".\n\n"+
+		"When a subscription or a model of one is available again, this closes, and a fresh body takes the directive over. "+
+		"An answer here tries that at once") {
+		t.Errorf("the item says:\n%s", body)
+	}
+	if d, _ := c.srv.Store.Drone("drone-2"); c.rex.isClosed(fresh) || d.Activity == store.ActivityRetiring {
+		t.Errorf("the drone was let go with no body to take over: %+v", d)
+	}
+	// A second failure adds no second item, and the error its harness
+	// shows is not told besides.
+	c.runsOut(fresh, soon, false)
+	c.srv.background.Wait()
+	c.rex.setState(fresh, rex.StatusError)
+	c.srv.watchBlocked(context.Background())
+	if items := c.items(); len(items) != 1 {
+		t.Errorf("a second failure left the items %+v", items)
+	}
+
+	// When the account is back, the directive is handed over then, and
+	// fable on max stays marked.
+	advance(3 * time.Hour)
+	c.srv.lapse()
+	if item := c.item(item.ID); item.Verdict != store.VerdictMoot || item.Answer != "spare is available again" {
+		t.Errorf("the item is %+v", item)
+	}
+	if got := c.runsOn("drone-4"); got != "claude fable high spare xl" {
+		t.Errorf("the body that takes over runs on %q", got)
+	}
+	eventually(t, "the drone that ran out closes", func() bool { return c.rex.isClosed(fresh) })
+	if record := c.file("directives", top.Directive, "record.md"); !strings.Contains(record, " vinculum, hand over\n\ndrone-2 ran out of quota, and spare is available again. drone-4 takes over.") {
+		t.Errorf("the record lacks why it was handed over again:\n%s", record)
+	}
+	exhausted, err := c.srv.Store.Exhausted(c.srv.now())
+	if err != nil || len(exhausted) != 1 || !exhausted[store.Mark{Subscription: "max", Model: "fable"}].Equal(resets.Truncate(time.Second)) {
+		t.Errorf("the marks are %v, %v", exhausted, err)
+	}
+}
+
+func TestTheQueenGivesADroneThatRanOutOfQuotaABody(t *testing.T) {
+	c := newCube(t)
+	c.clock()
+	c.subscriptions(twoAccounts)
+	top := c.new(api.NewRequest{Size: "xl", Words: "Ship it."})
+	c.mark("spare", "exhausted", "")
+	c.runsOut(top.RexBlock, c.srv.now().Add(time.Hour), false)
+	eventually(t, "the Queen is told", func() bool { return len(c.items()) == 1 })
+	first := c.items()[0]
+
+	// Her answer tries again at once. With no body yet, the item is there
+	// again; with one, it takes over and gets her answer.
+	if out, code := c.answer(first.ID, "", "Try once more."); code != http.StatusOK || out != "Answered. Still no body takes over from drone-1: the one that does gets it as mail." {
+		t.Errorf("the answer was %d %q", code, out)
+	}
+	items := c.items()
+	if len(items) != 1 || items[0].ID == first.ID || items[0].Title != "No body left to take over from drone-1" {
+		t.Fatalf("after the answer the items are %+v", items)
+	}
+	if err := c.srv.Store.SetAvailable(store.Mark{Subscription: "spare"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := c.answer(items[0].ID, "", "Spare is back."); code != http.StatusOK || out != "Answered. drone-2 takes the directive over from drone-1, and gets it as mail." {
+		t.Errorf("the answer was %d %q", code, out)
+	}
+	if got := c.runsOn("drone-2"); got != "claude fable high spare xl" {
+		t.Errorf("the body that takes over runs on %q", got)
+	}
+	if mail := c.endTurn(c.rex.blockOf("drone-2")); !strings.Contains(mail, "Spare is back.") {
+		t.Errorf("the body that took over was told:\n%s", mail)
+	}
+
+	// A hand over of her own closes what waits for a body.
+	c.runsOut(c.rex.blockOf("drone-2"), c.srv.now().Add(time.Hour), false)
+	eventually(t, "the Queen is told again", func() bool { return len(c.items()) == 1 })
+	third := c.items()[0]
+	if err := c.srv.Store.SetAvailable(store.Mark{Subscription: "max"}); err != nil {
+		t.Fatal(err)
+	}
+	c.must("block:queen", "POST", "/v1/handover", api.HandoverRequest{Directive: top.Directive, Replace: true}, nil)
+	if item := c.item(third.ID); item.Verdict != store.VerdictMoot || item.Answer != "the drone has ended" {
+		t.Errorf("after her hand over the item is %+v", item)
+	}
+}
+
+// A failed turn whose quota did not run out is told, as before.
+func TestAFailedTurnOfAnotherKindIsTold(t *testing.T) {
+	c := newCube(t)
+	c.subscriptions(twoAccounts)
+	top := c.new(api.NewRequest{Size: "xl", Words: "Ship it."})
+	transcript := filepath.Join(t.TempDir(), "session.jsonl")
+	overloaded := `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: overloaded"}]},"apiError":"overloaded","error":"server_error","isApiErrorMessage":true}`
+	if err := os.WriteFile(transcript, []byte(overloaded+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.hook(top.RexBlock, "failed", `{"transcript_path":"`+transcript+`","error":"server_error"}`)
+	c.rex.setState(top.RexBlock, rex.StatusError)
+	c.srv.watchBlocked(context.Background())
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("while the turn is looked at, the items are %+v", items)
+	}
+	c.srv.background.Wait()
+	c.srv.watchBlocked(context.Background())
+	if items := c.items(); len(items) != 1 || items[0].Title != "the harness of drone-1 reported an error" {
+		t.Errorf("the items are %+v", items)
+	}
+	if exhausted, _ := c.srv.Store.Exhausted(c.srv.now()); len(exhausted) != 0 || c.rex.tabs() != 1 {
+		t.Errorf("the marks are %v, with %d tabs", exhausted, c.rex.tabs())
+	}
+}
+
+// A model whose mark ends while its whole subscription is marked is not
+// available again.
+func TestAModelIsNotBackWhileItsSubscriptionIsOut(t *testing.T) {
+	c := newCube(t)
+	advance := c.clock()
+	c.twoAreas()
+	c.subscriptions(twoAccounts)
+	top := c.new(api.NewRequest{Size: "xl", Words: "Ship it."})
+	c.markModel("max", "fable", "exhausted", "1h")
+	c.mark("max", "exhausted", "")
+	c.mark("spare", "exhausted", "")
+	if _, _, why := c.requestAt(top.RexBlock, api.RequestRequest{Area: "alpha", Size: "xl"}); !strings.Contains(why, "as item 1") {
+		t.Fatalf("a request with nothing left answered %q", why)
+	}
+	advance(2 * time.Hour)
+	c.srv.lapse()
+	if item := c.item(1); !item.Closed.IsZero() {
+		t.Errorf("the item closed: %+v", item)
+	}
+	if exhausted, _ := c.srv.Store.Exhausted(c.srv.now()); len(exhausted) != 2 {
+		t.Errorf("the marks are %v", exhausted)
+	}
+}
+
+func TestABodyThatRunsOutOfQuotaIsAnsweredFor(t *testing.T) {
+	c := newCube(t)
+	c.clock()
+	c.twoAreas()
+	c.subscriptions(twoAccounts)
+	top := c.newDirective("work")
+	answer := c.ask(top.RexBlock, "alpha", "Anyone there?")
+	eventually(t, "the body is known by its block", func() bool { return c.rex.blockOf("alpha-2") != "" })
+	body := c.rex.blockOf("alpha-2")
+	if got := c.runsOn("alpha-2"); got != "claude haiku high max" {
+		t.Fatalf("the body runs on %q", got)
+	}
+
+	resets := c.srv.now().Add(time.Hour)
+	c.runsOut(body, resets, true)
+	if a := <-answer; !a.Answered || !strings.Contains(a.Answer, "No answer: alpha-2 ran out of quota, and haiku on max is marked as exhausted until "+
+		resets.Local().Format("2006-01-02 15:04")+": ask again, and another body answers.") {
+		t.Errorf("ask returned %+v", a)
+	}
+	eventually(t, "the body's tab closes", func() bool { return c.rex.isClosed(body) })
+	if c.rex.tabs() != 2 {
+		t.Errorf("%d tabs were started", c.rex.tabs())
+	}
+
+	again := c.ask(top.RexBlock, "alpha", "Anyone there?")
+	eventually(t, "another body is started", func() bool { return c.rex.blockOf("alpha-3") != "" })
+	if got := c.runsOn("alpha-3"); got != "claude haiku high spare" {
+		t.Errorf("the body asked again runs on %q", got)
+	}
+	c.must(c.rex.blockOf("alpha-3"), "POST", "/v1/reply", api.ReplyRequest{Text: "Here."}, nil)
+	if a := <-again; a.Answer != "Here." {
+		t.Errorf("asked again, ask returned %+v", a)
 	}
 }

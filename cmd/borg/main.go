@@ -80,8 +80,9 @@ For the Queen:
                                that names none, and the subscriptions the cube
                                uses, in its order, with their models and their
                                state
-  borg subscription NAME exhausted [--for 5h] | available
-                               say that a subscription's quota ran out, or is back
+  borg subscription NAME exhausted [--model MODEL] [--for 5h] | available [--model MODEL]
+                               say that a subscription's quota ran out, or is
+                               back: for all its models, or for one
   borg usage [DIRECTIVE]       the bodies that were started and how long they
                                ran, by subscription and by directive
   borg record DIRECTIVE        what happened in a directive, oldest first: what
