@@ -343,7 +343,7 @@ The vinculum types only into a terminal whose harness reports `done` or `idle`.
 The Queen counts as being in a terminal for 90 seconds after the last report that she is.
 
 Delivery is confirmed by the hook that handed the mail over. `borg mail` fetches what a hook could not attach.
-A wake that delivers nothing is typed again after 20 seconds, three times in all, and then becomes an inbox item.
+A wake that delivers nothing, or that cannot be typed, is tried again after 20 seconds, three times in all, and then becomes an inbox item.
 
 The vinculum knows its own wake line, so anything else submitted in a drone's terminal is recorded as the Queen's words.
 

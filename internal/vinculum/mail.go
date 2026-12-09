@@ -31,12 +31,13 @@ const (
 // vinculum types into its terminal.
 const startGrace = time.Minute
 
-// wake counts the wakes typed for one directive's waiting mail.
+// wake counts the wakes tried for one directive's waiting mail.
 type wake struct {
-	busy  bool // a delivery is under way
-	tries int
-	last  time.Time
-	stuck bool // reported as stuck
+	busy   bool // a delivery is under way
+	tries  int
+	last   time.Time
+	failed string // why the last wake could not be typed; "" when it was
+	stuck  bool   // reported as stuck
 }
 
 // send stores a message and offers it to the drone it is for.
@@ -183,17 +184,18 @@ func (s *Server) deliver(ctx context.Context, directive string) {
 		return
 	}
 	w.busy = true
-	tries := w.tries
+	tries, lastFailed := w.tries, w.failed
 	s.mailMu.Unlock()
 
-	woke, reported := false, false
+	tried, failed, reported := false, "", false
 	defer func() {
 		s.mailMu.Lock()
 		defer s.mailMu.Unlock()
 		w.busy = false
-		if woke {
+		if tried {
 			w.tries++
 			w.last = s.now()
+			w.failed = failed
 		}
 		w.stuck = w.stuck || reported
 	}()
@@ -221,10 +223,14 @@ func (s *Server) deliver(ctx context.Context, directive string) {
 		reported = true
 		s.publish("mail.stuck", directive, holder.Designation, "")
 		s.logf("mail for %s is stuck: %d wakes delivered nothing", holder.Designation, tries)
+		why := fmt.Sprintf("The wake line was typed into the terminal of %s %d times, and its mail was not taken. ", holder.Designation, tries)
+		if lastFailed != "" {
+			why = fmt.Sprintf("The wake line was to be typed into the terminal of %s %d times, and its mail was not taken. "+
+				"The last time it could not be typed: %s. ", holder.Designation, tries, lastFailed)
+		}
 		s.notice(store.ItemStuck, directive, holder.Designation,
 			"mail for "+holder.Designation+" is stuck",
-			fmt.Sprintf("The wake line was typed into the terminal of %s %d times, and its mail was not taken. "+
-				"Look at its terminal: a prompt there hands the mail over.", holder.Designation, tries),
+			why+"Look at its terminal: a prompt there hands the mail over.",
 			func() bool {
 				waiting, err := s.wakeful(directive)
 				return err == nil && waiting > 0
@@ -234,11 +240,12 @@ func (s *Server) deliver(ctx context.Context, directive string) {
 	// With mail to take, it waits for the Queen's words no longer. What
 	// its turn after the wake comes to is told of by the end of that turn.
 	s.drop(directive, holder.Designation, "mail waits for it", store.ItemTurn)
+	tried = true
 	if err := s.rex(holder.Host).Paste(ctx, holder.RexSession, holder.RexBlock, WakeLine); err != nil {
+		failed = err.Error()
 		s.logf("wake %s: %v", holder.Designation, err)
 		return
 	}
-	woke = true
 	s.publish("drone.woken", directive, holder.Designation, "")
 }
 

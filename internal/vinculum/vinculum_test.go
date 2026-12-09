@@ -40,7 +40,7 @@ type fakeRex struct {
 	within  map[string]string // by block: its session
 	asked   func()            // runs once, when a status is next read
 
-	failStart, failClose, failLive error
+	failStart, failClose, failLive, failPaste error
 }
 
 // pasted is one line typed into a terminal.
@@ -186,6 +186,9 @@ func (f *fakeRex) setState(block, state string) {
 func (f *fakeRex) Paste(ctx context.Context, session, block, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failPaste != nil {
+		return f.failPaste
+	}
 	f.pasted = append(f.pasted, pasted{block, text})
 	return nil
 }

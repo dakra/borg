@@ -711,6 +711,37 @@ func TestAWakeIsRetriedAndThenReportedAsStuck(t *testing.T) {
 	}
 }
 
+func TestAWakeThatCannotBeTypedIsReportedAsStuck(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	advance := c.clock()
+	c.srv.WakeRetry = time.Minute
+	top := c.newDirective("work")
+	c.firstTurn(top.RexBlock)
+	alpha := c.request(top.RexBlock, "alpha", "none", "do it")
+	c.rex.fail(&c.rex.failPaste, errors.New("rex: the server does not answer"))
+	c.must(alpha.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "alpha is done"}, nil)
+	c.settle()
+	for range 6 {
+		advance(time.Minute)
+		c.settle()
+	}
+	items := c.items()
+	if len(items) != 1 || items[0].Kind != store.ItemStuck || items[0].Drone != "drone-1" ||
+		!strings.Contains(items[0].Body, "The wake line was to be typed into the terminal of drone-1 3 times, and its mail was not taken. "+
+			"The last time it could not be typed: rex: the server does not answer. ") {
+		t.Fatalf("a wake that cannot be typed gives the inbox %+v", items)
+	}
+	// Once it can be typed, the mail is handed over.
+	c.rex.fail(&c.rex.failPaste, nil)
+	if mail := c.prompt(top.RexBlock, WakeLine); !strings.Contains(mail, "alpha is done") {
+		t.Errorf("the prompt hook attached %q", mail)
+	}
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("after the mail was handed over the inbox holds %+v", items)
+	}
+}
+
 func TestADroneThatIsStartingIsNotWoken(t *testing.T) {
 	c := newCube(t)
 	c.twoAreas()
