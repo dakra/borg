@@ -76,7 +76,7 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	}
 	h, err := home.Open(plan.home)
 	if err == nil {
-		err = h.WriteUse(useLines(plan.use, names(subs.List), shared))
+		err = h.AddSettings(cubeLines(plan.use, subs, shared))
 	}
 	if err != nil {
 		return err
@@ -316,15 +316,54 @@ func namesOf(answer string, names []string) ([]string, error) {
 	return list, nil
 }
 
-// useLines returns the lines of a new cube's cube.toml that name the
-// subscriptions it uses. Where they are those of the shared file, the line
-// is commented out, so that the cube follows that file.
-func useLines(use, shared []string, sharedPath string) string {
+// cubeLines returns the settings of a new cube's cube.toml: the
+// subscriptions it uses, and every other setting commented out with the
+// value that subs, read from the shared file, gives it, so that the Queen
+// sees what she can set. Where the subscriptions are those that the shared
+// file uses, their line is commented out as well, and the cube follows that
+// file.
+func cubeLines(use []string, subs home.Subscriptions, sharedPath string) string {
+	var b strings.Builder
+	shared := tilde(sharedPath)
+	fmt.Fprintf(&b, `# What this cube's drones run on. Of size, effort, use, namer and
+# [request], what this file leaves out, %s
+# says, and only that file defines accounts and APIs. A line commented out
+# shows a value the setting can take. Every line after one in [ ] belongs to
+# that table: a setting of a table needs its [ ] line, and the others stand
+# above the first.
+
+# A directive you start that names none: its size, one of %s, and its
+# effort, one of %s.
+# size = %q
+# effort = %q
+
+# The accounts this cube uses, in the order they are tried; without it,
+# those that %s uses.
+`, shared, strings.Join(home.Sizes, ", "), strings.Join(harness.Efforts, ", "), subs.Size, subs.Effort, shared)
 	line := "use = [" + quoted(use) + "]\n"
-	if slices.Equal(use, shared) {
-		return "# This cube uses the accounts that " + tilde(sharedPath) + " names.\n# For a list of its own, in the order they are tried:\n# " + line
+	if slices.Equal(use, names(subs.List)) {
+		line = "# " + line
 	}
-	return "# The accounts of " + tilde(sharedPath) + " that this cube uses, in the order they are tried.\n" + line
+	b.WriteString(line)
+	if len(subs.APIs) > 0 {
+		namer := subs.APIs[0].Name
+		if subs.Namer != nil && *subs.Namer != "" {
+			namer = *subs.Namer
+		}
+		fmt.Fprintf(&b, "\n# The API whose model names a directive you start without --name; \"\" for\n# none, which leaves the name to its first words.\n# namer = %q\n", namer)
+	}
+	fmt.Fprintf(&b, "\n# A drone that a drone asks for, where it names none.\n# [request]\n# size = %q\n# effort = %q\n", subs.Request.Size, subs.Request.Effort)
+	b.WriteString("\n# The most that a directive you start may spend, with all that is asked for\n# under it. Only this file sets it; where it says nothing, what is shown holds\n# for a directive that names no size or effort.\n# [budget]\n")
+	budget := home.DefaultBudget
+	for _, setting := range [][2]string{
+		{fmt.Sprintf("depth = %d", budget.Depth), "how many directives deep requests may go"},
+		{fmt.Sprintf("bodies = %d", budget.Bodies), "how many drones may run at once"},
+		{fmt.Sprintf("size = %q", subs.Size), "the largest a request may name; without it, the directive's"},
+		{fmt.Sprintf("effort = %q", subs.Effort), "the highest a request may name; without it, the directive's"},
+	} {
+		fmt.Fprintf(&b, "# %-19s# %s\n", setting[0], setting[1])
+	}
+	return b.String()
 }
 
 // quoted returns names as the items of a TOML array.

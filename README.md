@@ -56,7 +56,7 @@ borg cube init
 - the directory for the cube's records, its home, which borg keeps: `~/.local/share/borg/src`;
 - the accounts its drones run on, in the order they are tried: those that `~/.config/borg/subscriptions.toml` uses.
 
-It writes the answer to the last into `cube.toml` in the cube's home, as a line `use = [...]`. Where it is the default, the line is commented out, and the cube follows `~/.config/borg/subscriptions.toml` as you change it.
+It writes the answer to the last into `cube.toml` in the cube's home, as a line `use = [...]`. Where it is the default, the line is commented out, and the cube follows `~/.config/borg/subscriptions.toml` as you change it. The file shows every other setting a cube can make as well, commented out and explained, each with a value it can take, mostly the one it has when the cube is made.
 
 It makes the cube and starts a drone in that directory which helps you set it up: it looks at what is there, asks which projects become areas, and proposes them. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-src` when you are in none.
 

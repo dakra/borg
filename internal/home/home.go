@@ -178,9 +178,9 @@ func (h *Home) SetDir(dir string) error {
 	return h.commit("Cube: its directory")
 }
 
-// WriteUse adds the lines that name the subscriptions the cube uses to
-// cube.toml, after its other settings outside a table, and commits them.
-func (h *Home) WriteUse(lines string) error {
+// AddSettings adds lines to cube.toml after its settings outside a table,
+// and commits them. The lines are settings outside a table and comments.
+func (h *Home) AddSettings(lines string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	content, err := h.read(CubeFile)
@@ -198,7 +198,7 @@ func (h *Home) WriteUse(lines string) error {
 	if err := h.write(CubeFile, top+rest); err != nil {
 		return err
 	}
-	return h.commit("Cube: its subscriptions")
+	return h.commit("Cube: its settings")
 }
 
 var (

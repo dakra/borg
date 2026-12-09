@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/dakra/borg/internal/cubes"
 	"github.com/dakra/borg/internal/home"
 )
@@ -126,9 +128,9 @@ func TestCubeInit(t *testing.T) {
 	}
 	// The cube's cube.toml names the subscriptions it uses: commented out
 	// where they are those of the shared file, which the cube then follows.
-	if got, want := read(filepath.Join(data, "borg", "on-codex", "cube.toml")), "\n\n# This cube uses the accounts that "+tilde(shared)+" names.\n"+
-		"# For a list of its own, in the order they are tried:\n# use = [\"plus\", \"max\"]\n"; !strings.HasPrefix(got, "name = \"on-codex\"\ndir = ") || !strings.HasSuffix(got, want) {
-		t.Errorf("the cube's cube.toml is:\n%s\nwant it to end in:\n%s", got, want)
+	if got := read(filepath.Join(data, "borg", "on-codex", "cube.toml")); !strings.HasPrefix(got, "name = \"on-codex\"\ndir = ") ||
+		!strings.Contains(got, "\n# effort = \"xhigh\"\n") || !strings.Contains(got, "\n# use = [\"plus\", \"max\"]\n") {
+		t.Errorf("the cube's cube.toml is:\n%s", got)
 	}
 	// The drone that helps runs on the first one the cube uses.
 	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-max", "--use", "max"); err == nil || !strings.Contains(out, "runs in claude, which is not on your PATH") {
@@ -137,9 +139,8 @@ func TestCubeInit(t *testing.T) {
 	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-max", "--use", "max", "--no-guide"); err != nil {
 		t.Errorf("with a subscription of its own: %v\n%s", err, out)
 	}
-	if got, want := read(filepath.Join(data, "borg", "on-max", "cube.toml")), "\n\n# The accounts of "+tilde(shared)+
-		" that this cube uses, in the order they are tried.\nuse = [\"max\"]\n"; !strings.HasSuffix(got, want) {
-		t.Errorf("the cube's cube.toml is:\n%s\nwant it to end in:\n%s", got, want)
+	if got := read(filepath.Join(data, "borg", "on-max", "cube.toml")); !strings.Contains(got, "\nuse = [\"max\"]\n") {
+		t.Errorf("the cube's cube.toml is:\n%s", got)
 	}
 	if out := w.must(w.queen("subscription", "--cube", "on-max")); !strings.HasPrefix(out, "a directive of yours") || !strings.Contains(out, "\nmax  claude") || strings.Contains(out, "plus") {
 		t.Errorf("borg subscription of the cube printed:\n%s", out)
@@ -217,6 +218,102 @@ func TestCubeInit(t *testing.T) {
 	if out, err := w.drone("cube", "init", "five").CombinedOutput(); err == nil || !strings.Contains(string(out), "this command is the Queen's") {
 		t.Errorf("borg cube init from a drone: %v\n%s", err, out)
 	}
+}
+
+func TestANewCubesFileShowsEverySetting(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), home.SubscriptionsFile)
+	if err := os.WriteFile(shared, []byte("size = \"xl\"\nnamer = \"local\"\n[request]\neffort = \"medium\"\n"+
+		"[[subscription]]\nname = \"plus\"\nharness = \"codex\"\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n"+
+		"[[api]]\nname = \"haiku\"\nmodel = \"claude-haiku-5-5\"\n[[api]]\nname = \"local\"\nmodel = \"qwen\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := home.ReadSubscriptions("", shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), home.CubeFile)
+	setting := regexp.MustCompile(`(?m)^# (\[[a-z]+\]|[a-z]+ = .*)$`)
+	for _, use := range [][]string{{"plus", "max"}, {"max"}} {
+		content := "name = \"t\"\ndir = \"/w\"\n\n" + cubeLines(use, subs, shared)
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// As written, the file sets the cube's use where it is its own,
+		// and nothing else.
+		own, err := home.ReadCubeSubscriptions(file)
+		if err != nil || own.Size != "" || own.Effort != "" || own.Request != (home.At{}) || own.Namer != nil || slices.Equal(use, []string{"max"}) != (own.Use != nil) {
+			t.Errorf("a new cube's file with the use %v sets %+v, %v:\n%s", use, own, err, content)
+		}
+		var cube home.Cube
+		if _, err := toml.Decode(content, &cube); err != nil || cube.Budget != nil {
+			t.Errorf("a new cube's file sets the budget %+v, %v", cube.Budget, err)
+		}
+		// With every line of a setting taken out of its comment, the file
+		// sets everything a cube's file can set, to what the shared one says.
+		content = setting.ReplaceAllString(content, "$1")
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		all, err := home.ReadCubeSubscriptions(file)
+		if err != nil || all.Size != "xl" || all.Effort != "high" || all.Request != (home.At{Size: "l", Effort: "medium"}) || *all.Namer != "local" || !slices.Equal(all.Use, use) {
+			t.Errorf("a new cube's file with every setting sets %+v, %v:\n%s", all, err, content)
+		}
+		// The budget it shows is what holds without one for a directive
+		// that names no size or effort.
+		cube = home.Cube{}
+		want := home.DefaultBudget
+		want.Size, want.Effort = "xl", "high"
+		if _, err := toml.Decode(content, &cube); err != nil || cube.Budget == nil || *cube.Budget != want {
+			t.Errorf("a new cube's file with every setting sets the budget %+v, %v", cube.Budget, err)
+		}
+		var keys []string
+		meta, err := toml.Decode(content, &map[string]any{})
+		for _, key := range meta.Keys() {
+			keys = append(keys, key.String())
+		}
+		slices.Sort(keys)
+		can := append(settingKeys(reflect.TypeFor[home.Cube](), ""), settingKeys(reflect.TypeFor[home.Subscriptions](), "")...)
+		slices.Sort(can)
+		if err != nil || !slices.Equal(keys, can) {
+			t.Errorf("a new cube's file with every setting sets %v, %v; a cube's file can set %v", keys, err, can)
+		}
+	}
+	// Where the shared file names no namer, the file shows its first API.
+	for _, namer := range []*string{nil, new("")} {
+		subs.Namer = namer
+		if lines := cubeLines([]string{"max"}, subs, shared); !strings.Contains(lines, "\n# namer = \"haiku\"\n") {
+			t.Errorf("with the namer %v the file shows:\n%s", namer, lines)
+		}
+	}
+	// Without an API defined, the file shows no namer.
+	subs.APIs, subs.Namer = nil, nil
+	if lines := cubeLines([]string{"max"}, subs, shared); strings.Contains(lines, "# namer =") {
+		t.Errorf("without an API the file shows a namer:\n%s", lines)
+	}
+}
+
+// settingKeys returns the keys of the TOML that t is read from, tables
+// among them, and none of a subscription or an API, which a cube's file
+// does not define. A field without a tag has the key of its name.
+func settingKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+	for f := range t.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
+		if name == "" {
+			name = f.Name
+		}
+		if name == "-" || name == "subscription" || name == "api" {
+			continue
+		}
+		keys = append(keys, prefix+name)
+		if ft := f.Type; ft.Kind() == reflect.Struct || ft.Kind() == reflect.Pointer && ft.Elem().Kind() == reflect.Struct {
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			keys = append(keys, settingKeys(ft, prefix+name+".")...)
+		}
+	}
+	return keys
 }
 
 func TestCubeInitAsks(t *testing.T) {
