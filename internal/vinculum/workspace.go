@@ -344,14 +344,12 @@ func (s *Server) setUp(d home.Directive, area home.Area) {
 			came = fmt.Sprintf("`%s` could not be run in %s: %v", area.Setup, on(d.Host, dir), err)
 		}
 		came = kept(came)
-		// Whoever finds the command ended finds the record of it.
+		// Whoever finds the command ended finds the record of it, and the
+		// mail for a drone that waits.
 		s.setupMu.Lock()
 		record(came)
 		waits := s.settingUp[d.ID]
 		delete(s.settingUp, d.ID)
-		s.setupMu.Unlock()
-		s.publish("record.added", d.ID, "", "setup")
-		s.logf("%s: the setup of its worktree: %s", d.ID, firstLine(came, 200))
 		switch {
 		case !waits:
 		case ok:
@@ -359,6 +357,9 @@ func (s *Server) setUp(d home.Directive, area home.Area) {
 		default:
 			s.tell(d.ID, 0, "The command of your area failed in your worktree. See what it printed before you work there.\n\n"+came)
 		}
+		s.setupMu.Unlock()
+		s.publish("record.added", d.ID, "", "setup")
+		s.logf("%s: the setup of its worktree: %s", d.ID, firstLine(came, 200))
 	})
 }
 

@@ -174,7 +174,7 @@ func TestCubeInit(t *testing.T) {
 		t.Errorf("borg cube ls printed:\n%s", out)
 	}
 	// Its drone starts in the cube's directory with the words of a guide.
-	if out := w.must(w.queen("ls", "--cube", "my-work")); !regexp.MustCompile(`(?m)^\S+-set-up  open  `+regexp.QuoteMeta(work)+`$`).MatchString(out) || !strings.Contains(out, "drone-1") {
+	if out := w.must(w.queen("ls", "--cube", "my-work")); !regexp.MustCompile(`(?m)^\S+-set-up  open  `+regexp.QuoteMeta(work)+`  workflow: auto$`).MatchString(out) || !strings.Contains(out, "drone-1") {
 		t.Errorf("borg ls printed:\n%s", out)
 	}
 	if words := w.words(home); !strings.Contains(words, "I have just made this cube, my-work") || !strings.Contains(words, "Look around "+work) ||
@@ -241,7 +241,7 @@ func TestANewCubesFileShowsEverySetting(t *testing.T) {
 		// As written, the file sets the cube's use where it is its own,
 		// and nothing else.
 		own, err := home.ReadCubeSubscriptions(file)
-		if err != nil || own.Size != "" || own.Effort != "" || own.Request != (home.At{}) || own.Namer != nil || slices.Equal(use, []string{"max"}) != (own.Use != nil) {
+		if err != nil || own.Size != "" || own.Effort != "" || own.Request != (home.At{}) || own.Namer != nil || own.Workflow != "" || slices.Equal(use, []string{"max"}) != (own.Use != nil) {
 			t.Errorf("a new cube's file with the use %v sets %+v, %v:\n%s", use, own, err, content)
 		}
 		var cube home.Cube
@@ -255,7 +255,7 @@ func TestANewCubesFileShowsEverySetting(t *testing.T) {
 			t.Fatal(err)
 		}
 		all, err := home.ReadCubeSubscriptions(file)
-		if err != nil || all.Size != "xl" || all.Effort != "high" || all.Request != (home.At{Size: "l", Effort: "medium"}) || *all.Namer != "local" || !slices.Equal(all.Use, use) {
+		if err != nil || all.Size != "xl" || all.Effort != "high" || all.Request != (home.At{Size: "l", Effort: "medium"}) || *all.Namer != "local" || all.Workflow != "talk" || !slices.Equal(all.Use, use) {
 			t.Errorf("a new cube's file with every setting sets %+v, %v:\n%s", all, err, content)
 		}
 		// The budget it shows is what holds without one for a directive
@@ -433,6 +433,9 @@ func TestAreaAdd(t *testing.T) {
 	}
 	if words := w.words(w.home); !strings.Contains(words, "I want "+repo+" to be an area of this cube.") || !strings.Contains(words, "`borg act area`") {
 		t.Errorf("the drone's words are:\n%s", words)
+	}
+	if ls := w.must(w.queen("ls")); !regexp.MustCompile(`(?m)-area-\S+  open  .*  workflow: auto$`).MatchString(ls) {
+		t.Errorf("the directive of borg area add does not follow auto:\n%s", ls)
 	}
 	if out, err := w.drone("area", "add").CombinedOutput(); err == nil || !strings.Contains(string(out), "a drone proposes an area with `borg act area`") {
 		t.Errorf("borg area add from a drone: %v\n%s", err, out)

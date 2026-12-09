@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -387,7 +389,8 @@ func TestSetup(t *testing.T) {
 	// installed and not signed out. Without a terminal it asks nothing.
 	out, err := setup(config, bin)
 	if err != nil || !strings.HasPrefix(out, machine+"wrote "+shared+":\n\n  # What your drones run on") ||
-		!strings.HasSuffix(out, "\nWhere nothing else is named, a directive runs on claude's opus at high, and a drone that a drone asks for on claude's opus at high.\n") {
+		!strings.HasSuffix(out, "\nWhere nothing else is named, a directive runs on claude's opus at high, and a drone that a drone asks for on claude's opus at high.\n"+
+			wroteWorkflows(config)) {
 		t.Fatalf("borg setup printed, %v:\n%s", err, out)
 	}
 	if info, err := os.Stat(shared); err != nil || info.Mode().Perm() != 0o600 {
@@ -400,9 +403,30 @@ func TestSetup(t *testing.T) {
 		t.Errorf("it wrote:\n%s\nand printed:\n%s", written, out)
 	}
 
+	// It wrote the workflows that are built in as files, which say what
+	// the built-in ones say.
+	flows := filepath.Join(config, home.WorkflowsDir)
+	for _, builtIn := range home.BuiltInWorkflows() {
+		if got, err := home.ReadWorkflow(flows, builtIn.Name); err != nil || got != builtIn {
+			t.Errorf("the file of the workflow %s says %+v, %v", builtIn.Name, got, err)
+		}
+		if file := read(filepath.Join(flows, builtIn.Name+".md")); !strings.Contains(file, "\n# Where the drone puts a question to you:") {
+			t.Errorf("the file of the workflow %s does not say what its setting does:\n%s", builtIn.Name, file)
+		}
+	}
+
 	// After that it checks the file against the machine, and names a
-	// harness that is signed in and not listed.
+	// harness that is signed in and not listed. The workflows are hers:
+	// it writes none where the directory is there.
+	talk, auto := filepath.Join(flows, "talk.md"), filepath.Join(flows, "auto.md")
+	w.write(talk, "+++\n+++\nAsk me first.\n")
+	if err := os.Remove(auto); err != nil {
+		t.Fatal(err)
+	}
 	out, err = setup(config, bin)
+	if _, gone := os.Stat(auto); read(talk) != "+++\n+++\nAsk me first.\n" || !errors.Is(gone, fs.ErrNotExist) {
+		t.Errorf("a second borg setup wrote workflows where the directory was there: talk.md is %q, auto.md: %v", read(talk), gone)
+	}
 	if want := machine + shared + ":\n  a directive of yours runs at the size l and the effort high; a drone that a drone asks for, at l and high\n" +
 		"  claude: claude is signed in\n\n" +
 		"Installed, and not on the list:\n  pi is signed in for the models of anthropic\nTo list one, add its lines to the file:\n\n" +
@@ -521,11 +545,29 @@ models = { s = "x" }
 		t.Errorf("with a file that cannot be read: %v\n%s", err, out)
 	}
 
+	// A workflow whose file cannot be read is a lack, and so is a setting
+	// that names a workflow that is not there.
+	w.write(shared, written)
+	mine := filepath.Join(flows, "mine.md")
+	w.write(mine, "+++\nquestions = \"aloud\"\n+++\n")
+	if out, err := setup(config, bin); err == nil || !strings.Contains(out, mine+`: questions is "aloud", and not reply or inbox`) {
+		t.Errorf("with a workflow that cannot be read: %v\n%s", err, out)
+	}
+	w.write(mine, "+++\nquestions = \"reply\"\n+++\nAsk me first.\n")
+	w.write(shared, "workflow = \"mine\"\n"+written)
+	if out, err := setup(config, bin); err != nil {
+		t.Errorf("with a workflow of her own: %v\n%s", err, out)
+	}
+	w.write(shared, "workflow = \"none-such\"\n"+written)
+	if out, err := setup(config, bin); err == nil || !strings.Contains(out, shared+": workflow names none-such, and there is no such workflow in "+flows) {
+		t.Errorf("with a workflow that is not there: %v\n%s", err, out)
+	}
+
 	// With no cube yet it says how one is made, also with --yes.
 	for i, args := range [][]string{nil, {"--yes"}} {
 		fresh := filepath.Join(root, "fresh", string(rune('a'+i)))
 		out, err := setup(fresh, bin, args...)
-		if err != nil || !strings.HasSuffix(out, "claude's opus at high.\n\nYou have no cube yet: `borg cube init` makes one for the directory you are in.\n") {
+		if err != nil || !strings.HasSuffix(out, "claude's opus at high.\n"+wroteWorkflows(fresh)+"\nYou have no cube yet: `borg cube init` makes one for the directory you are in.\n") {
 			t.Errorf("borg setup %v with no cube printed, %v:\n%s", args, err, out)
 		}
 		if _, err := os.Stat(filepath.Join(fresh, "cubes.toml")); err == nil {
@@ -607,7 +649,8 @@ func TestSetupOnATerminal(t *testing.T) {
 	out, err := in("a", "anthropic\n\nxl xhigh\n\nno\n")
 	if err != nil || !strings.Contains(out, "\nThis writes "+filepath.Join(root, "a", home.SubscriptionsFile)+", which says what your drones run on in every cube.\nEnter takes the answer in brackets.\n\npi runs the models") ||
 		!strings.Contains(out, "the preferred one first [claude pi]: ") ||
-		!strings.HasSuffix(out, "a drone that a drone asks for on claude's opus at high.\n\nYou have no cube yet. Make one now [yes]: "+later) {
+		!strings.HasSuffix(out, "a drone that a drone asks for on claude's opus at high.\n"+wroteWorkflows(filepath.Join(root, "a"))+
+			"\nYou have no cube yet. Make one now [yes]: "+later) {
 		t.Errorf("borg setup on a terminal printed, %v:\n%s", err, out)
 	}
 	if written := file("a"); !strings.Contains(written, "size = \"xl\"\neffort = \"xhigh\"\n") || !strings.Contains(written, "harness = \"pi\"\nvendor = \"anthropic\"\n") {
@@ -649,4 +692,11 @@ func TestSetupOnATerminal(t *testing.T) {
 		t.Errorf("borg setup --yes wrote:\n%s", written)
 	}
 	noCube("c")
+}
+
+// wroteWorkflows is what `borg setup` prints when it has written the
+// workflows that are built in into a config directory.
+func wroteWorkflows(config string) string {
+	return "\nwrote auto.md and talk.md in " + filepath.Join(config, home.WorkflowsDir) + ": how the drone of a directive you start works with you.\n" +
+		"Change them as you like, or add a file of your own beside them; `workflow` in subscriptions.toml names the one a directive follows.\n"
 }

@@ -285,6 +285,9 @@ func TestSplitHeader(t *testing.T) {
 	if err != nil || header != "a = 1" || body != "body\n+++\nmore\n" {
 		t.Errorf("splitHeader = %q, %q, %v", header, body, err)
 	}
+	if header, body, err := splitHeader("+++\n+++\nbody\n"); err != nil || header != "" || body != "body\n" {
+		t.Errorf("splitHeader with an empty header = %q, %q, %v", header, body, err)
+	}
 	for _, bad := range []string{"", "no header", "+++\na = 1\n"} {
 		if _, _, err := splitHeader(bad); err == nil {
 			t.Errorf("splitHeader(%q) succeeded", bad)

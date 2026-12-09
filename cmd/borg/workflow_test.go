@@ -1,0 +1,43 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestBorgNewNamesTheWorkflow(t *testing.T) {
+	w := newWorld(t)
+	repo := w.project()
+	w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "Fix it."))
+	w.must(w.queen("new", "--dir", repo, "Talk about it."))
+	out := w.must(w.queen("ls"))
+	for name, workflow := range map[string]string{"fix-it": "auto", "talk-about-it": "talk"} {
+		if !regexp.MustCompile(`(?m)^\S+-` + name + `  open  .*  workflow: ` + workflow + `$`).MatchString(out) {
+			t.Errorf("borg ls does not say that %s follows %s:\n%s", name, workflow, out)
+		}
+	}
+	if out, err := w.queen("new", "--dir", repo, "--workflow", "none-such", "Nothing.").CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "there is no workflow none-such: there are auto, talk. A workflow of your own is a file NAME.md in ") {
+		t.Errorf("a workflow that is not there: %v\n%s", err, out)
+	}
+}
+
+func TestADroneThatWaitsForTheQueensWordsIsAnsweredInWords(t *testing.T) {
+	w := newWorld(t)
+	repo := w.project()
+	w.must(w.queen("new", "--dir", repo, "Talk about it."))
+	stop := w.droneIn(repo, "hook", "claude", "stop")
+	stop.Stdin = strings.NewReader("{}")
+	w.must(stop)
+	if out := w.must(w.queen("inbox", "1")); !strings.Contains(out, "\ndrone-1 waits for your words\n") ||
+		!strings.HasSuffix(out, "\nAnswer with `borg answer 1 TEXT`, or in the drone's terminal.\n") {
+		t.Errorf("the item of a drone that waits is shown as:\n%s", out)
+	}
+	if out, err := w.queen("answer", "1", "Go on.").CombinedOutput(); err != nil || !strings.Contains(string(out), "drone-1 gets it as mail") {
+		t.Errorf("words for the drone answered %v:\n%s", err, out)
+	}
+	if out := w.must(w.queen("inbox", "1")); !strings.HasSuffix(out, "\nAnswer:\n\nGo on.\n") {
+		t.Errorf("the item that was answered is shown as:\n%s", out)
+	}
+}

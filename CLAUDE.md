@@ -64,7 +64,7 @@ Boundaries that the packages keep:
 
 Where the main decisions are made in `internal/vinculum`: `runs.go` picks the subscription, model and effort a body runs on; `request.go` is a drone handing work to an area; `drones.go` starts and hands over bodies; `mail.go` is delivery; `act.go` and `inbox.go` are the steps a drone asks for and the Queen's inbox; `link.go` is drones on other machines.
 
-The Queen's config directory, `$BORG_CONFIG_DIR`, else `$XDG_CONFIG_HOME/borg`, else `~/.config/borg`, holds `cubes.toml` (`internal/cubes`) and a `subscriptions.toml` that defines the subscriptions and says what a cube's `cube.toml` leaves open; a cube's `cube.toml` names those it uses with `use`.
+The Queen's config directory, `$BORG_CONFIG_DIR`, else `$XDG_CONFIG_HOME/borg`, else `~/.config/borg`, holds `cubes.toml` (`internal/cubes`) and a `subscriptions.toml` that defines the subscriptions and says what a cube's `cube.toml` leaves open; a cube's `cube.toml` names those it uses with `use`. Its `workflows` directory holds the workflows, which say how the drone of a directive works with the Queen; `internal/home` reads them.
 
 ## Tests
 

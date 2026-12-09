@@ -113,11 +113,17 @@ type Server struct {
 	background sync.WaitGroup
 
 	// acting serialises the lasting actions on repositories. inboxMu
-	// guards the notices added to the inbox and answering, the approvals
-	// whose answer is being carried out.
+	// guards the notices added to the inbox, answering, the approvals
+	// whose answer is being carried out, and stepping: by directive, how
+	// many steps under a grant still run for its drone.
 	acting    sync.Mutex
 	inboxMu   sync.Mutex
 	answering map[int64]bool
+	stepping  map[string]int
+
+	// turnsMu serialises the looks for drones that wait for the Queen's
+	// words, and what the prompt of a request's drone takes back of them.
+	turnsMu sync.Mutex
 
 	// consolidating serialises the start of the bodies that consolidate
 	// areas. memoryMu guards settled: by area, the size a consolidation
@@ -316,8 +322,8 @@ func (s *Server) Handler() http.Handler {
 // requested. Alongside, it brings the drones it remembers in line with Rex,
 // once at the start and then every ReconcileEvery, sets up the links to the
 // other machines that drones run on, puts the drones that wait for a person
-// in the inbox, takes the mark off the subscriptions whose quota is back, and
-// offers waiting mail every DeliverEvery.
+// or for the Queen's words in the inbox, takes the mark off the subscriptions
+// whose quota is back, and offers waiting mail every DeliverEvery.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
@@ -345,6 +351,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 				return
 			}
 			s.watchBlocked(ctx)
+			s.watchTurns("")
 			s.lapse()
 		}
 		check()

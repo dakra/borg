@@ -22,7 +22,7 @@ For the Queen:
                                cube yet, it asks whether to make one
   borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
            [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]
-           [--worktree] [--grant GRANT]… [WORDS]
+           [--worktree] [--grant GRANT]… [--workflow NAME] [WORDS]
                                start a directive with a drone, in DIR as it is or
                                in a worktree of its own taken from DIR. Without
                                DIR it starts in the area's first project; else in
@@ -40,15 +40,21 @@ For the Queen:
                                another machine, named as Rex names it, and DIR
                                is a directory there. Without NAME the directive
                                is named by the model of the cube's namer, and
-                               by its first words where there is none
+                               by its first words where there is none.
+                               --workflow names how its drone works with you:
+                               talk or auto, or a file NAME.md of yours in the
+                               workflows directory of borg's config directory;
+                               without it, the one its area names, else the
+                               cube's
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in
                                full. An item of another cube than the default
                                one is named CUBE:N
   borg answer N… [accept|refuse] [TEXT]
-                               answer an item: words for a question, accept or
-                               refuse for an approval or a result, also for
+                               answer an item: words for a question or for a
+                               drone that waits for them, accept or refuse
+                               for an approval or a result, also for
                                several items at once. With --seen SEAL an
                                approval is accepted only while it shows the
                                draft that borg inbox N --json gave that seal

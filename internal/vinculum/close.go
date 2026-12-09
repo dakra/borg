@@ -232,7 +232,7 @@ func (s *Server) teardown(ctx context.Context, tree []home.Directive, by string,
 			}
 		}
 		s.drop(d.ID, "", "its directive is closed",
-			store.ItemQuestion, store.ItemResult, store.ItemStuck, store.ItemBlocked, store.ItemGone)
+			store.ItemQuestion, store.ItemResult, store.ItemStuck, store.ItemBlocked, store.ItemGone, store.ItemTurn)
 		if err := s.Home.AppendRecord(d.ID, "vinculum", "closed", "Closed by "+by+".", s.now()); err != nil {
 			return api.Text{}, err
 		}

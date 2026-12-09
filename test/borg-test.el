@@ -569,10 +569,12 @@ In full each carries a draft and a seal that name its ID."
      (borg-test--item 12 "approval" "push borg/d1 to origin" '(directive . "d1"))
      (borg-test--item 13 "question" "Which port?" '(directive . "d1"))
      (borg-test--item 14 "result" "Shipped." '(directive . "d1"))
-     (borg-test--item 15 "stuck" "mail for drone-1 is stuck" '(directive . "d1")))
+     (borg-test--item 15 "stuck" "mail for drone-1 is stuck" '(directive . "d1"))
+     (borg-test--item 16 "turn" "drone-1 waits for your words"
+                      '(directive . "d1") '(drone . "drone-1")))
     (borg-test--write "answer.out" "Done.")
     (borg-inbox)
-    (borg-test--until (= (borg--waiting) 4))
+    (borg-test--until (= (borg--waiting) 5))
     (with-current-buffer "*borg-inbox*"
       (cl-flet ((says (words on command)
                   (save-window-excursion
@@ -601,10 +603,17 @@ In full each carries a draft and a seal that name its ID."
         (should (equal (borg-test--input) "The tests are missing."))
         (should-error (says "" "14 result" #'borg-answer) :type 'user-error)
 
+        ;; A drone that waits for your words gets them.
+        (says "Go on with the second one." "16 turn" #'borg-answer)
+        (borg-test--until (member "answer 16 - --cube work" (borg-test--calls)))
+        (should (equal (borg-test--input) "Go on with the second one."))
+        (should-error (says "" "16 turn" #'borg-answer) :type 'user-error)
+
         ;; Each kind takes its own answers.
-        (borg-test--goto "13 question")
-        (should-error (borg-accept) :type 'user-error)
-        (should-error (borg-refuse) :type 'user-error)
+        (dolist (words '("13 question" "16 turn"))
+          (borg-test--goto words)
+          (should-error (borg-accept) :type 'user-error)
+          (should-error (borg-refuse) :type 'user-error))
         (borg-test--goto "12 approval")
         (should-error (borg-answer) :type 'user-error)
         (borg-test--goto "15 stuck")
@@ -788,7 +797,20 @@ In full each carries a draft and a seal that name its ID."
       (borg-test--until (equal (mapcar (lambda (item) (alist-get 'id item))
                                        (borg--cube-items (car borg--cubes)))
                                '(14))))
-    (should (= (length alerts) 1))))
+    (should (= (length alerts) 1))
+
+    ;; A drone that waits for your words parks its directive as well.
+    (borg-test--inbox (borg-test--item 15 "turn" "drone-1 waits for your words"
+                                       '(directive . "d1")))
+    (borg-test--event)
+    (borg-test--until (equal (mapcar (lambda (item) (alist-get 'id item))
+                                     (borg--cube-items (car borg--cubes)))
+                             '(15)))
+    (should (borg--parked-p (car borg--cubes) "d1"))
+    (should (equal alerts '(("turn: drone-1 waits for your words"
+                             :title "borg: d1 waits for you" :category borg)
+                            ("question: Which port?"
+                             :title "borg: d1 waits for you" :category borg))))))
 
 (ert-deftest borg-test-one-reading-at-a-time ()
   (borg-test--with-borg
@@ -1330,6 +1352,19 @@ In full each carries a draft and a seal that name its ID."
                      '("commit" "run:make test, twice")))
       (should (equal (car prompts)
                      "--grant=(commit, run:make test, twice; empty to end) ")))))
+
+(ert-deftest borg-test-the-menu-offers-the-workflows-there-are ()
+  (borg-test--with-borg
+    (borg-test--write "ls-work.json"
+                      '((cube . "work") (directives . []) (areas . [])
+                        (workflows . ["auto" "mine" "talk"])))
+    (borg-mode 1)
+    (borg-test--until (and borg--cubes (borg--cube-loaded (car borg--cubes))))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt collection &rest _) collection)))
+      (should (equal (borg--read-workflow "--workflow=" nil nil)
+                     '("auto" "mine" "talk"))))
+    (should (member "--workflow=" (flatten-tree (transient-get-suffix 'borg-new "-W"))))))
 
 ;;; Presence
 

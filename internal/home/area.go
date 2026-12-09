@@ -30,6 +30,9 @@ type Area struct {
 	// the asking drone runs on.
 	Harness string `toml:"harness,omitempty"`
 	Model   string `toml:"model,omitempty"`
+	// Workflow names the workflow of a directive of the area that the
+	// Queen starts; empty for the cube's.
+	Workflow string `toml:"workflow,omitempty"`
 	// Worktrees is the directory new worktrees of the area's projects go
 	// in, given like a project; empty for .borg/worktrees inside the
 	// project.

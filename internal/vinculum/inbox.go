@@ -169,6 +169,186 @@ func (s *Server) harnessFailed(d store.Drone, says string, still func() bool) {
 		d.Designation, d.Directive, says, d.Directive))
 }
 
+// watchTurns tells the Queen of the drones that wait for her words: each
+// one that holds an open directive she started and rests with nothing under
+// way that would set it to work again. It is in her inbox from when she is
+// in none of the terminals of the directive and its requests until it works
+// again, and what was told of a drone that waits no longer is taken back. With only, it looks at the drones of
+// that directive alone.
+func (s *Server) watchTurns(only string) {
+	// One look at a time, each at what holds when it begins: a look that
+	// began while a drone worked does not take back what the look at the
+	// end of its turn told.
+	s.turnsMu.Lock()
+	defer s.turnsMu.Unlock()
+	drones, err := s.Store.Drones(true)
+	if err != nil {
+		return
+	}
+	var directives []home.Directive
+	for _, drone := range drones {
+		if drone.Question != 0 || only != "" && drone.Directive != only {
+			continue
+		}
+		d, err := s.Home.Directive(drone.Directive)
+		if err != nil || d.Parent != "" {
+			continue
+		}
+		waits := drone.Activity == store.ActivityIdle && d.State == home.StateOpen
+		if waits {
+			if directives == nil {
+				if directives, err = s.Home.Directives(); err != nil {
+					return
+				}
+			}
+			waits = s.nothingOut(d, drones, directives)
+		}
+		switch {
+		case !waits:
+			s.drop(d.ID, drone.Designation, "it no longer waits for your words", store.ItemTurn)
+		case !s.queenIn(d.ID, drones):
+			body := "It ended its turn, and nothing is under way that would set it to work again: no drone works on a request or a question of its own, " +
+				"no step of its own runs, and nothing else of its directive is in your inbox."
+			for _, child := range directives {
+				if on, held := holderOf(drones, child.ID); held && child.Parent == d.ID && child.State == home.StateOpen {
+					body += fmt.Sprintf(" Its request %s is open, and %s, which holds it, rests without a report.", child.ID, on.Designation)
+				}
+			}
+			s.notice(store.ItemTurn, d.ID, drone.Designation,
+				drone.Designation+" waits for your words",
+				body+" What it said last stands in its terminal. Your words there, or as the answer to this item, set it to work.",
+				func() bool {
+					now, err := s.Store.Drone(drone.Designation)
+					if err != nil || now.State != store.StateLive || now.Activity != store.ActivityIdle {
+						return false
+					}
+					waiting, err := s.wakeful(d.ID)
+					return err == nil && waiting == 0
+				})
+		}
+	}
+}
+
+// holderOf returns the one of the live drones, in the order they started,
+// that holds a directive, as Store.Holder does.
+func holderOf(drones []store.Drone, directive string) (store.Drone, bool) {
+	for i := len(drones) - 1; i >= 0; i-- {
+		if dr := drones[i]; dr.Directive == directive && dr.Question == 0 && dr.Activity != store.ActivityRetiring {
+			return dr, true
+		}
+	}
+	return store.Drone{}, false
+}
+
+// topOf returns the directive the Queen started that a directive was
+// requested under; the directive itself where that cannot be read.
+func (s *Server) topOf(directive string) string {
+	d, err := s.Home.Directive(directive)
+	if err != nil {
+		return directive
+	}
+	top, _, err := s.top(d)
+	if err != nil {
+		return directive
+	}
+	return top.ID
+}
+
+// openUnder returns the directive the Queen started that an open request
+// was requested under, through requests that are all open: the one whose
+// drone waits while the request is under way. It is "" for any other
+// directive.
+func (s *Server) openUnder(directive string) string {
+	for depth := 0; depth <= 100; depth++ {
+		d, err := s.Home.Directive(directive)
+		switch {
+		case err != nil || d.State != home.StateOpen:
+			return ""
+		case d.Parent == "" && depth > 0:
+			return d.ID
+		case d.Parent == "":
+			return ""
+		}
+		directive = d.Parent
+	}
+	return ""
+}
+
+// queenIn reports whether the Queen is in the terminal of one of the live
+// drones that hold a directive she started, or one requested under it.
+func (s *Server) queenIn(top string, drones []store.Drone) bool {
+	at, when, err := s.Store.Presence()
+	if err != nil || at == "" || s.now().Sub(when) >= s.PresenceFor {
+		return false
+	}
+	i := slices.IndexFunc(drones, func(dr store.Drone) bool { return dr.RexBlock == at && dr.Question == 0 })
+	return i >= 0 && s.topOf(drones[i].Directive) == top
+}
+
+// nothingOut reports whether nothing is under way that would set the drone
+// of a directive to work again: no mail for it, no request of its own whose
+// drone works or has something under way itself, no question of its own
+// that a drone has yet to answer, no step of its own that still runs, no
+// setup of its worktree, and nothing else of the directive in her inbox.
+// drones are the live ones.
+func (s *Server) nothingOut(d home.Directive, drones []store.Drone, directives []home.Directive) bool {
+	if waiting, err := s.wakeful(d.ID); err != nil || waiting > 0 {
+		return false
+	}
+	items, err := s.Store.OpenItems(d.ID)
+	if err != nil || slices.ContainsFunc(items, func(i store.Item) bool { return i.Kind != store.ItemTurn }) {
+		return false
+	}
+	s.setupMu.Lock()
+	_, settingUp := s.settingUp[d.ID]
+	s.setupMu.Unlock()
+	s.inboxMu.Lock()
+	stepping := s.stepping[d.ID] > 0
+	s.inboxMu.Unlock()
+	if settingUp || stepping {
+		return false
+	}
+	for _, child := range directives {
+		if child.Parent != d.ID || child.State != home.StateOpen {
+			continue
+		}
+		// A drone that holds a request and rests with nothing under way
+		// has left it open.
+		if on, held := holderOf(drones, child.ID); held && (on.Activity != store.ActivityIdle || !s.nothingOut(child, drones, directives)) {
+			return false
+		}
+	}
+	asked, err := s.Store.Asked(d.ID)
+	if err != nil {
+		return false
+	}
+	for _, q := range asked {
+		// A body of its own answers, or is answered for. A drone that got
+		// the question and rests has left it open.
+		if slices.ContainsFunc(drones, func(dr store.Drone) bool { return dr.Question == q.ID }) {
+			return false
+		}
+		if to, held := holderOf(drones, q.ToDirective); held && (q.DeliveredAt.IsZero() || to.Activity != store.ActivityIdle) {
+			return false
+		}
+	}
+	return true
+}
+
+// step counts a lasting step that the vinculum performs under a grant for a
+// directive's drone: by is 1 when it starts and -1 when it has ended and the
+// drone is told.
+func (s *Server) step(directive string, by int) {
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	if s.stepping == nil {
+		s.stepping = map[string]int{}
+	}
+	if s.stepping[directive] += by; s.stepping[directive] <= 0 {
+		delete(s.stepping, directive)
+	}
+}
+
 func (s *Server) inbox(ctx context.Context, c caller, req api.InboxRequest) (api.Inbox, error) {
 	out := api.Inbox{Cube: s.Cube, Items: []api.Item{}}
 	if req.ID != 0 {
@@ -215,8 +395,8 @@ func (s *Server) listedItem(i store.Item, full bool) api.Item {
 }
 
 // answerItem is the Queen's answer to an inbox item: her words for a
-// question, accept or refuse for an approval and for a result. A notice is
-// closed by any answer.
+// question and for a drone that waits for them, accept or refuse for an
+// approval and for a result. A notice is closed by any answer.
 func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest) (api.Text, error) {
 	item, err := s.item(req.ID)
 	if err != nil {
@@ -232,9 +412,11 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 	}
 
 	switch item.Kind {
-	case store.ItemQuestion:
-		// A question is answered in words, whatever the first one is.
-		if text = strings.TrimSpace(req.Verdict + " " + text); text == "" {
+	case store.ItemQuestion, store.ItemTurn:
+		// It is answered in words, whatever the first one is.
+		if text = strings.TrimSpace(req.Verdict + " " + text); text == "" && item.Kind == store.ItemTurn {
+			return api.Text{}, errorf(http.StatusBadRequest, "in item %d a drone waits for your words: say them, here or in its terminal", item.ID)
+		} else if text == "" {
 			return api.Text{}, errorf(http.StatusBadRequest, "item %d is a question: answer it in words", item.ID)
 		}
 		if !s.closeItem(item, store.VerdictAnswered, text) {
@@ -307,10 +489,15 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 }
 
 // queenAnswers passes what the Queen answered to an inbox item on to the
-// drone that raised it, as her words.
+// drone it is about, as her words.
 func (s *Server) queenAnswers(item store.Item, text string) {
+	// The drone knows the items it raised, and no other.
+	raised := item.ID
+	if item.Kind == store.ItemTurn {
+		raised = 0
+	}
 	if _, err := s.send(store.Message{
-		Kind: store.KindQueen, Sender: "Queen", ToDirective: item.Directive, ReplyTo: item.ID, Body: text,
+		Kind: store.KindQueen, Sender: "Queen", ToDirective: item.Directive, ReplyTo: raised, Body: text,
 	}); err != nil {
 		s.logf("pass the Queen's answer to item %d on: %v", item.ID, err)
 	}

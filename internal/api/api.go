@@ -63,6 +63,9 @@ type NewRequest struct {
 	// Grants are the lasting actions the vinculum performs for this
 	// directive without asking the Queen.
 	Grants []string `json:"grants,omitempty"`
+	// Workflow names the workflow the directive follows. Without it that
+	// is its area's, else the cube's.
+	Workflow string `json:"workflow,omitempty"`
 }
 
 // Started names a directive and the drone that was started for it.
@@ -449,7 +452,9 @@ type Listing struct {
 	Dir string `json:"dir,omitempty"`
 	// Start is what a directive of the Queen's runs on for which she
 	// names nothing.
-	Start      Runs        `json:"start"`
+	Start Runs `json:"start"`
+	// Workflows are the names of the workflows there are.
+	Workflows  []string    `json:"workflows,omitempty"`
 	Directives []Directive `json:"directives"` // a requested directive follows the one it was requested from
 	Areas      []Area      `json:"areas"`
 }
@@ -491,9 +496,10 @@ type Directive struct {
 	Host      string    `json:"host,omitempty"` // the machine Dir lies on; empty for the Queen's
 	Created   time.Time `json:"created"`
 	Grants    []string  `json:"grants,omitempty"`
-	Waiting   int       `json:"waiting"` // mail not yet handed to its drone
-	Items     int       `json:"items"`   // open inbox items
-	Drones    []Drone   `json:"drones"`  // live ones only
+	Workflow  string    `json:"workflow,omitempty"` // of a directive the Queen started
+	Waiting   int       `json:"waiting"`            // mail not yet handed to its drone
+	Items     int       `json:"items"`              // open inbox items
+	Drones    []Drone   `json:"drones"`             // live ones only
 }
 
 // Drone is one live drone in a listing.

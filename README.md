@@ -38,6 +38,8 @@ borg setup
 
 When you have no cube and nothing is missing, it asks whether to make one, and goes on as `borg cube init` does below.
 
+It also writes the two workflows that are built in to `~/.config/borg/workflows/`, where there is no such directory; "Workflows" below says what they are.
+
 Once the file is there, `borg setup` leaves it as it is and checks it against the machine: each subscription's harness, its config directory and its sign-in, also those that your cubes use. It fails when one of these is missing for a subscription that drones use, or Rex or git is. For a harness that is installed, not signed out and not listed it shows the lines to add. agy has no command that says whether it is signed in.
 
 ## A first cube
@@ -85,7 +87,7 @@ Where it starts:
 borg ls                 # the directives, their drones, and the areas
 borg inbox              # what needs you, in all your cubes
 borg inbox 1            # one item in full, with its diff or draft
-borg answer 1 accept    # or refuse, or words for a question
+borg answer 1 accept    # or refuse, or words for a question or a drone that waits for them
 borg answer 2 3 accept  # several at once
 borg close DIRECTIVE    # end its drones and remove its worktrees
 borg record DIRECTIVE   # what happened in it, oldest first
@@ -100,6 +102,36 @@ Claude Code asks whether it trusts a repository it has not seen. Such a drone sh
 A drone whose harness reports an error, such as on a model that your account does not offer, waits in your inbox as well. When another drone asked for its work, that drone is told instead.
 
 Accepting a drone's report closes its directive, and with it the questions that the drone asked you and that are still open: a question that the report settles needs no answer. A step that waits for your approval is answered first. When you speak to the drone after its report, in its terminal or by answering one of its questions, the report leaves your inbox, and the drone is told to report again when it is done. When no drone works any more on an open directive that you started, such as after the terminal of its drone was closed, your inbox says so: `borg close DIRECTIVE` closes the directive, and `borg handover DIRECTIVE` gives it a fresh drone.
+
+## Workflows
+
+A workflow says how the drone of a directive you start works with you. Two are built in:
+
+- `talk`, which a directive follows unless you say otherwise: the drone reads what your request touches, tells you what it found and what it recommends, asks what is yours to decide, and changes nothing until you tell it to start. It asks in its reply, in its terminal, and you talk there.
+- `auto`: the drone goes ahead without waiting for your word. What only you can settle, it puts in your inbox as a question of its own, and goes on meanwhile with the rest.
+
+A drone of yours that ends its turn and has nothing under way, no open request that a drone works on, no question to another drone and nothing else in your inbox, waits for your words. Your inbox says so, as an item of the kind `turn`. While you are in its terminal, or that of a drone it asked for work, no new one comes, and one that is there stays. Where a drone it asked for work rests without a report, the item names that request. You answer there, or with `borg answer N WORDS`, and the item goes when the drone, or the drone of its request, works again.
+
+A directive follows the first of these that names a workflow:
+
+1. `borg new --workflow NAME`;
+2. the header of its area, `workflow = "auto"` in `area.md`;
+3. the cube's `cube.toml`, with the same line;
+4. `~/.config/borg/subscriptions.toml`, with the same line;
+5. `talk`.
+
+A workflow is a file in `~/.config/borg/workflows/`, and one of your own is a file `NAME.md` beside the two that `borg setup` wrote. A file named `talk.md` or `auto.md` takes the place of the one that is built in:
+
+```markdown
++++
+questions = "reply"    # the drone asks in its reply; "inbox" for an item in your inbox
++++
+Talk the work through with me before you build.
+
+- Before you report, have another model review what was built.
+```
+
+The text below the header is told to the drone as it stands, and is read again for each brief, so a change reaches a drone that runs with its next `borg brief`. The wait for your word is what the drone is told: nothing refuses a drone that builds before it.
 
 ## Areas
 
@@ -243,11 +275,11 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 (require 'borg)
 ```
 
-- `borg-inbox` shows what waits for you. `a` accepts, `C-u a` accepts with a comment, `r` refuses with a comment, `w` answers in words, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
+- `borg-inbox` shows what waits for you. `a` accepts, `C-u a` accepts with a comment, `r` refuses with a comment, `w` answers in words, also a drone that waits for yours, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
 - `borg-overview` shows the directives with their drones, and the areas.
 - `i` in either buffer shows the inbox, `o` the overview, and `l` the record of the directive at point, as `borg record` does. `RET` shows the record too where the directive has no drone left.
 - `k` in either buffer closes the directive at point after a question, as `borg close` does, and `C-u k` as `borg close --no-teardown` does.
-- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts and the harnesses. The words of a directive are written in `markdown-ts-mode` where Emacs has that mode and the grammars of Markdown, and else in `text-mode`; `C-c C-c` starts the directive and `C-c C-k` cancels.
+- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts, the harnesses and the workflows. The words of a directive are written in `markdown-ts-mode` where Emacs has that mode and the grammars of Markdown, and else in `text-mode`; `C-c C-c` starts the directive and `C-c C-k` cancels.
 - `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
 

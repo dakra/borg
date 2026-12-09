@@ -360,6 +360,11 @@ func (p setupPlan) file() string {
 size = %q
 effort = %q
 
+# How its drone works with you, where neither you, its area nor its cube
+# names a workflow: %s, or a file NAME.md of yours in the
+# directory workflows beside this file.
+# workflow = %q
+
 # The accounts below that drones run on, in the order they are tried, where
 # a cube's cube.toml names none. An account left out of it is
 # defined and not used. Without it, all are used, in the order below.
@@ -371,7 +376,7 @@ size = %q
 effort = %q
 
 # Your accounts. A drone runs on the first one that has a model of its size.
-`, p.directive.Size, p.directive.Effort, quoted(names(p.list)), p.request.Size, p.request.Effort)
+`, p.directive.Size, p.directive.Effort, builtInWorkflows(), home.WorkflowTalk, quoted(names(p.list)), p.request.Size, p.request.Effort)
 	for _, sub := range p.list {
 		b.WriteString(subscriptionLines(sub) + "\n")
 	}
@@ -384,6 +389,27 @@ effort = %q
 # models = { xl = "opus" }    # where the account's model of a size is another
 `)
 	return b.String()
+}
+
+// writeWorkflows writes the workflows that are built in as files into dir,
+// where there is no such directory yet, for the Queen to change. It returns
+// the names of the files it wrote.
+func writeWorkflows(dir string) ([]string, error) {
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	var wrote []string
+	for _, w := range home.BuiltInWorkflows() {
+		name := w.Name + ".md"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(home.WorkflowFile(w)), 0o644); err != nil {
+			return wrote, err
+		}
+		wrote = append(wrote, name)
+	}
+	return wrote, nil
 }
 
 // indent puts two spaces before each line of text that is not empty.
@@ -568,12 +594,39 @@ func cmdSetup(e *env, args []string) error {
 		}
 	}
 
+	flows := filepath.Join(dir, home.WorkflowsDir)
+	wrote, err := writeWorkflows(flows)
+	if err != nil {
+		return err
+	}
+	if len(wrote) > 0 {
+		fmt.Fprintf(out, "\nwrote %s in %s: how the drone of a directive you start works with you.\n"+
+			"Change them as you like, or add a file of your own beside them; `workflow` in %s names the one a directive follows.\n",
+			strings.Join(wrote, " and "), flows, home.SubscriptionsFile)
+	}
+	workflows, err := home.Workflows(flows)
+	if err != nil {
+		return err
+	}
+	for _, name := range workflows {
+		if _, err := home.ReadWorkflow(flows, name); err != nil {
+			fmt.Fprintf(out, "\n%v\n", err)
+			lacks = append(lacks, err.Error())
+		}
+	}
+	if !slices.Contains(workflows, subs.Workflow) {
+		lacks = append(lacks, fmt.Sprintf("%s: workflow names %s, and there is no such workflow in %s", path, subs.Workflow, flows))
+	}
+
 	for _, name := range reg.Names() {
 		file := filepath.Join(reg.Cubes[name].Home, home.CubeFile)
 		uses, err := home.ReadSubscriptions(file, path)
 		var own home.Subscriptions
 		if err == nil {
 			own, err = home.ReadCubeSubscriptions(file)
+		}
+		if err == nil && own.Workflow != "" && !slices.Contains(workflows, own.Workflow) {
+			err = fmt.Errorf("its workflow is %s, and there is no such workflow in %s", own.Workflow, flows)
 		}
 		switch {
 		case err != nil:

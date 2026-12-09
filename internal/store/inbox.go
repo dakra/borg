@@ -14,6 +14,7 @@ const (
 	ItemStuck    = "stuck"    // mail that could not be handed to a drone
 	ItemBlocked  = "blocked"  // a drone that waits for a person in its terminal
 	ItemGone     = "gone"     // an open directive she started that no drone holds
+	ItemTurn     = "turn"     // a drone she started that rests and waits for her words
 )
 
 // How an item was closed.

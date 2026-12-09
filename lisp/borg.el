@@ -10,11 +10,12 @@
 ;; mail between them.  This is the side of the person who runs it.
 ;;
 ;; `borg-inbox' shows what waits for you in all your cubes: questions,
-;; lasting steps to approve with exactly what they would do, and the
-;; results of your directives.  `borg-overview' shows the directives with
-;; their drones, and the areas.  From both you jump to a drone's terminal,
-;; see what happened in a directive with `borg-record', and close a
-;; directive, and `borg-new' starts a directive.
+;; drones that wait for your words, lasting steps to approve with exactly
+;; what they would do, and the results of your directives.
+;; `borg-overview' shows the directives with their drones, and the areas.
+;; From both you jump to a drone's terminal, see what happened in a
+;; directive with `borg-record', and close a directive, and `borg-new'
+;; starts a directive.
 ;; `borg-area-add' starts a drone that proposes an area for a directory.
 ;;
 ;; `borg-mode' keeps these buffers current, shows in the mode line how
@@ -71,7 +72,8 @@
 
 (defcustom borg-notify t
   "Whether to notify you when a directive is parked on you.
-That is when a question to you or a step to approve arrives in the inbox.
+That is when a question to you or a step to approve arrives in the
+inbox, or a drone that waits for your words.
 The notification is shown by `alert', in the category `borg'."
   :type 'boolean)
 
@@ -160,6 +162,7 @@ INPUT is a string for its standard input."
   default                       ; non-nil for the cube borg takes when none is named
   dir                           ; where its directives start that name no place
   start                         ; what its directives run on that name nothing
+  workflows                     ; the names of the workflows there are
   directives                    ; as `borg ls' lists them, closed ones too
   areas
   items                         ; what waits in its inbox
@@ -223,7 +226,8 @@ While a reading is under way, one more follows it."
                        (setf (borg--cube-directives cube) (alist-get 'directives (car listing))
                              (borg--cube-areas cube) (alist-get 'areas (car listing))
                              (borg--cube-dir cube) (alist-get 'dir (car listing))
-                             (borg--cube-start cube) (alist-get 'start (car listing))))
+                             (borg--cube-start cube) (alist-get 'start (car listing))
+                             (borg--cube-workflows cube) (alist-get 'workflows (car listing))))
                      (when items
                        (borg--take-items cube (alist-get 'items (car items))))
                      (setf (borg--cube-error cube) (car errors))
@@ -246,6 +250,9 @@ While a reading is under way, one more follows it."
                            (push answer errors))
                          (funcall done))))))
 
+(defconst borg--parking-kinds '("question" "approval" "turn")
+  "The kinds of inbox item that park their directive on you.")
+
 (defun borg--take-items (cube items)
   "Take ITEMS as what waits in CUBE's inbox.
 Notify of each new one that parks its directive."
@@ -253,7 +260,7 @@ Notify of each new one that parks its directive."
     (when (and borg-notify (borg--cube-loaded cube))
       (dolist (item items)
         (let-alist item
-          (when (and (member .kind '("question" "approval"))
+          (when (and (member .kind borg--parking-kinds)
                      (not (member .id known)))
             (alert (format "%s: %s" .kind .title)
                    :title (format "borg: %s waits for you" .directive)
@@ -356,7 +363,7 @@ while borg is asked."
   "Return non-nil if the directive ID of CUBE is parked on you."
   (seq-some (lambda (item)
               (and (equal (alist-get 'directive item) id)
-                   (member (alist-get 'kind item) '("question" "approval"))))
+                   (member (alist-get 'kind item) borg--parking-kinds)))
             (borg--cube-items cube)))
 
 ;;; The mode line
@@ -699,7 +706,7 @@ the step would do.
   (propertize kind 'font-lock-face
               (pcase kind
                 ("approval" 'warning)
-                ("question" 'font-lock-keyword-face)
+                ((or "question" "turn") 'font-lock-keyword-face)
                 ("result" 'success)
                 (_ 'error))))
 
@@ -732,7 +739,7 @@ the step would do.
                                    (not (equal (alist-get 'state directive) "closed"))))
                             (borg--cube-directives cube))))
       (pcase .kind
-        ((or "question" "approval")
+        ((or "question" "approval" "turn")
          (concat .directive " is parked on this"
                  (and parent (concat ", and " parent " waits for it"))
                  "."))
@@ -976,8 +983,8 @@ from which the accept goes."
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
     (let-alist item
       (pcase .kind
-        ("question"
-         (user-error "A question is answered in words: %s"
+        ((or "question" "turn")
+         (user-error "It is answered in words: %s"
                      (substitute-command-keys "\\[borg-answer]")))
         ("approval"
          (let ((section (borg--section-at 'borg-item-section))
@@ -1026,15 +1033,16 @@ The words are written in a buffer, from which the answer goes."
           (borg--answer cube item "refuse" (and (not (string-empty-p why)) why) nil done))))
       ("result"
        (borg-answer))
-      ("question"
-       (user-error "A question is answered in words: %s"
+      ((or "question" "turn")
+       (user-error "It is answered in words: %s"
                    (substitute-command-keys "\\[borg-answer]")))
       (_ (user-error "A notice closes by itself, or with %s"
                      (substitute-command-keys "\\[borg-accept]"))))))
 
 (defun borg-answer ()
   "Answer the question at point in words.
-For a result, say what is missing, which opens its directive again.
+To a drone that waits for your words, say them.  For a result, say what
+is missing, which opens its directive again.
 The words are written in a buffer, from which the answer goes."
   (interactive)
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
@@ -1042,6 +1050,11 @@ The words are written in a buffer, from which the answer goes."
       ("question"
        (borg--write-answer cube item "answer"
                            (concat "Your answer to: " (alist-get 'title item)) "answers"
+                           (lambda (words done)
+                             (borg--answer cube item nil (borg--some-words words) nil done))))
+      ("turn"
+       (borg--write-answer cube item "words"
+                           (concat "Your words for " (alist-get 'drone item)) "sends them"
                            (lambda (words done)
                              (borg--answer cube item nil (borg--some-words words) nil done))))
       ("result"
@@ -1463,6 +1476,15 @@ The areas of all cubes are offered."
                             borg--cubes))
                    nil nil initial-input history))
 
+(defun borg--read-workflow (prompt initial-input history)
+  "Read the name of a workflow with PROMPT, INITIAL-INPUT and HISTORY.
+The workflows of all cubes are offered."
+  (completing-read prompt
+                   (delete-dups
+                    (mapcan (lambda (cube) (copy-sequence (borg--cube-workflows cube)))
+                            borg--cubes))
+                   nil nil initial-input history))
+
 (defun borg--read-dir (prompt initial-input history)
   "Read a directive's directory with PROMPT, INITIAL-INPUT and HISTORY.
 With a machine named in the menu, the directory is one on that machine
@@ -1563,6 +1585,8 @@ argument the menu asks for the cube's directory, wherever you are."
    ("-n" "Name" "--name=")
    ("-g" "Done without asking you" "--grant="
     :multi-value repeat :reader borg--read-grants)
+   ("-W" "Workflow, when not its area's or the cube's" "--workflow="
+    :reader borg--read-workflow)
    ("-c" "Cube, when not the default one" "--cube=" :reader borg--read-cube)]
   [:description borg--new-runs-on
    ("-s" "Size of model" "--size=" :choices ("s" "m" "l" "xl"))

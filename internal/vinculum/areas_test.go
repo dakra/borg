@@ -382,9 +382,16 @@ func TestAnAreasSetupRunsInANewWorktree(t *testing.T) {
 	if mail := c.endTurn(top.RexBlock); mail != "" {
 		t.Errorf("the drone was told before the command ended:\n%s", mail)
 	}
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("while the command runs, the inbox has %+v", items)
+	}
 
 	write(t, gate, "")
 	c.srv.background.Wait()
+	c.srv.watchTurns("")
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("with the mail of the command on its way to the drone, the inbox has %+v", items)
+	}
 	came := "Ran `" + setup + "` in " + d.Dir + ": exit status 0.\n\nmade ready in " + d.Dir
 	if record := c.file("directives", d.ID, "record.md"); !strings.Contains(record, " vinculum, setup\n\nThe command of the area alpha for a new worktree. "+came) {
 		t.Errorf("the record:\n%s", record)

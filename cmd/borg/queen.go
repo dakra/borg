@@ -42,6 +42,7 @@ func cmdNew(e *env, args []string) error {
 	effort := o.str("effort", "e")
 	worktree := o.flag("worktree", "w")
 	grants := o.list("grant", "g")
+	workflow := o.str("workflow")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
 	if err != nil {
@@ -77,7 +78,7 @@ func cmdNew(e *env, args []string) error {
 	var started api.Started
 	req := api.NewRequest{
 		Name: *name, Words: words, Dir: abs, Cwd: cwd, CubeDir: *cubeDir, Host: *host,
-		Harness: *harness, Model: *model, Size: *size, Effort: *effort, Area: *area, Grants: *grants,
+		Harness: *harness, Model: *model, Size: *size, Effort: *effort, Area: *area, Grants: *grants, Workflow: *workflow,
 	}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
@@ -150,6 +151,9 @@ func cmdLs(e *env, args []string) error {
 		}
 		if len(d.Grants) > 0 {
 			line += "  granted: " + strings.Join(d.Grants, ", ")
+		}
+		if d.Workflow != "" {
+			line += "  workflow: " + d.Workflow
 		}
 		fmt.Fprintln(e.stdout, line)
 		if len(d.Drones) == 0 {
@@ -428,7 +432,7 @@ func printItem(e *env, i api.Item, ref string) {
 		if i.Answer != "" {
 			fmt.Fprintf(e.stdout, "\nAnswer:\n\n%s\n", i.Answer)
 		}
-	case i.Kind == "question":
+	case i.Kind == "question" || i.Kind == "turn":
 		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s TEXT`, or in the drone's terminal.\n", ref)
 	case i.Kind == "approval":
 		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, or `borg answer %s refuse WHY`.\n", ref, ref)
@@ -440,8 +444,9 @@ func printItem(e *env, i api.Item, ref string) {
 }
 
 // cmdAnswer is the Queen's answer to an inbox item: `accept` or `refuse` for
-// an approval or a result, words for a question. Several items named
-// before `accept` or `refuse` get that answer each.
+// an approval or a result, words for a question or for a drone that waits
+// for them. Several items named before `accept` or `refuse` get that answer
+// each.
 func cmdAnswer(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")

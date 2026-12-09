@@ -177,6 +177,17 @@ func (s *Store) Unanswered(directive string) ([]Message, error) {
 		ORDER BY id`, directive)
 }
 
+// Asked returns the questions a directive's drone put to others that have
+// no answer yet, oldest first.
+func (s *Store) Asked(directive string) ([]Message, error) {
+	if directive == "" {
+		return nil, nil
+	}
+	return s.messages(`WHERE from_directive = ? AND kind = 'ask'
+		AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to = messages.id AND a.kind = 'answer')
+		ORDER BY id`, directive)
+}
+
 // SetPresence records the Rex block of the terminal the Queen is in; "" when
 // she is in none.
 func (s *Store) SetPresence(block string, at time.Time) error {

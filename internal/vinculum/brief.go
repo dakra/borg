@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/dakra/borg/internal/api"
@@ -65,6 +66,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		return "", err
 	}
 	fromQueen := d.Parent == ""
+	flow := s.workflowOf(d)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Brief for %s\n\n", drone.Designation)
@@ -136,10 +138,18 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		b.WriteString("- A quick question to your asker goes to `borg ask asker`. The answer is printed, or arrives as mail when it takes long.\n")
 	}
 	if fromQueen {
-		b.WriteString("- A question only the Queen can settle goes to her inbox: `borg ask queen TEXT`. " +
-			"Its first line is its title there: one short line of plain words that says what you ask. " +
-			"Below it, write the question to stand on its own: the options, what you recommend, and what waits on the answer. " +
-			"Say it in your reply as well; she answers in either place.\n")
+		const item = "Its first line is its title there: one short line of plain words that says what you ask. " +
+			"Below it, write the question to stand on its own: the options, what you recommend, and what waits on the answer. "
+		if flow.Questions == home.QuestionsReply {
+			b.WriteString("- A question for the Queen goes in your reply: ask it there, with the options and what you recommend, and end your turn. " +
+				"Her inbox then shows that you wait for her words, and what she answers reaches you here. " +
+				"A question that only a part of your work waits for, while you go on with the rest, goes to her inbox instead: `borg ask queen TEXT`. " +
+				item + "\n")
+		} else {
+			b.WriteString("- A question only the Queen can settle goes to her inbox: `borg ask queen TEXT`. " +
+				item +
+				"Say it in your reply as well; she answers in either place.\n")
+		}
 	}
 	if len(areas) > 0 {
 		b.WriteString("- Read an area with `borg area NAME` before you work on what it covers. " +
@@ -171,6 +181,11 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	b.WriteString("- When your context is nearly full, or when you are asked to hand over: write what matters with `borg note`, " +
 		"then run `borg handover`. A fresh body starts from the record, and this terminal closes.\n")
 
+	if flow.Body != "" {
+		fmt.Fprintf(&b, "\n## The workflow %s\n\n"+
+			"This is how the Queen has her directives of this kind done, in her words. Where it differs from what stands above, it holds.\n\n%s\n",
+			flow.Name, flow.Body)
+	}
 	if rules := s.workspaceRules(d); rules != "" {
 		b.WriteString("\n## Your workspace\n\n" + rules)
 	}
@@ -268,6 +283,30 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		b.WriteString(record + "\n")
 	}
 	return b.String(), nil
+}
+
+// workflows returns the directory of workflows in borg's config directory;
+// "" for none.
+func (s *Server) workflows() string {
+	if s.Shared == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(s.Shared), home.WorkflowsDir)
+}
+
+// workflowOf reads the workflow of a directive as its file says now. A
+// directive that names none has none, and so has one whose workflow cannot
+// be read.
+func (s *Server) workflowOf(d home.Directive) home.Workflow {
+	if d.Workflow == "" {
+		return home.Workflow{}
+	}
+	flow, err := home.ReadWorkflow(s.workflows(), d.Workflow)
+	if err != nil {
+		s.logf("the workflow of %s: %v", d.ID, err)
+		return home.Workflow{}
+	}
+	return flow
 }
 
 // workspaceRules says what a drone may do to the files it works on.
@@ -499,6 +538,13 @@ func (s *Server) toolCalled(drone store.Drone, h harness.Hook) string {
 // by the Queen and is recorded as her words.
 func (s *Server) prompted(drone store.Drone, prompt string) string {
 	s.setActivity(drone, store.ActivityWorking)
+	s.drop(drone.Directive, drone.Designation, "it works again", store.ItemTurn)
+	if top := s.openUnder(drone.Directive); drone.Question == 0 && top != "" {
+		// After a look that may have found this drone at rest.
+		s.turnsMu.Lock()
+		s.drop(top, "", drone.Designation+", the drone of one of its requests, works again", store.ItemTurn)
+		s.turnsMu.Unlock()
+	}
 	prompt = strings.TrimSpace(prompt)
 	hers := prompt != "" && prompt != FirstPrompt && prompt != WakeLine
 	if hers {
@@ -579,6 +625,7 @@ func (s *Server) turnEnded(drone store.Drone) string {
 		return mail
 	}
 	s.setActivity(drone, store.ActivityIdle)
+	s.watchTurns(s.topOf(drone.Directive))
 	return ""
 }
 

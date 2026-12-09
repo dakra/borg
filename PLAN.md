@@ -57,13 +57,14 @@ Nothing is shared between cubes.
 - A cube can have a directory of its own, `dir` in `cube.toml`, set with `borg cube set-dir`, which changes only that line of the file. A directive that names no other place starts there, so she can talk to the cube from anywhere.
 - `borg setup` looks at what the machine has for drones: `rex` and an answer from its server, `git`, and each harness, by its name on `PATH` and by the harness's own command that says whether it is signed in.
   - Where her config directory has no `subscriptions.toml`, it writes one, which she alone can read: the file can hold the keys of APIs. On a terminal it asks for the harnesses her drones run in, the preferred one first, and for the size and effort of a directive she starts and of a drone that a drone asks for, each with an answer that Enter takes: the harnesses that are installed and not signed out, and what is built in, with no more for a drone that a drone asks for than for a directive. `--yes`, or input that is no terminal, takes those answers. Each harness is listed with its own account. One that runs the models of several vendors is asked about first, and is listed only with the vendors she names, the preferred one first: under its own name with one vendor, and with several once for each, as `pi-openai`. It counts as signed out when it is for one of them. The file holds a `use` line with all of them, commented out.
-  - Where the file exists, it changes nothing. It says of each subscription that the file defines whether its harness is installed, its config directory there and its account signed in, and does the same for the subscriptions of each cube that has a `use` of its own. For a harness that is installed, not signed out and not defined it shows the lines to add, and says to add its name to `use` where the file has one. Where the file defines none, those begin with the lines of the built-in subscription, whose place a subscription in the file takes.
+  - Where the file exists, it is left as it is. It says of each subscription that the file defines whether its harness is installed, its config directory there and its account signed in, and does the same for the subscriptions of each cube that has a `use` of its own. For a harness that is installed, not signed out and not defined it shows the lines to add, and says to add its name to `use` where the file has one. Where the file defines none, those begin with the lines of the built-in subscription, whose place a subscription in the file takes.
   - It fails where Rex or git is missing, where a cube's `cube.toml` cannot be read, or where a subscription that drones use has a harness that is not installed, a config directory that is not there or an account that is signed out: one that her file's `use` names, all where it has none, and those of each cube's own `use`. Another is shown and does not fail it.
+  - Where her config directory has no `workflows` directory, it makes one and writes the workflows that are built in there, a file each, for her to change. It reads every workflow there is, and fails where one cannot be read, or where her file or a cube's `cube.toml` names one that is not there.
   - With no cube yet and nothing missing, it asks on a terminal whether to make one, and goes on as `borg cube init`.
 - `borg cube init` makes a cube for the directory she is in.
   - It looks for what a cube needs, and makes nothing without it: `rex` and an answer from its server, `git`, a harness, and the harness its drone runs in.
   - On a terminal it asks for the directory the cube's drones start in, the cube's name, its home and the subscriptions its drones use, each with an answer that Enter takes: the current directory, that directory's name, a directory of that name under `$XDG_DATA_HOME/borg`, which is `~/.local/share/borg` unless set, and the subscriptions that her config directory's `subscriptions.toml` uses. The last question names the subscriptions that file defines, and takes some of them in the order they are tried. `--yes`, or input that is no terminal, takes those answers. What `--dir`, `--home`, `--use` or the name on the command line gives is not asked for; `--use` takes the names separated by spaces or commas.
-  - It writes a `use` line into the cube's `cube.toml`. Where the subscriptions are those that her config directory's file uses, the line is commented out, and the cube follows that file as it changes. Every other setting a `cube.toml` can hold stands there commented out, with a comment that says what it does: `size`, `effort` and `[request]` with the values her file gives them; where her file defines an API, `namer` with the one it names, else its first; and `[budget]` with what holds without it for a directive that names no size or effort.
+  - It writes a `use` line into the cube's `cube.toml`. Where the subscriptions are those that her config directory's file uses, the line is commented out, and the cube follows that file as it changes. Every other setting a `cube.toml` can hold stands there commented out, with a comment that says what it does: `size`, `effort`, `workflow` and `[request]` with the values her file gives them; where her file defines an API, `namer` with the one it names, else its first; and `[budget]` with what holds without it for a directive that names no size or effort.
   - The drone that guides her runs in the harness of the first subscription the cube uses, unless `--harness` names one. A harness that `--harness` names is looked for before she is asked anything, and the other after her answers, before anything is made.
   - Then it starts a directive in the cube's directory whose first words ask the drone to guide her: to look at what is there, ask which projects become areas, propose them, ask once about grants, tell her how to answer the proposals, and enter what it learned. `--no-guide` starts none.
 - Only the vinculum touches a cube's home. Every session, local or remote, reads and writes through `borg`.
@@ -72,7 +73,7 @@ Nothing is shared between cubes.
 
 ```
 <cube home>/
-  cube.toml              name, the cube's directory, default budget, the size and effort of a drone that names none, the subscriptions its drones use, and its namer
+  cube.toml              name, the cube's directory, default budget, the size and effort of a drone that names none, the workflow of a directive that names none, the subscriptions its drones use, and its namer
   areas/
     infrastructure/
       area.md            one-line description, projects covered, rules
@@ -96,7 +97,7 @@ The vinculum commits the home after each change and never pushes it.
 `area.md` has a TOML header and a prose body.
 
 - **Header:** the one-line description, the project directories the area covers, the machine they are on (`host`), its standing grants (`grants`), the size cap of its entries in tokens (`cap`), and what its drones can reach: under `[reach]`, `ssh = false` and `github = false` take the Queen's SSH agent and her GitHub token away, and `connectors = true` switches the harness's connectors on.
-  `harness` and `model` name what the area's drones run on: with a harness alone, a model of the size that is asked for on that harness; with a model, that model, on its asker's harness when the area names none. `worktrees` names the directory its worktrees go in. `setup` and `teardown` name the command lines that are run in a new worktree and before one is removed, as "Workspaces" describes.
+  `harness` and `model` name what the area's drones run on: with a harness alone, a model of the size that is asked for on that harness; with a model, that model, on its asker's harness when the area names none. `workflow` names the workflow of a directive of the area that she starts. `worktrees` names the directory its worktrees go in. `setup` and `teardown` name the command lines that are run in a new worktree and before one is removed, as "Workspaces" describes.
 - **Body:** what suits the project, such as which workspace to use and why, how to set up a worktree, and which operations must run one at a time.
 
 ### Entry
@@ -148,6 +149,7 @@ Work is addressed to the size of a model and to the effort it reasons at. The si
 ```toml
 size = "xl"                  # of a directive she starts; "l" where no file says
 effort = "xhigh"             # "high" where no file says
+workflow = "talk"            # of a directive she starts; "talk" where no file says
 use = ["max", "copilot"]     # the subscriptions drones run on, in the order they are tried; all where no file says
 namer = "haiku"              # the API whose model names a directive she starts without a name; none where no file says
 
@@ -183,7 +185,7 @@ model = "anthropic.claude-haiku-5-5"
 key = "…"
 ```
 
-- A cube's `cube.toml` is read first. What that leaves open, `subscriptions.toml` in the Queen's config directory says, and what both leave open is built in. Each of the four settings is taken by itself, and `use` as a whole from the first file that has one.
+- A cube's `cube.toml` is read first. What that leaves open, `subscriptions.toml` in the Queen's config directory says, and what both leave open is built in. Each size and effort and the workflow is taken by itself, and `use` as a whole from the first file that has one.
 - Only the file in her config directory defines subscriptions. Where it defines none, there is one, `claude`: Claude Code on its own account. A subscription that no `use` names is defined and not used: in the file above, `work`. A `cube.toml` that defines one is an error, which says that the block goes into her config directory's file and that the cube names it with `use`.
 - `use` names subscriptions that are defined, each once, and at least one. Anything else is an error that names the file, and the name where there is one. The `cube.toml` of the cube for her work, say, holds `use = ["work"]`.
 - A directive names a size, or a model outright, and an effort. A body of a size comes from the first subscription the cube uses that has a model of the size and is not marked as exhausted. It starts with the subscription's config directory in the variable its harness reads: `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`.
@@ -200,6 +202,28 @@ key = "…"
 - Each hand over picks anew, so the next body of a directive comes from another subscription once its own is exhausted. A clone runs on what its drone runs on, with the config directory that drone was started with.
 - A drone hands work that is above it to a stronger body with `borg handover --size` or `--effort`, up to what the budget allows. Where the model was named, a size is the Queen's to give.
 
+### Workflow
+
+A workflow says how the drone of a directive that the Queen starts works with her. It is a file `NAME.md` in the `workflows` directory of her config directory, with a TOML header and a prose body, as an area has:
+
+```markdown
++++
+questions = "reply"
++++
+Talk the work through with the Queen before you build.
+
+- Read what her request touches first. Look things up yourself, and ask her only what you cannot find out.
+```
+
+- **Header:** `questions` says where the drone puts a question to her. With `reply` it asks in its reply in its terminal and ends its turn, and her inbox says that it waits for her words, as "Questions" describes. With `inbox`, which holds where the header says nothing, a question is an item of its own in her inbox. A key that is no setting is an error.
+- **Body:** what the drone is told, as it stands. It is a section of the brief of the drone of a directive she started, which says that it holds before the rest of the brief where the two differ. A drone that a drone asked for is not told it.
+- Two workflows are built in, and a file of the same name takes the place of one.
+  - `talk` has the drone talk the work through with her first: it reads what her request touches, gives its view and what it recommends, asks what is hers to decide, changes nothing until she tells it to start, and asks in its reply.
+  - `auto` has it go ahead without waiting for her word, and ask in her inbox.
+- A directive follows the first of: the workflow she names with `borg new --workflow`, the one its area's header names, the one the cube's `cube.toml` names, the one `subscriptions.toml` in her config directory names, and `talk`. The directives that `borg cube init` and `borg area add` start follow `auto`.
+- A workflow that is not there, or whose file cannot be read, starts no directive, and the refusal says where it was named.
+- The directive's header keeps the name. The file is read for each brief, so a change of it reaches a drone with its next brief. A directive whose workflow can no longer be read is briefed without one, as a directive is that names none: its drone asks in her inbox.
+
 ### Directive
 
 A directive is a directory, called by the day it was made and its name, with a number after it where that day has the name already. A child directive has its own directory and names its parent.
@@ -209,10 +233,10 @@ A directive is a directory, called by the day it was made and its name, with a n
   - A directive of the Queen's has the name she gives it with `--name`. Without one, where the cube has a namer, the vinculum sends her words to that API's model and makes a name of the first five words of its answer. It waits ten seconds for it.
   - A cube without a namer names the directive by the first five of her words. So does a namer that gives no name, and `borg new` then says why.
 
-- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, the machine its drones run on when it is not the Queen's (`host`), what its drones run on, workspace, the branch of its worktree and the directory that was taken from, grants, budget.
+- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, the machine its drones run on when it is not the Queen's (`host`), what its drones run on, workspace, the branch of its worktree and the directory that was taken from, the workflow of a directive she started, grants, budget.
   What its drones run on is a `size`, or a `model` that was named outright, with an `effort`, and the `harness` it is held to. `avoid` names the vendor a review's drones do not run on.
   The grant `commit` is the commit setting: with it the vinculum commits at once, without it the Queen checks first.
-  Parked is shown, not stored: an open directive is parked while a question or an approval of it waits in the inbox.
+  Parked is shown, not stored: an open directive is parked while a question or an approval of it waits in the inbox, or its drone waits for her words.
 - **`directive.md` body:** the Queen's words, verbatim, with times, appended as she says them.
 - **`record.md`:** decisions, the state of the work and open points, appended by the drones; the closing account at the end.
 
@@ -301,7 +325,7 @@ Otherwise they sit in a file under `harness/` in the cube's home, and the drone 
 Every body starts with the same one-line prompt: run `borg brief` and follow it.
 The session-start hook has by then told the body what borg is; without that, a body may take the brief for untrusted tool output and decline it.
 The brief is the vinculum's answer: what borg's words mean, how to use borg, one line per area, the directive's record, the assignment, and the shared-tree rules where they apply.
-It says that the Queen reads what reaches her inbox as Markdown, and to write that as the drone writes in its terminal, in short paragraphs, with a list where there are several things. The brief of a drone the Queen started adds that the first line of a question to her is its title there.
+It says that the Queen reads what reaches her inbox as Markdown, and to write that as the drone writes in its terminal, in short paragraphs, with a list where there are several things. The brief of a drone the Queen started adds that the first line of a question to her is its title there. It says where a question to her goes, by the `questions` of the directive's workflow, and holds the workflow's body as a section of its own.
 In a cube with areas, the brief of a drone the Queen started gives it the part of the one who plans and decides. It reads what the work touches, decides, and writes the plan into the record. It hands the building to other drones with requests whose text is that plan, parts that do not depend on each other at once, and a part that needs planning of its own to a drone at its own size and effort. It checks each report against the plan, and tells a drone whose build falls short what is missing with `borg ask`. What is quicker done than written as a plan it does itself.
 The same command serves a fresh body, a hand over and a drone after a compact.
 
@@ -335,6 +359,15 @@ The vinculum knows its own wake line, so anything else submitted in a drone's te
 - **To the Queen, as `queen`, or as `asker` from a directive she started:** the question becomes an inbox item and the command returns at once. Only a drone at the top asks her; a drone below asks its asker.
 
 A question that was handed to a drone and is still open is in the brief of the body that takes its directive over.
+
+A drone of a directive the Queen started that rests with nothing under way waits for her words, and an inbox item of the kind `turn` says so. That is how a question reaches her that a drone asks in its reply.
+
+- Nothing is under way when no mail waits for the drone, no drone works on an open request of its directive, no drone has yet to answer a question it asked, no step it asked for still runs, no setup runs in its worktree, and nothing else of the directive is in her inbox.
+  - A drone that got a question and rests has left it open.
+  - So has the drone of a request that rests without a report and with nothing under way of its own. The item then names the request and that drone.
+- The item comes at the end of the turn of the drone or of a drone of its requests, when she leaves a terminal, or with the vinculum's next check after the last thing under way has ended. While she is in the terminal of the drone or of a drone of its requests, none comes, and one that is there stays.
+- It goes when a prompt sets the drone or a drone of its open requests to work, and when the drone ends or its directive closes.
+- Her words as the answer to the item reach the drone as mail, as an answer to a question does.
 
 A body started for a question changes no files, answers with `borg reply`, and its tab closes.
 One that ends its turn without an answer is reminded once; after that the vinculum answers for it, so the asking drone is not left waiting.
@@ -389,8 +422,8 @@ Names are provisional.
 
 | For the Queen | |
 |---|---|
-| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`, on another machine with `--host` and `--dir`. `--dir` names where it starts, and `--cube-dir` asks for the cube's directory; "Workspaces" says where it starts otherwise. The drone runs on a model of `--size`, or on the `--model` that is named, at `--effort`, and `--harness` holds it to one harness; "Subscriptions" says what it runs on otherwise. `--name` names the directive; "Directive" says what names it otherwise |
-| `borg ls` | Directives as a tree, with their drones, waiting mail, inbox items and grants, and the areas. `--all` includes closed directives |
+| `borg new` | Start a directive with a drone, for an area with `--area`, in a worktree of its own with `--worktree`, with grants from `--grant`, on another machine with `--host` and `--dir`. `--dir` names where it starts, and `--cube-dir` asks for the cube's directory; "Workspaces" says where it starts otherwise. The drone runs on a model of `--size`, or on the `--model` that is named, at `--effort`, and `--harness` holds it to one harness; "Subscriptions" says what it runs on otherwise. `--name` names the directive; "Directive" says what names it otherwise. `--workflow` names the workflow it follows; "Workflow" says which it follows otherwise |
+| `borg ls` | Directives as a tree, with their drones, waiting mail, inbox items, grants and workflow, and the areas. `--all` includes closed directives |
 | `borg handover DIRECTIVE` | Give a directive a fresh body. `--replace` closes the terminal of a drone that still runs, and `--size` and `--effort` pick the body at another size or effort |
 | `borg budget DIRECTIVE` | Show a directive's budget, or change it with `--depth`, `--bodies`, `--size` and `--effort` |
 | `borg subscription` | The size and effort of a drone that names none, and the subscriptions the cube uses, in its order, with their models and their state. `borg subscription NAME exhausted` says that one's quota ran out, for good or `--for` a time, and `available` that it is back |
@@ -398,13 +431,13 @@ Names are provisional.
 | `borg record DIRECTIVE` | What happened in a directive, oldest first: what she and its asker said, the entries of its record, its inbox items and what became of each, and its drones, with why each one ended |
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
 | `borg inbox [N]` | What needs her in every cube, or item N in full, with its diff or draft. An item of another cube than the default one is named `CUBE:N`. `--all` includes closed items; `--cube` and `--json` keep to one cube. Each cube's vinculum is started for it |
-| `borg answer N…` | Her answer to item N, or `CUBE:N`: words for a question; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. Several items named before `accept` or `refuse` get that answer each, and one that cannot be answered does not keep the others from it. `--seen SEAL` accepts one approval only while it shows the draft with that seal |
+| `borg answer N…` | Her answer to item N, or `CUBE:N`: words for a question, and for a drone that waits for them; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. Several items named before `accept` or `refuse` get that answer each, and one that cannot be answered does not keep the others from it. `--seen SEAL` accepts one approval only while it shows the draft with that seal |
 | `borg close DIRECTIVE` | Close a directive and everything requested under it. `--no-teardown` removes its worktrees without the teardown commands of their areas |
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
 | `borg watch` | The stream of changes |
 | `borg area add [DIR]` | Start a drone in a directory that proposes an area for it |
-| `borg setup` | What the machine has for drones, and whether the harnesses are signed in. It writes `subscriptions.toml` in her config directory where there is none, and checks it and the subscriptions her cubes use where there is one. With no cube yet, it asks whether to make one |
+| `borg setup` | What the machine has for drones, and whether the harnesses are signed in. It writes `subscriptions.toml` in her config directory where there is none, and the workflows that are built in where there is no `workflows` directory, and checks the file, the workflows and the subscriptions her cubes use. With no cube yet, it asks whether to make one |
 | `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube init` makes a cube for the current directory, with the subscriptions it uses, and starts a drone that helps set it up. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away |
 | `borg link` | The far end of a link. The vinculum starts it on another machine |
 
@@ -463,13 +496,13 @@ Two limits can be made real without isolation, each optional: a read-only accoun
 - Her words reach `borg answer` and `borg new` on standard input, so none of them is taken for a verdict or an option.
 - **Overview buffer:** directives with their drones (status, area, model) and the machine of those that are on another one, and the areas. From here she jumps into a terminal, starts a directive, or closes one as `borg close` does, with `--no-teardown` under a prefix argument; the close key works on a directive in the inbox too.
 - **Record buffer:** what `borg record --json` prints of one directive, an entry to a section, with its words and its record as Markdown. A key in the inbox and the overview opens it for the directive at point, and the jump to a drone does where the directive has no drone. It is read again on each change while a window shows it, and its close key closes the directive.
-- **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question or a step to approve that arrives after the inbox was first read.
+- **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question, a step to approve or a drone that waits for her words, that arrives after the inbox was first read.
 - **The jump to a drone** goes by the Rex session and block that `borg ls --json` and `borg new --json` print. `borg-show-block-function` shows the terminal; by default rexel does, and attaches to the session first when Emacs is not attached to it. For a drone on another machine rexel connects to the Rex server it knows by the machine's name.
 - **Starting a directive:** `borg-new` is a transient with the options of `borg new`; with a machine named, the directory is read as text. Her words are written in a buffer of their own, in `markdown-ts-mode` where Emacs has that mode and its grammars, and in `text-mode` elsewhere. The drone's terminal is shown once it has started.
   - Called from a project of an area of the default cube, the menu starts with that project and area.
   - Elsewhere it starts empty when that cube has a directory, and the directive starts there. For a cube without one it starts with the current project or directory.
   - With a prefix argument it asks for the cube's directory, wherever she is.
-  - The menu's heading over size, effort, harness and model says what a directive runs on that names none of them, from the `start` of the cube's listing. Sizes, efforts and harnesses are completed.
+  - The menu's heading over size, effort, harness and model says what a directive runs on that names none of them, from the `start` of the cube's listing. Sizes, efforts, harnesses and workflows are completed.
 - **An area for a directory:** `borg-area-add` reads a directory, the current project unless she names another, and calls `borg area add` for it. With a prefix argument it reads the cube as well.
 - **Presence:** `borg-presence-mode` tells the vinculum which drone's terminal is selected: on each change of window, buffer or focus, and every 30 seconds while it stays the same. After five minutes without input she counts as away.
 - A draft is approved or refused with a comment, never edited in place.
@@ -600,6 +633,7 @@ Several cubes side by side, shown together in the inbox.
 - **Isolation:** a sandbox, a separate user account, or a machine without credentials, for drones that read outside content.
 - **Standing directives.**
 - **Web and mobile clients.**
+- **Gates of a workflow:** building that is held back until the Queen accepts the plan, and lasting steps that are held back until the reviews a workflow names have reported.
 
 ## Open
 
@@ -639,6 +673,14 @@ Several cubes side by side, shown together in the inbox.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.
 - A directive the Queen started closes only on her word. A drone is told to have what it built reviewed before it reports. Nothing checks that it did.
 - A drone is told to enter what it learned before it reports. Nothing checks that it did.
+- A workflow tells a drone to wait for the Queen's word before it builds. Nothing refuses a request or a lasting step before she gave it.
+- A directive keeps the workflow it started with.
+- A file that `borg setup` wrote for a workflow that is built in says what borg said when it was written.
+- A drone rests, for the item that says it waits for the Queen's words, after the hook at the end of a turn. Claude Code runs none when she interrupts a turn, and the drone then counts as working until its next turn ends.
+- A drone that has work of its harness running in the background, such as a subagent or a command, rests at the end of its turn though it goes on by itself. The item that says a drone waits for the Queen's words then comes for the drone of the directive she started that it works under.
+- The item that says a drone waits for the Queen's words can come for a moment while mail is on its way to the drone, after her answer to another item of its directive and after the report of a request; the wake for the mail takes it away. It can also come while she hands a request over with `borg handover --replace`, between the end of its drone and the start of the fresh one, whose first prompt takes it away.
+- With `borg-presence-mode` off, the vinculum does not know that she is in a drone's terminal, and its item comes at the end of each turn of a conversation with it.
+- What a drone says in its terminal is in its harness's transcript alone. The record holds the Queen's side of a conversation, and a fresh body reads of the drone's side what it noted.
 - Work that is to be thrown away is removed by hand, with git, before `borg close` goes through.
 - A pull request is opened in the repository the branch's remote names, not in the one it was forked from.
 - `borg ls` reads every directive, closed ones too.
@@ -647,7 +689,7 @@ Several cubes side by side, shown together in the inbox.
 - The staleness check compares with the main checkout of the file's repository. An entry checked in a worktree shows as unverified until its branch lands there.
 - An area's `ssh = false` and `github = false` cover the agent and the token. An SSH key that needs no agent, and git's own credential helper, still work.
 - Named identities for an area's drones, such as a deploy key of their own.
-- An area's reach, machine, harness, model, worktree directory and cap are the Queen's to write in `area.md`. A drone proposes the rest.
+- An area's reach, machine, harness, model, workflow, worktree directory and cap are the Queen's to write in `area.md`. A drone proposes the rest.
 - An accepted change to an area writes its header anew, so comments in the header are lost.
 - A drone at work learns of a new or changed area with its next brief.
 - In Emacs the area of a new directive is looked up among the default cube's areas, also when another cube is chosen in the menu.

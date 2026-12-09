@@ -26,7 +26,8 @@ type At struct {
 
 // Subscriptions says what a cube's drones run on: the size and effort of a
 // drone for which none is named, and the subscriptions whose models they
-// run on. It is read from cube.toml in the cube's home, then, for what
+// run on. It also names the workflow of a directive for which none is
+// named. It is read from cube.toml in the cube's home, then, for what
 // that leaves open, from subscriptions.toml in borg's config directory, and
 // last from what is built in. `borg setup` writes subscriptions.toml and
 // `borg cube init` the use of a cube's cube.toml, and the Queen changes
@@ -53,6 +54,9 @@ type Subscriptions struct {
 	// starts without a name: nil where the file does not say, and empty
 	// for none, which leaves the name to the directive's first words.
 	Namer *string `toml:"namer"`
+	// Workflow names the workflow of a directive the Queen starts for
+	// which she names none, and whose area names none.
+	Workflow string `toml:"workflow"`
 	// APIs holds the APIs that are defined.
 	APIs []API `toml:"api"`
 }
@@ -134,7 +138,7 @@ func OwnAccount(harness, vendor string) (Subscription, bool) {
 func builtIn() Subscriptions {
 	own, _ := OwnAccount("claude", "")
 	own.Name = "claude"
-	return Subscriptions{Size: "l", Effort: "high", Request: At{Size: "l", Effort: "high"}, List: []Subscription{own}}
+	return Subscriptions{Size: "l", Effort: "high", Request: At{Size: "l", Effort: "high"}, Workflow: WorkflowTalk, List: []Subscription{own}}
 }
 
 // Subscriptions reads what the cube's drones run on. shared is the file in
@@ -263,6 +267,7 @@ func (s *Subscriptions) verify(path string, meta toml.MetaData) error {
 func (s *Subscriptions) fill(from Subscriptions) {
 	for into, value := range map[*string]string{
 		&s.Size: from.Size, &s.Effort: from.Effort, &s.Request.Size: from.Request.Size, &s.Request.Effort: from.Request.Effort,
+		&s.Workflow: from.Workflow,
 	} {
 		if *into == "" {
 			*into = value
@@ -291,6 +296,9 @@ func (s *Subscriptions) check() error {
 		if at.Effort != "" && !slices.Contains(harness.Efforts, at.Effort) {
 			return fmt.Errorf("the effort%s, %q, is not one of %s", what, at.Effort, strings.Join(harness.Efforts, ", "))
 		}
+	}
+	if s.Workflow != "" && Slug(s.Workflow) != s.Workflow {
+		return fmt.Errorf("the workflow name %q is not lower-case words joined by hyphens", s.Workflow)
 	}
 	if s.Use != nil && len(s.Use) == 0 {
 		return errors.New("use names no subscription: name those drones run on, or leave use out for all of them")

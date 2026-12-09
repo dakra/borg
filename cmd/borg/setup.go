@@ -92,7 +92,10 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	c, err := connect(plan.name, queenWait)
 	if err == nil {
 		var started api.Started
-		req := api.NewRequest{Name: "set-up", Words: cubeGuide(plan.name, plan.dir), CubeDir: true, Harness: *guideHarness, Model: *model}
+		req := api.NewRequest{
+			Name: "set-up", Words: cubeGuide(plan.name, plan.dir), CubeDir: true, Harness: *guideHarness, Model: *model,
+			Workflow: home.WorkflowAuto,
+		}
 		if err = c.call(context.Background(), "POST", "/v1/new", req, &started); err == nil {
 			where := "the Rex session borg-" + plan.name
 			if os.Getenv("REX_BLOCK") != "" {
@@ -325,7 +328,7 @@ func namesOf(answer string, names []string) ([]string, error) {
 func cubeLines(use []string, subs home.Subscriptions, sharedPath string) string {
 	var b strings.Builder
 	shared := tilde(sharedPath)
-	fmt.Fprintf(&b, `# What this cube's drones run on. Of size, effort, use, namer and
+	fmt.Fprintf(&b, `# What this cube's drones run on. Of size, effort, workflow, use, namer and
 # [request], what this file leaves out, %s
 # says, and only that file defines accounts and APIs. A line commented out
 # shows a value the setting can take. Every line after one in [ ] belongs to
@@ -337,9 +340,15 @@ func cubeLines(use []string, subs home.Subscriptions, sharedPath string) string 
 # size = %q
 # effort = %q
 
+# How the drone of a directive you start works with you, where neither you
+# nor its area names it: %s, or a file NAME.md of yours in
+# %s.
+# workflow = %q
+
 # The accounts this cube uses, in the order they are tried; without it,
 # those that %s uses.
-`, shared, strings.Join(home.Sizes, ", "), strings.Join(harness.Efforts, ", "), subs.Size, subs.Effort, shared)
+`, shared, strings.Join(home.Sizes, ", "), strings.Join(harness.Efforts, ", "), subs.Size, subs.Effort,
+		builtInWorkflows(), tilde(filepath.Join(filepath.Dir(sharedPath), home.WorkflowsDir)), subs.Workflow, shared)
 	line := "use = [" + quoted(use) + "]\n"
 	if slices.Equal(use, names(subs.List)) {
 		line = "# " + line
@@ -365,6 +374,9 @@ func cubeLines(use []string, subs home.Subscriptions, sharedPath string) string 
 	}
 	return b.String()
 }
+
+// builtInWorkflows names the workflows that are built in.
+func builtInWorkflows() string { return home.WorkflowTalk + " or " + home.WorkflowAuto }
 
 // quoted returns names as the items of a TOML array.
 func quoted(names []string) string {
@@ -445,7 +457,7 @@ func areaAdd(e *env, args []string) error {
 	}
 	req := api.NewRequest{
 		Name: strings.TrimRight("area-"+home.Slug(filepath.Base(dir)), "-"), Words: areaGuide(dir), Dir: dir,
-		Harness: *runsIn, Model: *model, Size: *size, Effort: *effort,
+		Harness: *runsIn, Model: *model, Size: *size, Effort: *effort, Workflow: home.WorkflowAuto,
 	}
 	var started api.Started
 	if err := c.call(context.Background(), "POST", "/v1/new", req, &started); err != nil {

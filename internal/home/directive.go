@@ -68,6 +68,9 @@ type Directive struct {
 	// Avoid is the vendor a directive's drones do not run on: that of the
 	// drone whose work they review.
 	Avoid string `toml:"avoid,omitempty"`
+	// Workflow names the workflow of a directive the Queen started; empty
+	// for none.
+	Workflow string `toml:"workflow,omitempty"`
 	// Grants are the lasting actions the vinculum performs without asking
 	// the Queen, for a directive she started and all requested under it:
 	// commit, land, push, pr, or run: and one exact command line.
@@ -90,6 +93,9 @@ func splitHeader(content string) (header, body string, err error) {
 	rest, ok := strings.CutPrefix(content, fence+"\n")
 	if !ok {
 		return "", "", errors.New("no +++ header")
+	}
+	if body, ok := strings.CutPrefix(rest, fence+"\n"); ok {
+		return "", body, nil
 	}
 	header, body, ok = strings.Cut(rest, "\n"+fence+"\n")
 	if !ok {

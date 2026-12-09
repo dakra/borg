@@ -146,7 +146,9 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 
 	grant, ok := s.granted(drone, d, top, a)
 	if ok {
+		s.step(d.ID, 1)
 		outcome, err, pending := s.performThen(a, s.AskWait, func(outcome string, err error, late bool) {
+			defer s.step(d.ID, -1)
 			s.recordAction(d.ID, drone.Designation, title, "Performed under the grant "+grant+".", outcome, err)
 			if late {
 				s.tell(d.ID, 0, "What you asked for under a grant has ended: "+title+".\n\n"+outcomeText(outcome, err))

@@ -82,6 +82,18 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		req.Size = cmp.Or(req.Size, subs.Size)
 	}
 	req.Effort = cmp.Or(req.Effort, subs.Effort)
+	// The workflow is the one she names, else the area's, else the cube's.
+	named := ""
+	switch {
+	case req.Workflow != "":
+	case area.Workflow != "":
+		req.Workflow, named = area.Workflow, "the header of the area "+area.Name+": "
+	default:
+		req.Workflow, named = subs.Workflow, "the cube's "+home.CubeFile+" or "+home.SubscriptionsFile+": "
+	}
+	if _, err := home.ReadWorkflow(s.workflows(), req.Workflow); err != nil {
+		return api.Started{}, errorf(http.StatusBadRequest, "%s%v", named, err)
+	}
 	runs, err := s.runFor(home.Directive{Harness: req.Harness, Model: req.Model, Size: req.Size, Effort: req.Effort})
 	if err != nil {
 		return api.Started{}, err
@@ -118,18 +130,19 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
 	d, err := s.Home.CreateDirective(home.Directive{
-		Name:    name,
-		State:   home.StateOpen,
-		Asker:   home.AskerQueen,
-		Area:    req.Area,
-		Dir:     req.Dir,
-		Host:    req.Host,
-		Harness: req.Harness,
-		Model:   req.Model,
-		Size:    req.Size,
-		Effort:  req.Effort,
-		Grants:  granted,
-		Created: s.now(),
+		Name:     name,
+		State:    home.StateOpen,
+		Asker:    home.AskerQueen,
+		Area:     req.Area,
+		Dir:      req.Dir,
+		Host:     req.Host,
+		Harness:  req.Harness,
+		Model:    req.Model,
+		Size:     req.Size,
+		Effort:   req.Effort,
+		Workflow: req.Workflow,
+		Grants:   granted,
+		Created:  s.now(),
 	}, words)
 	if err != nil {
 		return api.Started{}, err
@@ -502,7 +515,7 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	}
 	s.publish("drone.ended", d.Directive, d.Designation, why)
 	s.logf("%s ended: %s", d.Designation, why)
-	s.drop(d.Directive, d.Designation, "the drone has ended", store.ItemBlocked)
+	s.drop(d.Directive, d.Designation, "the drone has ended", store.ItemBlocked, store.ItemTurn)
 	return true
 }
 
@@ -822,6 +835,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 	if err := s.reconcile(ctx); err != nil {
 		s.logf("reconcile: %v", err)
 	}
+	out.Workflows, _ = home.Workflows(s.workflows())
 	areas, err := s.Home.Areas()
 	if err != nil {
 		return out, err
@@ -856,7 +870,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 			entry := api.Directive{
 				ID: d.ID, Name: d.Name, State: d.State, Asker: d.Asker, Parent: d.Parent, Depth: depth,
 				Area: d.Area, Size: d.Size, Effort: d.Effort, Workspace: d.Workspace, Branch: d.Branch, Dir: d.Dir, Host: d.Host, Created: d.Created,
-				Grants: d.Grants, Drones: []api.Drone{},
+				Grants: d.Grants, Workflow: d.Workflow, Drones: []api.Drone{},
 			}
 			if waiting, err := s.Store.Waiting(d.ID); err == nil {
 				entry.Waiting = len(waiting)
