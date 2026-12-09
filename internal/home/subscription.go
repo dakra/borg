@@ -26,13 +26,12 @@ type At struct {
 
 // Subscriptions says what a cube's drones run on: the size and effort of a
 // drone for which none is named, and the subscriptions whose models they
-// run on. It is read from subscriptions.toml in the cube's home, then, for
-// what that file leaves open, from the file of that name in borg's config
-// directory, and last from what is built in. `borg setup` writes the file
-// in the config directory and `borg cube init` a cube's, and the Queen
-// changes both by hand. Only the file in the config directory defines
-// subscriptions and APIs: it is the catalogue, and a cube names those it
-// uses.
+// run on. It is read from cube.toml in the cube's home, then, for what
+// that leaves open, from subscriptions.toml in borg's config directory, and
+// last from what is built in. `borg setup` writes subscriptions.toml and
+// `borg cube init` the use of a cube's cube.toml, and the Queen changes
+// both by hand. Only subscriptions.toml defines subscriptions and APIs: it
+// is the catalogue, and a cube names those it uses.
 type Subscriptions struct {
 	// Size and Effort are those of a directive the Queen starts.
 	Size   string `toml:"size"`
@@ -88,8 +87,7 @@ type Subscription struct {
 	Models map[string]string `toml:"models"`
 }
 
-// SubscriptionsFile is the name of the file, in a cube's home and in borg's
-// config directory.
+// SubscriptionsFile is the name of the file in borg's config directory.
 const SubscriptionsFile = "subscriptions.toml"
 
 // vendors names the vendor of the harnesses that run one vendor's models
@@ -142,17 +140,17 @@ func builtIn() Subscriptions {
 // Subscriptions reads what the cube's drones run on. shared is the file in
 // borg's config directory; empty for none.
 func (h *Home) Subscriptions(shared string) (Subscriptions, error) {
-	return ReadSubscriptions(h.Path(SubscriptionsFile), shared)
+	return ReadSubscriptions(h.Path(CubeFile), shared)
 }
 
-// ReadSubscriptions reads what drones run on from a cube's file, then from
-// the shared one, then from what is built in. The subscriptions are those
-// that the shared file defines, else the built-in one, and of them those
-// that the first file with a use names. The APIs are those that the shared
-// file defines, and the namer is the one that the first file with a namer
-// names.
+// ReadSubscriptions reads what drones run on from a cube's cube.toml, then
+// from the shared subscriptions.toml, then from what is built in. The
+// subscriptions are those that the shared file defines, else the built-in
+// one, and of them those that the first file with a use names. The APIs are
+// those that the shared file defines, and the namer is the one that the
+// first file with a namer names.
 func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
-	s, meta, err := decode(cube)
+	s, meta, err := decode(cube, true)
 	if err != nil {
 		return s, err
 	}
@@ -204,31 +202,49 @@ func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 // open is empty. A file that does not exist, or whose path is empty, leaves
 // everything open.
 func ReadSubscriptionsFile(path string) (Subscriptions, error) {
-	s, meta, err := decode(path)
+	s, meta, err := decode(path, false)
 	if err != nil {
 		return s, err
 	}
 	return s, s.verify(path, meta)
 }
 
-// decode reads one file without looking at what it says.
-func decode(path string) (Subscriptions, toml.MetaData, error) {
-	var s Subscriptions
+// ReadCubeSubscriptions reads what a cube's cube.toml says about what its
+// drones run on, as it is written.
+func ReadCubeSubscriptions(path string) (Subscriptions, error) {
+	s, meta, err := decode(path, true)
+	if err != nil {
+		return s, err
+	}
+	return s, s.verify(path, meta)
+}
+
+// decode reads one file without looking at what it says. In a cube's
+// cube.toml, the settings of the cube itself are known as well.
+func decode(path string, cube bool) (Subscriptions, toml.MetaData, error) {
+	var file struct {
+		Cube
+		Subscriptions
+	}
 	if path == "" {
-		return s, toml.MetaData{}, nil
+		return file.Subscriptions, toml.MetaData{}, nil
 	}
 	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, toml.MetaData{}, nil
+		return file.Subscriptions, toml.MetaData{}, nil
 	}
 	if err != nil {
-		return s, toml.MetaData{}, err
+		return file.Subscriptions, toml.MetaData{}, err
 	}
-	meta, err := toml.Decode(string(content), &s)
+	var into any = &file.Subscriptions
+	if cube {
+		into = &file
+	}
+	meta, err := toml.Decode(string(content), into)
 	if err != nil {
-		return s, meta, fmt.Errorf("%s: %w", path, err)
+		return file.Subscriptions, meta, fmt.Errorf("%s: %w", path, err)
 	}
-	return s, meta, nil
+	return file.Subscriptions, meta, nil
 }
 
 // verify reports what is wrong with a file that decode read, and completes

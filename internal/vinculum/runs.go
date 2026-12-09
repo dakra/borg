@@ -348,7 +348,7 @@ func (s *Server) outOfBodies(asker store.Drone, none *noBody, what string) error
 			Kind: store.ItemQuestion, Directive: asker.Directive, Drone: asker.Designation, Title: title, Outside: asker.Outside,
 			Body: fmt.Sprintf("%s asked for %s, and found %v.\n\n"+
 				"With `borg subscription NAME available` this closes, and the drone is told to ask again. "+
-				"Or answer here, such as with what to use instead, or after a change to subscriptions.toml: your answer reaches the drone as mail.",
+				"Or answer here, such as with what to use instead, or after a change to subscriptions.toml or cube.toml: your answer reaches the drone as mail.",
 				asker.Designation, what, none),
 		})
 		if err != nil {

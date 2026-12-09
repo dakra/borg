@@ -86,7 +86,7 @@ func cmdVinculum(e *env, args []string) error {
 }
 
 // sharedSubscriptions returns the subscriptions.toml of borg's config
-// directory, which says what a cube's own file leaves open.
+// directory, which says what a cube's cube.toml leaves open.
 func sharedSubscriptions() string {
 	dir, err := cubes.Dir()
 	if err != nil {

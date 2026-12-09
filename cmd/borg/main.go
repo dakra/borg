@@ -35,12 +35,12 @@ For the Queen:
                                subscription that has one, or on the model that
                                is named, at the effort, of low, medium, high,
                                xhigh and max. --harness names the harness. What
-                               you leave out, subscriptions.toml says. With
-                               --host it runs on another machine, named as Rex
-                               names it, and DIR is a directory there. Without
-                               NAME the directive is named by the model of the
-                               cube's namer, and by its first words where
-                               subscriptions.toml names none
+                               you leave out, the cube's cube.toml says, else
+                               subscriptions.toml. With --host it runs on
+                               another machine, named as Rex names it, and DIR
+                               is a directory there. Without NAME the directive
+                               is named by the model of the cube's namer, and
+                               by its first words where there is none
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in

@@ -124,11 +124,11 @@ func TestCubeInit(t *testing.T) {
 	if out := w.must(w.queen("ls", "--cube", "on-codex")); !strings.Contains(out, "codex/gpt-6.2-sol xhigh (l, plus)") {
 		t.Errorf("the drone that helps runs on:\n%s", out)
 	}
-	// The cube's file names the subscriptions it uses: commented out where
-	// they are those of the shared file, which the cube then follows.
-	if got, want := read(filepath.Join(data, "borg", "on-codex", "subscriptions.toml")), "# This cube uses the accounts that "+tilde(shared)+" names.\n"+
-		"# For a list of its own, in the order they are tried:\n# use = [\"plus\", \"max\"]\n"; got != want {
-		t.Errorf("the cube's subscriptions.toml is:\n%s\nwant:\n%s", got, want)
+	// The cube's cube.toml names the subscriptions it uses: commented out
+	// where they are those of the shared file, which the cube then follows.
+	if got, want := read(filepath.Join(data, "borg", "on-codex", "cube.toml")), "\n\n# This cube uses the accounts that "+tilde(shared)+" names.\n"+
+		"# For a list of its own, in the order they are tried:\n# use = [\"plus\", \"max\"]\n"; !strings.HasPrefix(got, "name = \"on-codex\"\ndir = ") || !strings.HasSuffix(got, want) {
+		t.Errorf("the cube's cube.toml is:\n%s\nwant it to end in:\n%s", got, want)
 	}
 	// The drone that helps runs on the first one the cube uses.
 	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-max", "--use", "max"); err == nil || !strings.Contains(out, "runs in claude, which is not on your PATH") {
@@ -137,9 +137,9 @@ func TestCubeInit(t *testing.T) {
 	if out, err := in(work, onPath(w.env, other), "cube", "init", "on-max", "--use", "max", "--no-guide"); err != nil {
 		t.Errorf("with a subscription of its own: %v\n%s", err, out)
 	}
-	if got, want := read(filepath.Join(data, "borg", "on-max", "subscriptions.toml")), "# The accounts of "+tilde(shared)+
-		" that this cube uses, in the order they are tried.\nuse = [\"max\"]\n"; got != want {
-		t.Errorf("the cube's subscriptions.toml is:\n%s\nwant:\n%s", got, want)
+	if got, want := read(filepath.Join(data, "borg", "on-max", "cube.toml")), "\n\n# The accounts of "+tilde(shared)+
+		" that this cube uses, in the order they are tried.\nuse = [\"max\"]\n"; !strings.HasSuffix(got, want) {
+		t.Errorf("the cube's cube.toml is:\n%s\nwant it to end in:\n%s", got, want)
 	}
 	if out := w.must(w.queen("subscription", "--cube", "on-max")); !strings.HasPrefix(out, "a directive of yours") || !strings.Contains(out, "\nmax  claude") || strings.Contains(out, "plus") {
 		t.Errorf("borg subscription of the cube printed:\n%s", out)

@@ -20,7 +20,7 @@ func TestSubscriptions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	own := filepath.Join(dir, SubscriptionsFile)
+	own := filepath.Join(dir, CubeFile)
 
 	// Without a file, what is built in holds: Claude Code's own account,
 	// with a model for every size.
@@ -108,8 +108,8 @@ models = { s = "qwen" }
 		t.Errorf("with the shared file's subscriptions a drone runs at %+v", s)
 	}
 
-	// What the cube's file leaves open, the shared one says, each setting
-	// by itself.
+	// What the cube's cube.toml leaves open, the shared file says, each
+	// setting by itself. The cube's own settings stand beside them.
 	write(shared, `
 size = "xl"
 effort = "xhigh"
@@ -122,7 +122,7 @@ harness = "codex"
 name = "max"
 harness = "claude"
 `)
-	write(own, "effort = \"low\"\n[request]\nsize = \"s\"\n")
+	write(own, "name = \"test\"\ndir = \"~/work\"\neffort = \"low\"\n\n[request]\nsize = \"s\"\n\n[budget]\ndepth = 3\n")
 	if s, err = h.Subscriptions(shared); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ harness = "claude"
 		t.Errorf("the cube's file over the shared one gives %+v", s)
 	}
 	// One file by itself is read as it is written.
-	if s, err := ReadSubscriptionsFile(own); err != nil || s.Size != "" || s.Effort != "low" || s.Request != (At{Size: "s"}) || len(s.List) != 0 || s.Use != nil {
+	if s, err := ReadCubeSubscriptions(own); err != nil || s.Size != "" || s.Effort != "low" || s.Request != (At{Size: "s"}) || len(s.List) != 0 || s.Use != nil {
 		t.Errorf("the cube's file by itself is %+v, %v", s, err)
 	}
 	if s, err := ReadSubscriptionsFile(shared); err != nil || len(s.List) != 2 || s.List[0].Models["l"] != "gpt-6.2-sol" {
@@ -172,6 +172,10 @@ harness = "claude"
 		err.Error() != own+": the block of the subscription work belongs in "+shared+`, and a cube names the subscriptions it uses with use = ["work"]` {
 		t.Errorf("a cube's file with a subscription gives %v", err)
 	}
+	write(own, "name = \"test\"\ndefault = \"l\"\n")
+	if _, err := h.Subscriptions(shared); err == nil || err.Error() != own+`: "default" is not a setting` {
+		t.Errorf("a cube's file with a setting that is none gives %v", err)
+	}
 	write(own, "use = [\"claude\", \"nope\"]\n")
 	if _, err := h.Subscriptions(shared); err == nil || err.Error() != own+": use names nope, and "+shared+" defines no subscription of that name" {
 		t.Errorf("a cube's use of a subscription that is not defined gives %v", err)
@@ -202,6 +206,7 @@ harness = "claude"
 		`the size of a request, "huge", is not one of`:                                    "[request]\nsize = \"huge\"",
 		`the effort of a request, "huge", is not one of`:                                  "[request]\neffort = \"huge\"",
 		`"default" is not a setting`:                                                      "default = \"l\"",
+		`"name" is not a setting`:                                                         "name = \"test\"",
 		`"subscription.model" is not a setting`:                                           "[[subscription]]\nname = \"a\"\nharness = \"claude\"\nmodel = \"x\"",
 		"use names no subscription: name those drones run on, or leave use out":           "use = []",
 		"use names a twice":                                                               "use = [\"a\", \"b\", \"a\"]",
@@ -221,7 +226,7 @@ func TestTheNamerIsTheAPITheFirstFileNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared := filepath.Join(t.TempDir(), SubscriptionsFile)
-	own := filepath.Join(dir, SubscriptionsFile)
+	own := filepath.Join(dir, CubeFile)
 	write := func(path, content string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

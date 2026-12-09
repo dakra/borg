@@ -45,10 +45,10 @@ func (c *cube) subscriptions(content string) {
 	}
 }
 
-// uses writes the cube's own subscriptions.toml.
+// uses writes what the cube's cube.toml says about what its drones run on.
 func (c *cube) uses(content string) {
 	c.t.Helper()
-	if err := os.WriteFile(filepath.Join(c.dir, home.SubscriptionsFile), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(c.dir, home.CubeFile), []byte("name = \"test\"\n"+content), 0o644); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -701,7 +701,7 @@ vendor = "openai"
 	}
 
 	// What the cube's file cannot say stops every start.
-	own := filepath.Join(c.dir, home.SubscriptionsFile)
+	own := filepath.Join(c.dir, home.CubeFile)
 	for content, want := range map[string]string{
 		"use = [\"work\", \"nope\"]\n": own + ": use names nope, and " + c.shared + " defines no subscription of that name",
 		"[[subscription]]\nname = \"mine\"\nharness = \"claude\"\n": own + ": the block of the subscription mine belongs in " + c.shared +

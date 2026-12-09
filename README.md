@@ -56,7 +56,7 @@ borg cube init
 - the directory for the cube's records, its home, which borg keeps: `~/.local/share/borg/src`;
 - the accounts its drones run on, in the order they are tried: those that `~/.config/borg/subscriptions.toml` uses.
 
-It writes the answer to the last into `subscriptions.toml` in the cube's home, as a line `use = [...]`. Where it is the default, the line is commented out, and the cube follows `~/.config/borg/subscriptions.toml` as you change it.
+It writes the answer to the last into `cube.toml` in the cube's home, as a line `use = [...]`. Where it is the default, the line is commented out, and the cube follows `~/.config/borg/subscriptions.toml` as you change it.
 
 It makes the cube and starts a drone in that directory which helps you set it up: it looks at what is there, asks which projects become areas, and proposes them. Its terminal opens as a tab in the Rex session you are in, or in the session `borg-src` when you are in none.
 
@@ -147,7 +147,7 @@ borg new --harness codex "…"            # Codex, at the size and effort of any
 borg new --model sonnet "…"             # one model, by its name
 ```
 
-A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. A `subscriptions.toml` says otherwise, and defines your accounts. `borg setup` writes the one in `~/.config/borg`, and you change it by hand:
+A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. `~/.config/borg/subscriptions.toml` says otherwise, and defines your accounts. `borg setup` writes it, and you change it by hand:
 
 ```toml
 size = "xl"                   # a directive you start
@@ -169,7 +169,16 @@ config = "~/.claude-work"     # Claude Code's config directory for this account
 models = { xl = "opus" }      # this account's largest model
 ```
 
-Borg reads the file in the cube's home, and for what that one leaves open the file in `~/.config/borg`. Your accounts are defined in `~/.config/borg/subscriptions.toml` only, and an account that `use` leaves out is defined and not used, like `work` above. A cube that spends other accounts names them in its own file, `use = ["work"]`, which `borg cube init` writes. Both files are read anew for each drone. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
+Your accounts are defined in `~/.config/borg/subscriptions.toml` only, and an account that `use` leaves out is defined and not used, like `work` above. A cube's `cube.toml`, in its home, can hold the other settings of that file for the cube, and borg takes what it leaves open from `~/.config/borg/subscriptions.toml`. A cube that spends other accounts names them there with `use`, which `borg cube init` writes:
+
+```toml
+name = "work"
+dir = "/Users/me/work"
+use = ["work", "max"]         # the accounts of this cube, in the order they are tried
+effort = "high"
+```
+
+These settings stand above the file's first `[...]` line: below `[budget]`, `effort` would be read as the budget's. Both files are read anew for each drone. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
 
 ### Names
 
@@ -194,7 +203,7 @@ model = "qwen3-coder"
 - `namer` stands at the top of the file, with `size` and `use`: below the line of a block it would be read as part of that block.
 - The `url` is an endpoint that takes the requests of Anthropic's Messages API. Amazon Bedrock has one, `https://bedrock-mantle.REGION.api.aws/anthropic/v1/messages`, which takes a Bedrock API key as the `key`.
 - The file holds your keys: keep it readable by you alone, with `chmod 600`. `borg setup` writes a new one that way.
-- A cube's own file names a namer and holds no key: `namer = "local"`, or `namer = ""` for none.
+- A cube's `cube.toml` names a namer and holds no key: `namer = "local"`, or `namer = ""` for none.
 - Your words are sent to that API. When it gives no name within ten seconds, the directive starts under its first words, and `borg new` says why.
 
 A drone asks for no larger a model and no higher an effort than those of the directive you started, unless you allow it:

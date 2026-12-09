@@ -11,16 +11,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/BurntSushi/toml"
 )
 
-const (
-	cubeFile  = "cube.toml"
-	gitignore = "state.db*\nvinculum.*\n.tmp-*\n"
-)
+// CubeFile is the cube's settings in its home: the cube itself, and what
+// its drones run on.
+const CubeFile = "cube.toml"
+
+const gitignore = "state.db*\nvinculum.*\n.tmp-*\n"
 
 // Home is one cube's directory.
 type Home struct {
@@ -29,7 +31,8 @@ type Home struct {
 	mu sync.Mutex // serialises writes and their commits
 }
 
-// Cube is the content of cube.toml.
+// Cube is what cube.toml says about the cube itself. What it says about
+// what the cube's drones run on, Subscriptions reads.
 type Cube struct {
 	Name string `toml:"name"`
 	// Dir is the directory a directive of the Queen's starts in when she
@@ -94,7 +97,7 @@ func Create(dir, name string) (*Home, error) {
 	if err := toml.NewEncoder(&buf).Encode(Cube{Name: name}); err != nil {
 		return nil, err
 	}
-	if err := h.write(cubeFile, buf.String()); err != nil {
+	if err := h.write(CubeFile, buf.String()); err != nil {
 		return nil, err
 	}
 	if err := h.write(".gitignore", gitignore); err != nil {
@@ -111,7 +114,7 @@ func Create(dir, name string) (*Home, error) {
 
 // Open returns the cube home at dir.
 func Open(dir string) (*Home, error) {
-	if _, err := os.Stat(filepath.Join(dir, cubeFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, CubeFile)); err != nil {
 		return nil, fmt.Errorf("%s is not a cube home: %w", dir, err)
 	}
 	return &Home{Dir: dir}, nil
@@ -120,7 +123,7 @@ func Open(dir string) (*Home, error) {
 // Cube reads cube.toml.
 func (h *Home) Cube() (Cube, error) {
 	var c Cube
-	_, err := toml.DecodeFile(filepath.Join(h.Dir, cubeFile), &c)
+	_, err := toml.DecodeFile(filepath.Join(h.Dir, CubeFile), &c)
 	return c, err
 }
 
@@ -133,33 +136,88 @@ func (c Cube) StartDir() (string, error) {
 	return absolute(c.Dir)
 }
 
-// SetDir records the cube's directory, "" for none, and commits that.
+// SetDir records the cube's directory, "" for none, and commits that. Of
+// cube.toml it changes only the line of dir, so that what else the Queen
+// wrote there stays as she wrote it. A file it cannot read, or whose dir it
+// cannot change that way, it leaves as it is.
 func (h *Home) SetDir(dir string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c, err := h.Cube()
+	content, err := h.read(CubeFile)
 	if err != nil {
 		return err
 	}
-	c.Dir = dir
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(c); err != nil {
-		return err
+	line := ""
+	if dir != "" {
+		var buf bytes.Buffer
+		if err := toml.NewEncoder(&buf).Encode(map[string]string{"dir": dir}); err != nil {
+			return err
+		}
+		line = buf.String()
 	}
-	if err := h.write(cubeFile, buf.String()); err != nil {
+	top, rest := splitTop(content)
+	if at := dirLine.FindStringIndex(top); at != nil {
+		top = top[:at[0]] + line + top[at[1]:]
+	} else {
+		after := 0
+		if at := nameLine.FindStringIndex(top); at != nil {
+			after = at[1]
+		}
+		top = top[:after] + line + top[after:]
+	}
+	var c Cube
+	if _, err := toml.Decode(top+rest, &c); err != nil {
+		return fmt.Errorf("%s: %w", h.Path(CubeFile), err)
+	}
+	if c.Dir != dir {
+		return fmt.Errorf("%s: its dir cannot be changed here; change it by hand", h.Path(CubeFile))
+	}
+	if err := h.write(CubeFile, top+rest); err != nil {
 		return err
 	}
 	return h.commit("Cube: its directory")
 }
 
-// WriteSubscriptions writes the cube's subscriptions.toml and commits it.
-func (h *Home) WriteSubscriptions(content string) error {
+// WriteUse adds the lines that name the subscriptions the cube uses to
+// cube.toml, after its other settings outside a table, and commits them.
+func (h *Home) WriteUse(lines string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if err := h.write(SubscriptionsFile, content); err != nil {
+	content, err := h.read(CubeFile)
+	if err != nil {
+		return err
+	}
+	top, rest := splitTop(content)
+	if top = strings.TrimRight(top, "\n"); top != "" {
+		top += "\n\n"
+	}
+	top += lines
+	if rest != "" {
+		top += "\n"
+	}
+	if err := h.write(CubeFile, top+rest); err != nil {
 		return err
 	}
 	return h.commit("Cube: its subscriptions")
+}
+
+var (
+	dirLine   = regexp.MustCompile(`(?m)^[ \t]*dir[ \t]*=.*\n?`)
+	nameLine  = regexp.MustCompile(`(?m)^[ \t]*name[ \t]*=.*\n?`)
+	tableLine = regexp.MustCompile(`(?m)^[ \t]*\[`)
+)
+
+// splitTop splits a TOML file before its first table: the top sets the
+// keys that are in none. The top ends with a newline unless it is empty.
+func splitTop(content string) (top, rest string) {
+	top = content
+	if at := tableLine.FindStringIndex(content); at != nil {
+		top, rest = content[:at[0]], content[at[0]:]
+	}
+	if top != "" && !strings.HasSuffix(top, "\n") {
+		top += "\n"
+	}
+	return top, rest
 }
 
 // Path returns the absolute path of a file in the home.

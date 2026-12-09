@@ -76,7 +76,7 @@ func cubeInit(e *env, reg *cubes.Registry, args []string) error {
 	}
 	h, err := home.Open(plan.home)
 	if err == nil {
-		err = h.WriteSubscriptions(useLines(plan.use, names(subs.List), shared))
+		err = h.WriteUse(useLines(plan.use, names(subs.List), shared))
 	}
 	if err != nil {
 		return err
@@ -316,7 +316,7 @@ func namesOf(answer string, names []string) ([]string, error) {
 	return list, nil
 }
 
-// useLines returns a new cube's subscriptions.toml, which names the
+// useLines returns the lines of a new cube's cube.toml that name the
 // subscriptions it uses. Where they are those of the shared file, the line
 // is commented out, so that the cube follows that file.
 func useLines(use, shared []string, sharedPath string) string {

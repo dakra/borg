@@ -52,7 +52,7 @@ type Server struct {
 	Reach    func(host string) Reach
 	Adapters map[string]harness.Adapter
 	// Shared is the subscriptions.toml of borg's config directory, which
-	// says what the cube's own file leaves open; empty for none.
+	// says what the cube's cube.toml leaves open; empty for none.
 	Shared  string
 	BorgBin string // the borg binary that drones run
 	Socket  string // the socket drones call back on

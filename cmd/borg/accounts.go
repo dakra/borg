@@ -353,15 +353,15 @@ func subscriptionLines(sub home.Subscription) string {
 // file returns the plan as the content of subscriptions.toml.
 func (p setupPlan) file() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `# What your drones run on, in every cube whose own subscriptions.toml does
-# not say. `+"`borg setup`"+` checks this file against the machine.
+	fmt.Fprintf(&b, `# What your drones run on, in every cube whose cube.toml does not say.
+# `+"`borg setup`"+` checks this file against the machine.
 
 # A directive you start.
 size = %q
 effort = %q
 
 # The accounts below that drones run on, in the order they are tried, where
-# a cube's own subscriptions.toml names none. An account left out of it is
+# a cube's cube.toml names none. An account left out of it is
 # defined and not used. Without it, all are used, in the order below.
 # use = [%s]
 
@@ -569,11 +569,11 @@ func cmdSetup(e *env, args []string) error {
 	}
 
 	for _, name := range reg.Names() {
-		file := filepath.Join(reg.Cubes[name].Home, home.SubscriptionsFile)
+		file := filepath.Join(reg.Cubes[name].Home, home.CubeFile)
 		uses, err := home.ReadSubscriptions(file, path)
 		var own home.Subscriptions
 		if err == nil {
-			own, err = home.ReadSubscriptionsFile(file)
+			own, err = home.ReadCubeSubscriptions(file)
 		}
 		switch {
 		case err != nil:

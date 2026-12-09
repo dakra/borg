@@ -55,7 +55,7 @@ One Go binary, `borg` in `cmd/borg`, is the daemon and every client of it.
 
 Boundaries that the packages keep:
 
-- Only the vinculum touches a cube's home. `internal/home` reads and writes its files (`cube.toml`, `subscriptions.toml`, `area.md`, `directive.md`, `record.md`) and commits the home to git after each change. `internal/store` is `state.db`, SQLite; a schema change is one more entry at the end of `migrations` in `internal/store/store.go`.
+- Only the vinculum touches a cube's home. `internal/home` reads and writes its files (`cube.toml`, `area.md`, `directive.md`, `record.md`) and commits the home to git after each change. `internal/store` is `state.db`, SQLite; a schema change is one more entry at the end of `migrations` in `internal/store/store.go`.
 - Nothing outside `internal/harness` is specific to a harness. An adapter there gives the start line, the hook protocol, the variable that names the config directory and the command that says whether the harness is signed in.
 - Every call to the `rex` binary is in `internal/rex`.
 - Every request to a model's API is in `internal/namer`, which asks a model for the name of a directive.
@@ -64,7 +64,7 @@ Boundaries that the packages keep:
 
 Where the main decisions are made in `internal/vinculum`: `runs.go` picks the subscription, model and effort a body runs on; `request.go` is a drone handing work to an area; `drones.go` starts and hands over bodies; `mail.go` is delivery; `act.go` and `inbox.go` are the steps a drone asks for and the Queen's inbox; `link.go` is drones on other machines.
 
-The Queen's config directory, `$BORG_CONFIG_DIR`, else `$XDG_CONFIG_HOME/borg`, else `~/.config/borg`, holds `cubes.toml` (`internal/cubes`) and a `subscriptions.toml` that defines the subscriptions and says what a cube's own leaves open; a cube's own names those it uses with `use`.
+The Queen's config directory, `$BORG_CONFIG_DIR`, else `$XDG_CONFIG_HOME/borg`, else `~/.config/borg`, holds `cubes.toml` (`internal/cubes`) and a `subscriptions.toml` that defines the subscriptions and says what a cube's `cube.toml` leaves open; a cube's `cube.toml` names those it uses with `use`.
 
 ## Tests
 

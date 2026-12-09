@@ -64,8 +64,10 @@ func TestCreateAndOpen(t *testing.T) {
 
 func TestTheCubesDirectory(t *testing.T) {
 	h := newHome(t)
-	// The cube's directory is kept with what else the file holds.
-	if err := os.WriteFile(h.Path("cube.toml"), []byte("name = \"test\"\n\n[budget]\n  bodies = 9\n"), 0o644); err != nil {
+	// The cube's directory is kept with what else the file holds, as it is
+	// written.
+	const file = "name = \"test\"\n# mine\nuse = [\"work\"]\n\n[budget]\n  bodies = 9\n"
+	if err := os.WriteFile(h.Path(CubeFile), []byte(file), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.SetDir("~/work"); err != nil {
@@ -74,6 +76,18 @@ func TestTheCubesDirectory(t *testing.T) {
 	c, err := h.Cube()
 	if err != nil || c.Dir != "~/work" || c.Budget == nil || c.Budget.Bodies != 9 || commits(t, h) != 2 {
 		t.Fatalf("Cube() = %+v, %v, after %d commits", c, err, commits(t, h))
+	}
+	if got, _ := h.read(CubeFile); got != "name = \"test\"\ndir = \"~/work\"\n# mine\nuse = [\"work\"]\n\n[budget]\n  bodies = 9\n" {
+		t.Errorf("with a directory the file is:\n%s", got)
+	}
+	if err := h.SetDir("/srv"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := h.read(CubeFile); got != "name = \"test\"\ndir = \"/srv\"\n# mine\nuse = [\"work\"]\n\n[budget]\n  bodies = 9\n" {
+		t.Errorf("with another directory the file is:\n%s", got)
+	}
+	if err := h.SetDir("~/work"); err != nil {
+		t.Fatal(err)
 	}
 	userHome, _ := os.UserHomeDir()
 	if dir, err := c.StartDir(); err != nil || dir != filepath.Join(userHome, "work") {
@@ -84,6 +98,21 @@ func TestTheCubesDirectory(t *testing.T) {
 	}
 	if c, _ := h.Cube(); c.Dir != "" || c.Budget == nil {
 		t.Errorf("Cube() without a directory = %+v", c)
+	}
+	if got, _ := h.read(CubeFile); got != file {
+		t.Errorf("without a directory the file is:\n%s", got)
+	}
+	// A file whose dir cannot be changed line by line stays as it is.
+	for _, odd := range []string{"name = \"test\"\n\"dir\" = \"/a\"\n", "name = \"test\"\n[budget\n"} {
+		if err := os.WriteFile(h.Path(CubeFile), []byte(odd), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.SetDir("/b"); err == nil || !strings.HasPrefix(err.Error(), h.Path(CubeFile)+": ") {
+			t.Errorf("SetDir on %q gave %v", odd, err)
+		}
+		if got, _ := h.read(CubeFile); got != odd {
+			t.Errorf("SetDir on %q wrote:\n%s", odd, got)
+		}
 	}
 }
 

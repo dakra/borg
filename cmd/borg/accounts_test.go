@@ -485,8 +485,9 @@ models = { s = "x" }
 	// A subscription that no use names is checked, and is no lack. A
 	// cube's own use is checked as well; a cube's file without one is not.
 	w.write(shared, "use = [\"max\"]\n[[subscription]]\nname = \"max\"\nharness = \"claude\"\n[[subscription]]\nname = \"team\"\nharness = \"codex\"\n")
-	own := filepath.Join(w.home, home.SubscriptionsFile)
-	w.write(own, "size = \"s\"\n")
+	own := filepath.Join(w.home, home.CubeFile)
+	cube := read(own)
+	w.write(own, cube+"size = \"s\"\n")
 	out, err = setup(config, bin)
 	if want := machine + shared + ":\n  a directive of yours runs at the size l and the effort high; a drone that a drone asks for, at l and high\n" +
 		"  a cube without a use of its own runs on max, in this order\n  max: claude is signed in\n  team: codex is not signed in\n\n" +
@@ -494,7 +495,7 @@ models = { s = "x" }
 		"  [[subscription]]\n  name = \"pi\"\n  harness = \"pi\"\n  vendor = \"anthropic\"\n"; err != nil || out != want {
 		t.Errorf("borg setup with a subscription that is not used printed, %v:\n%s\nwant:\n%s", err, out, want)
 	}
-	w.write(own, "use = [\"team\", \"max\"]\n")
+	w.write(own, cube+"use = [\"team\", \"max\"]\n")
 	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t uses team, max:\n  team: codex is not signed in\n  max: claude is signed in\n") ||
 		!strings.HasSuffix(out, "borg: this machine is not ready:\n  the subscription team of the cube t: codex is not signed in\n") {
 		t.Errorf("with a cube's own use: %v\n%s", err, out)
@@ -505,14 +506,12 @@ models = { s = "x" }
 			", and a cube names the subscriptions it uses with use = [\"mine\"]\n",
 		"size = \"huge\"\n": own + `: the size, "huge", is not one of s, m, l, xl` + "\n",
 	} {
-		w.write(own, content)
+		w.write(own, cube+content)
 		if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t: "+why) {
 			t.Errorf("with a cube's file that says %q: %v\n%s", content, err, out)
 		}
 	}
-	if err := os.Remove(own); err != nil {
-		t.Fatal(err)
-	}
+	w.write(own, cube)
 	w.write(shared, "use = [\"nope\"]\n")
 	if out, err := setup(config, bin); err == nil || !strings.Contains(out, "borg: "+shared+": use names nope, and "+shared+" defines no subscription of that name\n") {
 		t.Errorf("with a use of a subscription that is not defined: %v\n%s", err, out)
