@@ -111,7 +111,7 @@ func TestClaudeToolHook(t *testing.T) {
 	if err := json.Unmarshal([]byte(argv[slices.Index(argv, "--settings")+1]), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if groups := settings.Hooks["PreToolUse"]; len(groups) != 1 || groups[0].Matcher != "Bash|WebFetch|WebSearch|mcp__.*" || groups[0].Hooks[0].Command != "borg hook claude tool" {
+	if groups := settings.Hooks["PreToolUse"]; len(groups) != 1 || groups[0].Matcher != "Bash|WebFetch|WebSearch|mcp__.*|Edit|MultiEdit|Write|NotebookEdit" || groups[0].Hooks[0].Command != "borg hook claude tool" {
 		t.Errorf("the tool hook = %+v", groups)
 	}
 	if groups := settings.Hooks["Stop"]; groups[0].Matcher != "" {
@@ -173,5 +173,41 @@ func TestClaudeSaysWhatItSubmitsAndWaitsForByItself(t *testing.T) {
 		if got := slices.ContainsFunc(h.Scheduled, func(s Scheduled) bool { return s.Submits(prompt) }); got != want {
 			t.Errorf("%q is scheduled: %v", prompt, got)
 		}
+	}
+}
+
+func TestAToolThatEditsFilesIsSaidToEdit(t *testing.T) {
+	for _, tc := range []struct {
+		adapter Adapter
+		tool    string
+		edits   bool
+	}{
+		{Claude{}, "Edit", true}, {Claude{}, "MultiEdit", true}, {Claude{}, "Write", true}, {Claude{}, "NotebookEdit", true},
+		{Claude{}, "TodoWrite", false}, {Claude{}, "Bash", false}, {Claude{}, "Read", false},
+		{Pi{}, "edit", true}, {Pi{}, "write", true}, {Pi{}, "bash", false}, {Pi{}, "read", false},
+	} {
+		h := tc.adapter.ParseHook(EventTool, []byte(`{"tool_name":"`+tc.tool+`","tool_input":{"file_path":"/w/a.go","path":"/w/a.go"}}`))
+		if h.Edits != tc.edits {
+			t.Errorf("%T says of %s that it edits: %v", tc.adapter, tc.tool, h.Edits)
+		}
+	}
+	if h := (Claude{}).ParseHook(EventPrompt, []byte(`{"tool_name":"Edit"}`)); h.Edits {
+		t.Error("a prompt is said to edit")
+	}
+
+	// It says which file, where it knows.
+	for adapter, in := range map[Adapter]string{
+		Claude{}: `{"tool_name":"Edit","tool_input":{"file_path":"/w/a.go"}}`,
+		Pi{}:     `{"tool_name":"write","tool_input":{"path":"/w/a.go"}}`,
+	} {
+		if h := adapter.ParseHook(EventTool, []byte(in)); h.Path != "/w/a.go" {
+			t.Errorf("%T says the file is %q", adapter, h.Path)
+		}
+	}
+	if h := (Claude{}).ParseHook(EventTool, []byte(`{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"/w/a.ipynb"}}`)); h.Path != "/w/a.ipynb" {
+		t.Errorf("a notebook's file is %q", h.Path)
+	}
+	if h := (Claude{}).ParseHook(EventTool, []byte(`{"tool_name":"Read","tool_input":{"file_path":"/w/a.go"}}`)); h.Path != "" {
+		t.Errorf("a tool that reads names the file %q", h.Path)
 	}
 }

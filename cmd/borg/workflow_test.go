@@ -41,3 +41,28 @@ func TestADroneThatWaitsForTheQueensWordsIsAnsweredInWords(t *testing.T) {
 		t.Errorf("the item that was answered is shown as:\n%s", out)
 	}
 }
+
+func TestAPlanFromTheDronesCommandToTheQueensAccept(t *testing.T) {
+	w := newWorld(t)
+	repo := w.project()
+	w.must(w.queen("new", "--dir", repo, "Talk about it."))
+	if out, err := w.droneIn(repo, "act", "run", "make").CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "A lasting step waits until the Queen accepts your plan") {
+		t.Errorf("a lasting step before the plan is accepted: %v\n%s", err, out)
+	}
+	plan := w.droneIn(repo, "plan", "-")
+	plan.Stdin = strings.NewReader("Build the parser.\n\nLeave the printer as it is.\n")
+	if out := w.must(plan); !strings.HasPrefix(out, "Your plan is item 1 in the Queen's inbox.") {
+		t.Errorf("borg plan printed:\n%s", out)
+	}
+	if out := w.must(w.queen("inbox", "1")); !strings.Contains(out, "Leave the printer as it is.") ||
+		!strings.HasSuffix(out, "\nAnswer with `borg answer 1 accept`, which lets the drone build, or `borg answer 1 WHAT TO CHANGE`.\n") {
+		t.Errorf("the plan is shown as:\n%s", out)
+	}
+	if out := w.must(w.queen("answer", "1", "accept")); !strings.Contains(out, "Accepted. drone-1 builds it now.") {
+		t.Errorf("accepting the plan printed:\n%s", out)
+	}
+	if out, err := w.droneIn(repo, "act", "run", "make").CombinedOutput(); err != nil || !strings.Contains(string(out), "waits for the Queen's word") {
+		t.Errorf("a lasting step after the plan is accepted: %v\n%s", err, out)
+	}
+}

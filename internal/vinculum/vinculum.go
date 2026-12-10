@@ -121,6 +121,11 @@ type Server struct {
 	answering map[int64]bool
 	stepping  map[string]int
 
+	// planMu serialises putting up a plan and accepting one, so that an
+	// accept cannot stand for a plan that took the place of the one she
+	// accepted.
+	planMu sync.Mutex
+
 	// turnsMu serialises the looks for drones that wait for the Queen's
 	// words, and what the prompt of a request's drone takes back of them.
 	turnsMu sync.Mutex
@@ -304,6 +309,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/search", handle(s, anyone, s.search))
 	mux.HandleFunc("POST /v1/request", handle(s, droneOnly, s.request))
 	mux.HandleFunc("POST /v1/report", handle(s, droneOnly, s.report))
+	mux.HandleFunc("POST /v1/plan", handle(s, droneOnly, s.plan))
 	mux.HandleFunc("POST /v1/ask", handle(s, droneOnly, s.ask))
 	mux.HandleFunc("POST /v1/reply", handle(s, droneOnly, s.reply))
 	mux.HandleFunc("POST /v1/mail", handle(s, droneOnly, s.mail))

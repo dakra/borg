@@ -14,11 +14,15 @@ import (
 	"github.com/dakra/borg/internal/home"
 )
 
-// begin starts a directive of the Queen's as the request names it.
+// begin starts a directive of the Queen's where the request says. One that
+// names no workflow follows auto, which holds nothing back for a plan.
 func (c *cube) begin(req api.NewRequest) api.Started {
 	c.t.Helper()
 	if req.Words == "" {
 		req.Words = "work"
+	}
+	if req.Workflow == "" {
+		req.Workflow = home.WorkflowAuto
 	}
 	var started api.Started
 	c.must("block:queen", "POST", "/v1/new", req, &started)

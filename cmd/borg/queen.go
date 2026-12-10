@@ -438,14 +438,16 @@ func printItem(e *env, i api.Item, ref string) {
 		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, or `borg answer %s refuse WHY`.\n", ref, ref)
 	case i.Kind == "result":
 		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, which closes the directive, or `borg answer %s WHAT IS MISSING`.\n", ref, ref)
+	case i.Kind == "plan":
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, which lets the drone build, or `borg answer %s WHAT TO CHANGE`.\n", ref, ref)
 	default:
 		fmt.Fprintln(e.stdout, "\nIt closes by itself when this is over.")
 	}
 }
 
 // cmdAnswer is the Queen's answer to an inbox item: `accept` or `refuse` for
-// an approval or a result, words for a question or for a drone that waits
-// for them. Several items named before `accept` or `refuse` get that answer
+// an approval, a result or a plan, words for a question or for a drone that
+// waits for them. Several items named before `accept` or `refuse` get that answer
 // each.
 func cmdAnswer(e *env, args []string) error {
 	o := newOpts()

@@ -384,7 +384,7 @@ func (c *cube) file(elem ...string) string {
 func (c *cube) newDirective(words string) api.Started {
 	c.t.Helper()
 	var started api.Started
-	c.must("block:queen", "POST", "/v1/new", api.NewRequest{Words: words, Dir: c.work, Model: "haiku"}, &started)
+	c.must("block:queen", "POST", "/v1/new", api.NewRequest{Words: words, Dir: c.work, Model: "haiku", Workflow: home.WorkflowAuto}, &started)
 	return started
 }
 

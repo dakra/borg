@@ -187,6 +187,21 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 			"This is how the Queen has her directives of this kind done, in her words. Where it differs from what stands above, it holds.\n\n%s\n",
 			flow.Name, flow.Body)
 	}
+	if fromQueen {
+		switch d.Plan {
+		case home.PlanWaits:
+			b.WriteString("\n## Your plan\n\n" +
+				"The Queen accepts your plan before you build. When you and she agree on what to build, put it up with `borg plan TEXT`: " +
+				"what will be built, how, and what is left out, as agreed. It goes to her inbox, where she accepts it, also from your terminal. " +
+				"Until she has, change no files and have none changed: the vinculum refuses your lasting steps and requests of work that changes files, " +
+				"and with Claude Code and pi the tools that edit files where the work is. " +
+				"Her \"go\" in your terminal is not her acceptance: tell her that the plan waits for her in her inbox. Her answer arrives as mail.\n")
+		case home.PlanAccepted:
+			b.WriteString("\n## Your plan\n\n" +
+				"The Queen accepted your plan; it stands in the record. When it changes in what it builds, put the new one up with `borg plan`: " +
+				"building then waits until she accepts that one.\n")
+		}
+	}
 	if rules := s.workspaceRules(d); rules != "" {
 		b.WriteString("\n## Your workspace\n\n" + rules)
 	}
@@ -207,6 +222,9 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	if fromQueen {
 		b.WriteString("    borg ask queen TEXT          a question for the Queen's inbox\n" +
 			"    borg settle N                close your question N, when she answered it here\n")
+		if d.Plan != "" {
+			b.WriteString("    borg plan TEXT               put up your plan for the Queen to accept\n")
+		}
 	}
 	if fromQueen || len(areas) > 0 {
 		b.WriteString(`    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]…
@@ -510,6 +528,13 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 // session that reads content from outside the machine, and returns why the
 // call is refused, or "".
 func (s *Server) toolCalled(drone store.Drone, h harness.Hook) string {
+	if h.Edits {
+		if why := s.editWaits(drone, h.Path); why != "" {
+			s.publish("tool.refused", drone.Directive, drone.Designation, h.Tool)
+			s.logf("%s was refused %s: %s", drone.Designation, h.Tool, why)
+			return "Refused by the vinculum: " + why
+		}
+	}
 	if why := policy.Refused(h.Command); why != "" {
 		s.publish("tool.refused", drone.Directive, drone.Designation, firstLine(h.Command, 200))
 		s.logf("%s was refused: %s", drone.Designation, firstLine(h.Command, 200))

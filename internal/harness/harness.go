@@ -80,6 +80,8 @@ type Hook struct {
 	Tool       string // for tool: the tool's name
 	Command    string // for tool: the command line, when the tool is the shell
 	Target     string // for tool: what a tool that reads the web is pointed at
+	Edits      bool   // for tool: the tool writes files, as an editor does
+	Path       string // for tool: the file a tool that edits writes, where it says
 	SessionID  string
 	Transcript string
 

@@ -47,10 +47,15 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
+// new starts a directive of the Queen's. One that names no workflow
+// follows auto, which holds nothing back for a plan.
 func (c *cube) new(req api.NewRequest) api.Started {
 	c.t.Helper()
 	if req.Dir == "" {
 		req.Dir = c.work
+	}
+	if req.Workflow == "" {
+		req.Workflow = home.WorkflowAuto
 	}
 	if req.Words == "" {
 		req.Words = "work"

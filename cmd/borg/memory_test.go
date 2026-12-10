@@ -15,7 +15,7 @@ func TestAnEntryFromTheDronesCommandToTheNextReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.write(filepath.Join(w.home, "areas", "alpha", "area.md"), "+++\ndescription = \"The alpha service\"\n+++\n")
-	w.must(w.queen("new", "--dir", repo, "Count the lines."))
+	w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "Count the lines."))
 
 	// A file is named from where the drone stands, and words stay words.
 	out := w.must(w.droneIn(repo, "learn", "alpha", "--checked", "main.txt", "--checked", "the Queen's word", "--expires", "30d", "main.txt holds", "the count."))

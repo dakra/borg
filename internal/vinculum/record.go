@@ -64,7 +64,7 @@ func (s *Server) record(ctx context.Context, c caller, req api.RecordRequest) (a
 			ID: i.ID, Kind: i.Kind, Directive: i.Directive, Area: d.Area, Drone: i.Drone, Title: i.Title,
 			Outside: i.Outside, Created: i.CreatedAt, Closed: i.ClosedAt, Verdict: i.Verdict, Answer: i.Answer,
 		}}
-		if i.Kind == store.ItemQuestion {
+		if i.Kind == store.ItemQuestion || i.Kind == store.ItemPlan {
 			entry.Text = i.Body
 		}
 		out.Entries = append(out.Entries, entry)

@@ -23,6 +23,9 @@ type Workflow struct {
 	// QuestionsReply or QuestionsInbox, which holds where the header names
 	// neither.
 	Questions string `toml:"questions"`
+	// Plan has the drone put up its plan for the Queen to accept before it
+	// builds.
+	Plan bool `toml:"plan"`
 
 	Body string `toml:"-"`
 }
@@ -48,13 +51,13 @@ const (
 )
 
 var builtInWorkflows = map[string]Workflow{
-	WorkflowTalk: {Name: WorkflowTalk, Questions: QuestionsReply, Body: `Talk the work through with the Queen before you build.
+	WorkflowTalk: {Name: WorkflowTalk, Questions: QuestionsReply, Plan: true, Body: `Talk the work through with the Queen before you build.
 
 - Read what her request touches first. Look things up yourself, and ask her only what you cannot find out.
 - Then give her your view in your reply: what you found, the ways to do it, the one you recommend and what speaks against it. Push back where the request has a weakness.
 - Where a decision is hers, ask in a few questions, each with the answer you recommend.
-- Until she tells you to start, change no files and have none changed. A question from her, or a "what about X?", does not tell you to start.
-- When you agree, say in a few lines what was agreed, note it in the record as a decision, and wait for her to tell you to start.`},
+- Until she accepts your plan, change no files and have none changed. A question from her, or a "what about X?", is no acceptance.
+- When you agree, put up what was agreed with ` + "`borg plan`" + `, and build once she has accepted it.`},
 	WorkflowAuto: {Name: WorkflowAuto, Questions: QuestionsInbox, Body: `Go ahead with what the Queen's words ask for, without waiting for her word first.
 
 - What you can settle yourself, settle, and note the decision in the record.
@@ -160,7 +163,10 @@ func WorkflowFile(w Workflow) string {
 # Where the drone puts a question to you: "reply" for its reply in its
 # terminal, where it then waits for your words, or "inbox" for an item of its
 # own in your inbox.
-` + fmt.Sprintf("questions = %q\n", w.Questions) + fence + "\n" + body
+` + fmt.Sprintf("questions = %q\n", w.Questions) + `
+# Whether the drone puts up its plan for you to accept before it builds.
+# Until you accept it, the vinculum refuses what would change files.
+` + fmt.Sprintf("plan = %t\n", w.Plan) + fence + "\n" + body
 }
 
 // BuiltInWorkflows returns the workflows that are built in, by name.

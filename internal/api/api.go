@@ -306,6 +306,11 @@ type ReportRequest struct {
 	Text string `json:"text"`
 }
 
+// PlanRequest puts up a drone's plan for the Queen to accept.
+type PlanRequest struct {
+	Text string `json:"text"`
+}
+
 // AreaRequest names an area; an empty name asks for the list of areas.
 type AreaRequest struct {
 	Name string `json:"name,omitempty"`

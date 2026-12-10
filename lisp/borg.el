@@ -250,7 +250,7 @@ While a reading is under way, one more follows it."
                            (push answer errors))
                          (funcall done))))))
 
-(defconst borg--parking-kinds '("question" "approval" "turn")
+(defconst borg--parking-kinds '("question" "approval" "turn" "plan")
   "The kinds of inbox item that park their directive on you.")
 
 (defun borg--take-items (cube items)
@@ -705,7 +705,7 @@ the step would do.
   "Return KIND, the kind of an inbox item, in the face of its kind."
   (propertize kind 'font-lock-face
               (pcase kind
-                ("approval" 'warning)
+                ((or "approval" "plan") 'warning)
                 ((or "question" "turn") 'font-lock-keyword-face)
                 ("result" 'success)
                 (_ 'error))))
@@ -739,7 +739,7 @@ the step would do.
                                    (not (equal (alist-get 'state directive) "closed"))))
                             (borg--cube-directives cube))))
       (pcase .kind
-        ((or "question" "approval" "turn")
+        ((or "question" "approval" "turn" "plan")
          (concat .directive " is parked on this"
                  (and parent (concat ", and " parent " waits for it"))
                  "."))
@@ -947,9 +947,10 @@ all of them show it, accept them after one question."
                         changed)))))))
 
 (defun borg-accept (&optional comment)
-  "Accept the step to approve, or the result, at point.
+  "Accept the step to approve, the result, or the plan at point.
 A step is accepted only while this buffer shows what it would do, and
-borg carries out only that.  Accepting a result closes its directive.
+borg carries out only that.  Accepting a result closes its directive,
+and accepting a plan lets its drone build.
 With a prefix argument COMMENT, write a comment for the drone in a
 buffer, from which the accept goes.  A notice is closed.
 
@@ -977,7 +978,7 @@ next one accepts them all after one question."
                           (user-error "No step to approve in the inbox"))))
 
 (defun borg--accept-at-point (comment)
-  "Accept the step to approve, or the result, at point.
+  "Accept the step to approve, the result, or the plan at point.
 With COMMENT, write a comment for the drone in a buffer,
 from which the accept goes."
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
@@ -1016,11 +1017,72 @@ from which the accept goes."
                    (borg--answer cube item "accept" (borg--some-words words) nil done))))
                ((y-or-n-p (format "Accept the result and close %s? " .directive))
                 (borg--answer cube item "accept" nil))))
+        ("plan" (borg--accept-plan cube item comment))
         (_ (borg--answer cube item nil nil))))))
+
+(defvar borg-presence-mode)
+
+(defun borg--accept-plan (cube item comment &optional here)
+  "Accept ITEM of CUBE's inbox, a plan, after one question.
+With COMMENT, write a comment for the drone in a buffer, from which the
+accept goes.  HERE is non-nil when you are in the drone's terminal."
+  (let-alist item
+    (let ((told (lambda (ok)
+                  ;; borg types nothing into a terminal you are in.
+                  (when (and ok here borg-presence-mode)
+                    (message "borg: accepted; %s gets the news with your next prompt in its terminal"
+                             .drone)))))
+      (cond (comment
+             (borg--write-answer
+              cube item "accept" (concat "Your comment on: " .title) "accepts it"
+              (lambda (words done)
+                (borg--answer cube item "accept" (borg--some-words words) nil
+                              (lambda (ok) (funcall told ok) (funcall done ok))))))
+            ((y-or-n-p (format "Accept the plan of %s for %s? " .drone .directive))
+             (borg--answer cube item "accept" nil nil told))))))
+
+(defun borg--plan-here ()
+  "Return the plan that the drone of this terminal put up, or nil.
+It is a pair of its cube and the inbox item."
+  (when-let* (((fboundp 'rexel-block-id))
+              (block (rexel-block-id (current-buffer))))
+    (seq-some
+     (lambda (cube)
+       (when-let* ((directive
+                    (seq-find (lambda (directive)
+                                (seq-some (lambda (drone)
+                                            (equal (alist-get 'rex_block drone) block))
+                                          (alist-get 'drones directive)))
+                              (borg--cube-directives cube)))
+                   (item
+                    (seq-find (lambda (item)
+                                (and (equal (alist-get 'kind item) "plan")
+                                     (equal (alist-get 'directive item)
+                                            (alist-get 'id directive))))
+                              (borg--cube-items cube))))
+         (cons cube item)))
+     borg--cubes)))
+
+;;;###autoload
+(defun borg-accept-plan (&optional comment)
+  "Accept the plan that the drone of this terminal put up.
+In the inbox, accept the plan at point.  With a prefix argument COMMENT,
+write a comment for the drone in a buffer, from which the accept goes.
+The plan is found among what `borg-mode' or the inbox has read."
+  (interactive "P")
+  (pcase-let ((`(,cube . ,item)
+               (or (if (derived-mode-p 'borg-inbox-mode)
+                       (borg--item-at-point)
+                     (borg--plan-here))
+                   (user-error "No plan of this terminal's drone waits for you"))))
+    (unless (equal (alist-get 'kind item) "plan")
+      (user-error "This item is no plan"))
+    (borg--accept-plan cube item comment (not (derived-mode-p 'borg-inbox-mode)))))
 
 (defun borg-refuse ()
   "Refuse the step to approve at point, with a comment for the drone.
-For a result, say what is missing, which opens its directive again.
+For a result, say what is missing, which opens its directive again, and
+for a plan what to change.
 The words are written in a buffer, from which the answer goes."
   (interactive)
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
@@ -1031,7 +1093,7 @@ The words are written in a buffer, from which the answer goes."
         (concat "Why you refuse: " (alist-get 'title item) " (may be empty)") "refuses it"
         (lambda (why done)
           (borg--answer cube item "refuse" (and (not (string-empty-p why)) why) nil done))))
-      ("result"
+      ((or "result" "plan")
        (borg-answer))
       ((or "question" "turn")
        (user-error "It is answered in words: %s"
@@ -1042,7 +1104,8 @@ The words are written in a buffer, from which the answer goes."
 (defun borg-answer ()
   "Answer the question at point in words.
 To a drone that waits for your words, say them.  For a result, say what
-is missing, which opens its directive again.
+is missing, which opens its directive again.  For a plan, say what to
+change, and its drone puts it up again.
 The words are written in a buffer, from which the answer goes."
   (interactive)
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
@@ -1055,6 +1118,11 @@ The words are written in a buffer, from which the answer goes."
       ("turn"
        (borg--write-answer cube item "words"
                            (concat "Your words for " (alist-get 'drone item)) "sends them"
+                           (lambda (words done)
+                             (borg--answer cube item nil (borg--some-words words) nil done))))
+      ("plan"
+       (borg--write-answer cube item "change" (concat "What to change in: " (alist-get 'title item))
+                           "sends it"
                            (lambda (words done)
                              (borg--answer cube item nil (borg--some-words words) nil done))))
       ("result"

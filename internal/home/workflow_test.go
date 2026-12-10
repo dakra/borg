@@ -25,11 +25,11 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 	// Two are built in, also where there is no directory for files.
 	for _, in := range []string{"", dir} {
 		talk, err := ReadWorkflow(in, WorkflowTalk)
-		if err != nil || talk.Name != "talk" || talk.Questions != QuestionsReply || !strings.HasPrefix(talk.Body, "Talk the work through with the Queen before you build.") {
+		if err != nil || talk.Name != "talk" || talk.Questions != QuestionsReply || !talk.Plan || !strings.HasPrefix(talk.Body, "Talk the work through with the Queen before you build.") {
 			t.Errorf("talk in %q is %+v, %v", in, talk, err)
 		}
 		auto, err := ReadWorkflow(in, WorkflowAuto)
-		if err != nil || auto.Questions != QuestionsInbox || !strings.HasPrefix(auto.Body, "Go ahead with what the Queen's words ask for") {
+		if err != nil || auto.Questions != QuestionsInbox || auto.Plan || !strings.HasPrefix(auto.Body, "Go ahead with what the Queen's words ask for") {
 			t.Errorf("auto in %q is %+v, %v", in, auto, err)
 		}
 		if names, err := Workflows(in); err != nil || !slices.Equal(names, []string{"auto", "talk"}) {
@@ -38,15 +38,16 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 	}
 
 	// A file is a workflow of its name, and takes the place of one that is
-	// built in. A header that leaves questions out sends them to the inbox.
+	// built in. A header that leaves questions out sends them to the inbox,
+	// and one that leaves the plan out has none accepted.
 	write("careful.md", "+++\n+++\n\nPlan on paper first.\n\n- Then ask.\n")
-	write("talk.md", "+++\nquestions = \"reply\"\n+++\nJust talk.\n")
+	write("talk.md", "+++\nquestions = \"reply\"\nplan = true\n+++\nJust talk.\n")
 	write("notes.txt", "no workflow")
 	write("Not A Name.md", "no workflow")
 	if w, err := ReadWorkflow(dir, "careful"); err != nil || w != (Workflow{Name: "careful", Questions: QuestionsInbox, Body: "Plan on paper first.\n\n- Then ask."}) {
 		t.Errorf("careful is %+v, %v", w, err)
 	}
-	if w, err := ReadWorkflow(dir, "talk"); err != nil || w != (Workflow{Name: "talk", Questions: QuestionsReply, Body: "Just talk."}) {
+	if w, err := ReadWorkflow(dir, "talk"); err != nil || w != (Workflow{Name: "talk", Questions: QuestionsReply, Plan: true, Body: "Just talk."}) {
 		t.Errorf("talk with a file is %+v, %v", w, err)
 	}
 	if names, err := Workflows(dir); err != nil || !slices.Equal(names, []string{"auto", "careful", "talk"}) {
@@ -81,7 +82,8 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 	for content, want := range map[string]string{
 		"Just prose.\n":                        "no +++ header",
 		"+++\nquestions = \"aloud\"\n+++\n":    `questions is "aloud", and not reply or inbox`,
-		"+++\nplan = \"ask\"\n+++\n":           `"plan" is not a setting of a workflow`,
+		"+++\ngate = \"ask\"\n+++\n":           `"gate" is not a setting of a workflow`,
+		"+++\nplan = \"ask\"\n+++\n":           "toml:",
 		"+++\nquestions = \"reply\"\nTalk.\n":  "the +++ header is not closed",
 		"+++\nquestions = reply\n+++\nTalk.\n": "toml:",
 	} {

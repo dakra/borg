@@ -15,6 +15,7 @@ const (
 	ItemBlocked  = "blocked"  // a drone that waits for a person in its terminal
 	ItemGone     = "gone"     // an open directive she started that no drone holds
 	ItemTurn     = "turn"     // a drone she started that rests and waits for her words
+	ItemPlan     = "plan"     // a plan that waits for her to accept it
 )
 
 // How an item was closed.

@@ -73,7 +73,8 @@ With PREFIX, return only the calls that begin with it."
 
 (defun borg-test--calling ()
   "Return non-nil while a call of the stand-in program is under way."
-  (seq-some (lambda (process) (member (process-name process) '("borg" "borg-error")))
+  (seq-some (lambda (process)
+              (string-match-p "\\`borg\\(-error\\)?\\(<[0-9]+>\\)?\\'" (process-name process)))
             (process-list)))
 
 (defun borg-test--item (id kind title &rest more)
@@ -1474,6 +1475,63 @@ has the focus."
       (should-error (borg-presence-mode 1) :type 'user-error)
       (should-not borg-presence-mode)
       (should-not sent))))
+
+;;; Plans
+
+(ert-deftest borg-test-a-plan-is-accepted-from-its-drones-terminal ()
+  (borg-test--with-borg
+    (borg-test--write "answer.out" "Accepted.")
+    (borg-mode 1)
+    (borg-test--until (and borg--cubes (borg--cube-loaded (car borg--cubes))))
+    ;; A plan parks its directive, so it is notified of.
+    (borg-test--inbox (borg-test--item 17 "plan" "The plan for d1"
+                                       '(directive . "d1") '(drone . "drone-1")
+                                       '(body . "Build the parser.")))
+    (borg-test--event)
+    (borg-test--until (= (borg--waiting) 1))
+    (should (equal (caar alerts) "plan: The plan for d1"))
+    (let ((terminal (generate-new-buffer "*terminal*"))
+          (other (generate-new-buffer "*other terminal*"))
+          asked)
+      (unwind-protect
+          (cl-letf (((symbol-function 'rexel-block-id)
+                     (lambda (&optional buffer)
+                       (cdr (assq (or buffer (current-buffer))
+                                  (list (cons terminal "block:1") (cons other "block:3"))))))
+                    ((symbol-function 'y-or-n-p)
+                     (lambda (prompt) (push prompt asked) t)))
+            ;; The terminal of another drone has no plan to accept.
+            (with-current-buffer other
+              (should-error (borg-accept-plan) :type 'user-error))
+            ;; borg types nothing into the terminal you are in, so the
+            ;; drone gets the news with your next prompt there.
+            (ert-with-message-capture said
+              (let ((borg-presence-mode t))
+                (with-current-buffer terminal
+                  (borg-accept-plan))
+                (borg-test--until (string-match-p "drone-1 gets the news with your next prompt" said))))
+            (should (equal asked '("Accept the plan of drone-1 for d1? ")))
+            (should (member "answer 17 accept --cube work" (borg-test--calls))))
+        (kill-buffer terminal)
+        (kill-buffer other)))))
+
+(ert-deftest borg-test-a-plan-is-answered-with-what-to-change ()
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 17 "plan" "The plan for d1"
+                                       '(directive . "d1") '(drone . "drone-1")))
+    (borg-test--write "answer.out" "drone-1 gets your words as mail.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (save-window-excursion
+      (with-current-buffer "*borg-inbox*"
+        (borg-test--goto "17 plan")
+        (borg-refuse))
+      (with-current-buffer (window-buffer)
+        (insert "Leave the printer out.")
+        (borg-words-send)
+        (borg-test--until (not (get-buffer "*borg-change: work 17*")))))
+    (should (member "answer 17 - --cube work" (borg-test--calls)))
+    (should (equal (borg-test--input) "Leave the printer out."))))
 
 (provide 'borg-test)
 ;;; borg-test.el ends here

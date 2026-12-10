@@ -2,7 +2,7 @@
 
 Borg lets one person work through many coding-agent sessions at once.
 
-You are the Queen. You give a directive to a drone: a Claude Code, Codex, pi or Antigravity (`agy`) session in a Rex terminal. The drone plans and decides, and hands the building to other drones, by area: they work at once and report back to it. What needs you waits in one inbox: questions, lasting steps to approve, and results.
+You are the Queen. You give a directive to a drone: a Claude Code, Codex, pi or Antigravity (`agy`) session in a Rex terminal. The drone plans and decides, and hands the building to other drones, by area: they work at once and report back to it. What needs you waits in one inbox: questions, plans, lasting steps to approve, and results.
 
 [VISION.md](VISION.md) says what borg is for. [PLAN.md](PLAN.md) says how it is built, describes every command and file, and lists under "Open" what does not work yet.
 
@@ -107,10 +107,12 @@ Accepting a drone's report closes its directive, and with it the questions that 
 
 A workflow says how the drone of a directive you start works with you. Two are built in:
 
-- `talk`, which a directive follows unless you say otherwise: the drone reads what your request touches, tells you what it found and what it recommends, asks what is yours to decide, and changes nothing until you tell it to start. It asks in its reply, in its terminal, and you talk there.
+- `talk`, which a directive follows unless you say otherwise: the drone reads what your request touches, tells you what it found and what it recommends, and asks what is yours to decide. It asks in its reply, in its terminal, and you talk there. When you agree, it puts up the plan, and builds once you accept it.
 - `auto`: the drone goes ahead without waiting for your word. What only you can settle, it puts in your inbox as a question of its own, and goes on meanwhile with the rest.
 
 A drone of yours that ends its turn and has nothing under way, no open request that a drone works on, no question to another drone and nothing else in your inbox, waits for your words. Your inbox says so, as an item of the kind `turn`. While you are in its terminal, or that of a drone it asked for work, no new one comes, and one that is there stays. Where a drone it asked for work rests without a report, the item names that request. You answer there, or with `borg answer N WORDS`, and the item goes when the drone, or the drone of its request, works again.
+
+A drone puts up its plan with `borg plan`, and it waits in your inbox as an item of the kind `plan`. Until you accept it with `borg answer N accept`, or `a` in Emacs, the vinculum refuses the drone's lasting steps, requests of work that changes files, and the tools of Claude Code and pi that edit files in the project. Proposing an area still goes. Saying "go" in its terminal is not accepting. Your words in place of an accept go to the drone, and it puts the plan up again. When the plan changes later, the drone puts the new one up, and building waits again until you accept that.
 
 A directive follows the first of these that names a workflow:
 
@@ -125,13 +127,16 @@ A workflow is a file in `~/.config/borg/workflows/`, and one of your own is a fi
 ```markdown
 +++
 questions = "reply"    # the drone asks in its reply; "inbox" for an item in your inbox
+plan = true            # it builds once you accept its plan
 +++
 Talk the work through with me before you build.
 
 - Before you report, have another model review what was built.
 ```
 
-The text below the header is told to the drone as it stands, and is read again for each brief, so a change reaches a drone that runs with its next `borg brief`. The wait for your word is what the drone is told: nothing refuses a drone that builds before it.
+The text below the header is told to the drone as it stands, and is read again for each brief, so a change reaches a drone that runs with its next `borg brief`. Whether a directive waits for its plan is set when it starts.
+
+The wait for your accept holds for what goes through borg and for those tools. Writes from the shell, commits in a worktree of the drone's own, and the tools of Codex and agy are only told to wait.
 
 ## Areas
 
@@ -275,13 +280,14 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 (require 'borg)
 ```
 
-- `borg-inbox` shows what waits for you. `a` accepts, `C-u a` accepts with a comment, `r` refuses with a comment, `w` answers in words, also a drone that waits for yours, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
+- `borg-inbox` shows what waits for you. `a` accepts, also a plan, `C-u a` accepts with a comment, `r` refuses with a comment, `w` answers in words, also a drone that waits for yours, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
 - `borg-overview` shows the directives with their drones, and the areas.
 - `i` in either buffer shows the inbox, `o` the overview, and `l` the record of the directive at point, as `borg record` does. `RET` shows the record too where the directive has no drone left.
 - `k` in either buffer closes the directive at point after a question, as `borg close` does, and `C-u k` as `borg close --no-teardown` does.
 - `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts, the harnesses and the workflows. The words of a directive are written in `markdown-ts-mode` where Emacs has that mode and the grammars of Markdown, and else in `text-mode`; `C-c C-c` starts the directive and `C-c C-k` cancels.
 - `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
+- `borg-accept-plan` accepts, after one question, the plan that the drone of the terminal you are in put up. It knows the plans that `borg-mode` or the inbox has read. With `borg-presence-mode` on, borg types nothing into that terminal, so the drone hears of it with your next prompt there. Bind it to a key of your own.
 
 The mode line shows how many items wait.
 

@@ -1,8 +1,10 @@
 package harness
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -24,9 +26,12 @@ var claudeHooks = map[string]string{
 	"PreToolUse":       EventTool,
 }
 
-// claudeTools matches the tools the tool hook runs for: the shell, and
-// those that read content from outside the machine.
-const claudeTools = "Bash|WebFetch|WebSearch|mcp__.*"
+// claudeTools matches the tools the tool hook runs for: the shell, those
+// that read content from outside the machine, and those that edit files.
+const claudeTools = "Bash|WebFetch|WebSearch|mcp__.*|" + claudeEdits
+
+// claudeEdits are the tools that edit files.
+const claudeEdits = "Edit|MultiEdit|Write|NotebookEdit"
 
 func (Claude) Argv(s Start) []string {
 	type command struct {
@@ -83,9 +88,11 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 		Prompt     string `json:"prompt"`
 		Tool       string `json:"tool_name"`
 		Input      struct {
-			Command string `json:"command"`
-			URL     string `json:"url"`
-			Query   string `json:"query"`
+			Command  string `json:"command"`
+			URL      string `json:"url"`
+			Query    string `json:"query"`
+			File     string `json:"file_path"`
+			Notebook string `json:"notebook_path"`
 		} `json:"tool_input"`
 		Crons []struct {
 			Prompt string `json:"prompt"`
@@ -103,6 +110,9 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 	}
 	if in.Tool == "Bash" {
 		h.Command = in.Input.Command
+	}
+	if event == EventTool && slices.Contains(strings.Split(claudeEdits, "|"), in.Tool) {
+		h.Edits, h.Path = true, cmp.Or(in.Input.File, in.Input.Notebook)
 	}
 	h.Automatic = event == EventPrompt && strings.HasPrefix(strings.TrimSpace(in.Prompt), claudeNotice)
 	for _, cron := range in.Crons {

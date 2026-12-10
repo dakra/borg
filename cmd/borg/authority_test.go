@@ -62,7 +62,7 @@ func TestALastingStepFromTheDronesCommandToTheQueensAnswer(t *testing.T) {
 	w := newWorld(t)
 	repo := w.project()
 	var started api.Started
-	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--json", "--grant", "run:echo 'a  b' c", "Change main.txt"))), &started); err != nil {
+	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "--json", "--grant", "run:echo 'a  b' c", "Change main.txt"))), &started); err != nil {
 		t.Fatal(err)
 	}
 	if started.Drone != "drone-1" {

@@ -396,7 +396,8 @@ func (s *Server) listedItem(i store.Item, full bool) api.Item {
 
 // answerItem is the Queen's answer to an inbox item: her words for a
 // question and for a drone that waits for them, accept or refuse for an
-// approval and for a result. A notice is closed by any answer.
+// approval and for a result, accept or what to change for a plan. A notice
+// is closed by any answer.
 func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest) (api.Text, error) {
 	item, err := s.item(req.ID)
 	if err != nil {
@@ -464,6 +465,19 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 			s.recordAction(item.Directive, item.Drone, item.Title, fmt.Sprintf("The Queen refused it (item %d).", item.ID), strings.TrimSpace("Nothing was done. "+text), nil)
 			return api.Text{Text: fmt.Sprintf("Refused. %s is told.", item.Drone)}, nil
 		}
+
+	case store.ItemPlan:
+		switch {
+		case accept:
+			return s.acceptPlan(item, text)
+		case text == "":
+			return api.Text{}, errorf(http.StatusBadRequest, "item %d is a plan: accept it, or say what to change", item.ID)
+		}
+		if !s.closeItem(item, store.VerdictRefused, text) {
+			return api.Text{}, errorf(http.StatusConflict, "item %d is closed", item.ID)
+		}
+		s.queenAnswers(item, text)
+		return api.Text{Text: fmt.Sprintf("%s gets your words as mail, and puts up the plan again.", item.Drone)}, nil
 
 	case store.ItemResult:
 		switch {

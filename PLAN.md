@@ -209,20 +209,36 @@ A workflow says how the drone of a directive that the Queen starts works with he
 ```markdown
 +++
 questions = "reply"
+plan = true
 +++
 Talk the work through with the Queen before you build.
 
 - Read what her request touches first. Look things up yourself, and ask her only what you cannot find out.
 ```
 
-- **Header:** `questions` says where the drone puts a question to her. With `reply` it asks in its reply in its terminal and ends its turn, and her inbox says that it waits for her words, as "Questions" describes. With `inbox`, which holds where the header says nothing, a question is an item of its own in her inbox. A key that is no setting is an error.
+- **Header:**
+  - `questions` says where the drone puts a question to her. With `reply` it asks in its reply in its terminal and ends its turn, and her inbox says that it waits for her words, as "Questions" describes. With `inbox`, which holds where the header says nothing, a question is an item of its own in her inbox.
+  - `plan = true` has the drone put up its plan for her to accept before it builds, as "Plan" describes. Where the header says nothing, no plan is accepted.
+  - A key that is no setting is an error.
 - **Body:** what the drone is told, as it stands. It is a section of the brief of the drone of a directive she started, which says that it holds before the rest of the brief where the two differ. A drone that a drone asked for is not told it.
 - Two workflows are built in, and a file of the same name takes the place of one.
-  - `talk` has the drone talk the work through with her first: it reads what her request touches, gives its view and what it recommends, asks what is hers to decide, changes nothing until she tells it to start, and asks in its reply.
+  - `talk` has the drone talk the work through with her first: it reads what her request touches, gives its view and what it recommends, asks what is hers to decide, puts up what they agreed as its plan, and asks in its reply. It has `plan = true`.
   - `auto` has it go ahead without waiting for her word, and ask in her inbox.
 - A directive follows the first of: the workflow she names with `borg new --workflow`, the one its area's header names, the one the cube's `cube.toml` names, the one `subscriptions.toml` in her config directory names, and `talk`. The directives that `borg cube init` and `borg area add` start follow `auto`.
 - A workflow that is not there, or whose file cannot be read, starts no directive, and the refusal says where it was named.
 - The directive's header keeps the name. The file is read for each brief, so a change of it reaches a drone with its next brief. A directive whose workflow can no longer be read is briefed without one, as a directive is that names none: its drone asks in her inbox.
+
+### Plan
+
+A directive whose workflow has `plan = true` builds only after the Queen accepts its plan. Its header says where the plan stands: `plan = "waits"` from its start, and `plan = "accepted"` once she accepts it, with the time in `accepted`. Whether a directive waits for a plan is set when it starts, so a change of the workflow's `plan` reaches the directives started after it.
+
+- **Putting it up:** the drone of a directive she started puts up what it and she agreed on with `borg plan`, as an inbox item of the kind `plan`. A newer plan takes the place of the one that is up, and holds building again where she accepted one before. A plan put up for a directive whose workflow has none accepted holds it the same way. A drone that a drone asked for has no plan of its own.
+- **While it waits,** under the directive:
+  - every lasting step but the proposal of an area is refused, and so is a request with a workspace other than `none`;
+  - a tool that edits files where the work is, or that does not say which file, is refused: Claude Code's Edit, MultiEdit, Write and NotebookEdit, and pi's edit and write. The work is the directory of the drone's directive and the one it was taken from, those of the directive she started, and the projects of the drone's area;
+  - a request that changes no files may go, and so may commands in the shell.
+- **Her answer:** `borg answer N accept` lets the drone build. The plan goes into the record as a decision, and the drone is told by mail, which reaches it with her next prompt while she is in its terminal. Her words in place of an accept reach the drone as mail and close the item, and the drone puts the plan up again. Her "go" in the terminal is no accept.
+- While the plan is in her inbox, no item says that its drone waits for her words.
 
 ### Directive
 
@@ -233,10 +249,10 @@ A directive is a directory, called by the day it was made and its name, with a n
   - A directive of the Queen's has the name she gives it with `--name`. Without one, where the cube has a namer, the vinculum sends her words to that API's model and makes a name of the first five words of its answer. It waits ten seconds for it.
   - A cube without a namer names the directive by the first five of her words. So does a namer that gives no name, and `borg new` then says why.
 
-- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, the machine its drones run on when it is not the Queen's (`host`), what its drones run on, workspace, the branch of its worktree and the directory that was taken from, the workflow of a directive she started, grants, budget.
+- **`directive.md` header:** state (open, delivered, closed), asker, parent, area, the machine its drones run on when it is not the Queen's (`host`), what its drones run on, workspace, the branch of its worktree and the directory that was taken from, the workflow of a directive she started and where its plan stands (`plan`, `accepted`), grants, budget.
   What its drones run on is a `size`, or a `model` that was named outright, with an `effort`, and the `harness` it is held to. `avoid` names the vendor a review's drones do not run on.
   The grant `commit` is the commit setting: with it the vinculum commits at once, without it the Queen checks first.
-  Parked is shown, not stored: an open directive is parked while a question or an approval of it waits in the inbox, or its drone waits for her words.
+  Parked is shown, not stored: an open directive is parked while a question, an approval or a plan of it waits in the inbox, or its drone waits for her words.
 - **`directive.md` body:** the Queen's words, verbatim, with times, appended as she says them.
 - **`record.md`:** decisions, the state of the work and open points, appended by the drones; the closing account at the end.
 
@@ -317,7 +333,7 @@ Otherwise they sit in a file under `harness/` in the cube's home, and the drone 
 |---|---|
 | Prompt submitted | Records the Queen's words, attaches waiting mail, reports the drone as working |
 | End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle. Claude Code says what it has scheduled |
-| Before a tool call | Marks the session when it reads outside content; refuses a short list of calls |
+| Before a tool call | Marks the session when it reads outside content; refuses a short list of calls, and edits where the work is while a plan waits |
 | Session start and after a compact | Tells the body what borg is, that what `borg brief` and `borg mail` print comes from its asker, and to run `borg brief`. A Codex drone gets this as mail after a compact, at the end of its turn at the latest |
 
 ### The brief
@@ -407,6 +423,7 @@ Names are provisional.
 | `borg request AREA --workspace W --name NAME` | Real work: a child directive, with a name, size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, and `--review` asks for a drone of another vendor than the asker's |
 | `borg mail` | Fetch what is waiting |
 | `borg report` | The result to the asker, with the evidence that the request is met, or that it was called off and what is left |
+| `borg plan` | Put up the plan for the Queen to accept, where the workflow of the directive she started has her accept it |
 | `borg note` | Add a decision or the state of the work to the directive's record |
 | `borg learn AREA --checked FILE` | Add an entry to an area, with what it was checked against: a file, or words. `--expires` names its last day. Also for the Queen, whose entry needs no `--checked` |
 | `borg expire AREA ENTRY --why TEXT` | Take an entry out that no longer holds. Also for the Queen |
@@ -431,7 +448,7 @@ Names are provisional.
 | `borg record DIRECTIVE` | What happened in a directive, oldest first: what she and its asker said, the entries of its record, its inbox items and what became of each, and its drones, with why each one ended |
 | `borg presence BLOCK` | Say which drone's terminal she is in; `--none` for none. Called by `borg.el` |
 | `borg inbox [N]` | What needs her in every cube, or item N in full, with its diff or draft. An item of another cube than the default one is named `CUBE:N`. `--all` includes closed items; `--cube` and `--json` keep to one cube. Each cube's vinculum is started for it |
-| `borg answer N…` | Her answer to item N, or `CUBE:N`: words for a question, and for a drone that waits for them; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing. Several items named before `accept` or `refuse` get that answer each, and one that cannot be answered does not keep the others from it. `--seen SEAL` accepts one approval only while it shows the draft with that seal |
+| `borg answer N…` | Her answer to item N, or `CUBE:N`: words for a question, and for a drone that waits for them; `accept` or `refuse` for an approval; `accept` for a result, which closes the directive, or what is missing; `accept` for a plan, which lets its drone build, or what to change. Several items named before `accept` or `refuse` get that answer each, and one that cannot be answered does not keep the others from it. `--seen SEAL` accepts one approval only while it shows the draft with that seal |
 | `borg close DIRECTIVE` | Close a directive and everything requested under it. `--no-teardown` removes its worktrees without the teardown commands of their areas |
 | `borg grant DIRECTIVE [GRANT…]` | Show or change a directive's grants; `--revoke` takes one back |
 | `borg pin AREA ENTRY` | Pin an entry: it comes first and does not expire. `--remove` takes the pin away |
@@ -478,7 +495,7 @@ They do not hold against a drone that works to get around them; that takes isola
 - **What she accepts is what happens.** The vinculum computes the draft again before it acts. When that differs from what she was shown, nothing is done, the item shows the new draft, and she answers again. It commits the files as the draft read them, and merges or pushes the commit the draft named. An item in full carries a seal of its draft; an accept that names a seal is refused when the item shows another draft by then.
 - **Her own work in progress is left alone.** Nothing is committed or landed in a tree where a merge, a rebase, a cherry-pick or a revert is under way.
 - **A grant** sits on a directive she started, where it holds for everything requested under it, or stands in an area's rules, where it holds for that area's drones. It says what the vinculum may do on a drone's request without asking the Queen: `commit`, `land`, `push`, `pr`, or `run:` with one exact command line. A `run:` grant holds in the drone's workspace and its area's projects; elsewhere the command waits for her.
-- **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write.
+- **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write. While a plan waits for the Queen, it also refuses the tools that edit files where the work is, as "Plan" describes.
 - **A marked session holds no grants.** Its requests always reach the Queen, and the item says what the session had read.
 - **The result** of a directive she started waits in the inbox. Accepting it closes the directive, and with it the questions of the directive that are still open; her words send it back to the drone. So do her words to the drone after its report, in its terminal or as the answer to one of its questions: the directive is open again, its record says why, and the drone is told to report again when it is done, also where its report still stands.
 - **Budgets hold by construction,** because the vinculum starts every body. The default is depth 5, twenty bodies at once per top directive, and no size or effort above the top drone's. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget under `[budget]`, with `depth`, `bodies`, `size` and `effort`, and the Queen changes it per directive with `borg budget`. A top directive whose model was named outright counts as the size of a directive that names none.
@@ -496,7 +513,7 @@ Two limits can be made real without isolation, each optional: a read-only accoun
 - Her words reach `borg answer` and `borg new` on standard input, so none of them is taken for a verdict or an option.
 - **Overview buffer:** directives with their drones (status, area, model) and the machine of those that are on another one, and the areas. From here she jumps into a terminal, starts a directive, or closes one as `borg close` does, with `--no-teardown` under a prefix argument; the close key works on a directive in the inbox too.
 - **Record buffer:** what `borg record --json` prints of one directive, an entry to a section, with its words and its record as Markdown. A key in the inbox and the overview opens it for the directive at point, and the jump to a drone does where the directive has no drone. It is read again on each change while a window shows it, and its close key closes the directive.
-- **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question, a step to approve or a drone that waits for her words, that arrives after the inbox was first read.
+- **Mode line:** the quiet count. A parked directive raises a notification through `alert`: a question, a step to approve, a plan or a drone that waits for her words, that arrives after the inbox was first read.
 - **The jump to a drone** goes by the Rex session and block that `borg ls --json` and `borg new --json` print. `borg-show-block-function` shows the terminal; by default rexel does, and attaches to the session first when Emacs is not attached to it. For a drone on another machine rexel connects to the Rex server it knows by the machine's name.
 - **Starting a directive:** `borg-new` is a transient with the options of `borg new`; with a machine named, the directory is read as text. Her words are written in a buffer of their own, in `markdown-ts-mode` where Emacs has that mode and its grammars, and in `text-mode` elsewhere. The drone's terminal is shown once it has started.
   - Called from a project of an area of the default cube, the menu starts with that project and area.
@@ -633,7 +650,7 @@ Several cubes side by side, shown together in the inbox.
 - **Isolation:** a sandbox, a separate user account, or a machine without credentials, for drones that read outside content.
 - **Standing directives.**
 - **Web and mobile clients.**
-- **Gates of a workflow:** building that is held back until the Queen accepts the plan, and lasting steps that are held back until the reviews a workflow names have reported.
+- **Reviews in a workflow:** lasting steps that are held back until the reviews a workflow names have reported.
 
 ## Open
 
@@ -673,7 +690,7 @@ Several cubes side by side, shown together in the inbox.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.
 - A directive the Queen started closes only on her word. A drone is told to have what it built reviewed before it reports. Nothing checks that it did.
 - A drone is told to enter what it learned before it reports. Nothing checks that it did.
-- A workflow tells a drone to wait for the Queen's word before it builds. Nothing refuses a request or a lasting step before she gave it.
+- While a plan waits for the Queen, writes from the shell, commits with plain git in a worktree of the drone's own and the tools of Codex and agy are not refused: the drone is only told not to build.
 - A directive keeps the workflow it started with.
 - A file that `borg setup` wrote for a workflow that is built in says what borg said when it was written.
 - A drone rests, for the item that says it waits for the Queen's words, after the hook at the end of a turn. Claude Code runs none when she interrupts a turn, and the drone then counts as working until its next turn ends.

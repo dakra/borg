@@ -122,6 +122,8 @@ For a drone:
   borg settle N                close a question the Queen answered in the terminal
   borg reply [--to N] TEXT     answer a question
   borg report TEXT             the directive's result, for its asker
+  borg plan TEXT               put up the plan for the Queen to accept, where
+                               the directive's workflow has her accept it
   borg mail                    fetch waiting mail
   borg handover [--size SIZE] [--effort EFFORT] [TEXT]
                                hand the directive to a fresh body, of another
@@ -185,6 +187,7 @@ var commands = map[string]func(e *env, args []string) error{
 	"ask":          cmdAsk,
 	"reply":        cmdReply,
 	"report":       cmdReport,
+	"plan":         cmdPlan,
 	"mail":         cmdMail,
 	"handover":     cmdHandover,
 	"hook":         cmdHook,

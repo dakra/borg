@@ -91,8 +91,13 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	default:
 		req.Workflow, named = subs.Workflow, "the cube's "+home.CubeFile+" or "+home.SubscriptionsFile+": "
 	}
-	if _, err := home.ReadWorkflow(s.workflows(), req.Workflow); err != nil {
+	flow, err := home.ReadWorkflow(s.workflows(), req.Workflow)
+	if err != nil {
 		return api.Started{}, errorf(http.StatusBadRequest, "%s%v", named, err)
+	}
+	plan := ""
+	if flow.Plan {
+		plan = home.PlanWaits
 	}
 	runs, err := s.runFor(home.Directive{Harness: req.Harness, Model: req.Model, Size: req.Size, Effort: req.Effort})
 	if err != nil {
@@ -141,6 +146,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Size:     req.Size,
 		Effort:   req.Effort,
 		Workflow: req.Workflow,
+		Plan:     plan,
 		Grants:   granted,
 		Created:  s.now(),
 	}, words)

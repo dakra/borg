@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -128,6 +129,8 @@ func (Pi) ParseHook(event string, stdin []byte) Hook {
 			Command string `json:"command"`
 			URL     string `json:"url"`
 			Query   string `json:"query"`
+			Path    string `json:"path"`
+			File    string `json:"file_path"`
 		} `json:"tool_input"`
 	}
 	_ = json.Unmarshal(stdin, &in) // a hook without usable input is still an event
@@ -141,6 +144,9 @@ func (Pi) ParseHook(event string, stdin []byte) Hook {
 	}
 	if strings.EqualFold(in.Tool, "bash") {
 		h.Command = in.Input.Command
+	}
+	if event == EventTool && (strings.EqualFold(in.Tool, "edit") || strings.EqualFold(in.Tool, "write")) {
+		h.Edits, h.Path = true, cmp.Or(in.Input.Path, in.Input.File)
 	}
 	// A turn also starts for a message that is not a submitted prompt.
 	if event == EventPrompt && in.Type != "" && in.Type != "user" {

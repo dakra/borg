@@ -135,6 +135,10 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 	if err != nil {
 		return api.Started{}, err
 	}
+	if top.Plan == home.PlanWaits && req.Workspace != home.WorkspaceNone {
+		return api.Started{}, errorf(http.StatusConflict, "%s. A request with --workspace none may go now",
+			planWaits(top, parent.ID == top.ID, "Work that changes files"))
+	}
 	if budget := s.budgetOf(top); depth+1 > budget.Depth {
 		return api.Started{}, errorf(http.StatusConflict,
 			"the budget of %s allows requests %d deep, and you are at depth %d: do this work yourself, or ask the Queen to raise it with `borg budget`",

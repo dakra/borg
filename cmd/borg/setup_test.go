@@ -473,7 +473,7 @@ func TestAreaAdd(t *testing.T) {
 func TestAnsweringSeveralItems(t *testing.T) {
 	w := newWorld(t)
 	repo := w.project()
-	w.must(w.queen("new", "--dir", repo, "Look around."))
+	w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "Look around."))
 	for _, name := range []string{"a", "b", "c", "d"} {
 		if err := os.Mkdir(filepath.Join(repo, name), 0o755); err != nil {
 			t.Fatal(err)

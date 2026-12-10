@@ -116,7 +116,7 @@ func TestWhereBorgNewStarts(t *testing.T) {
 func TestProposingGrantsForAnArea(t *testing.T) {
 	w := newWorld(t)
 	repo := w.project()
-	w.must(w.queen("new", "--dir", repo, "Look at billing."))
+	w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "Look at billing."))
 	if out := w.must(w.droneIn(repo, "act", "area", "billing", "--description", "Invoices", "--project", ".", "--grant", "commit", "-g", "run:make test")); !strings.Contains(out, "item 1 in her inbox") {
 		t.Errorf("act area printed %q", out)
 	}
@@ -137,7 +137,7 @@ func TestAnAreasCommandsFromTheProposalToTheClose(t *testing.T) {
 	w := newWorld(t)
 	repo := w.project()
 	var first, second api.Started
-	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--json", "Look at billing."))), &first); err != nil {
+	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "--json", "Look at billing."))), &first); err != nil {
 		t.Fatal(err)
 	}
 	w.must(w.droneIn(repo, "act", "area", "billing", "--description", "Invoices", "--project", ".",
@@ -148,7 +148,7 @@ func TestAnAreasCommandsFromTheProposalToTheClose(t *testing.T) {
 	w.must(w.queen("answer", "1", "accept"))
 	w.must(w.queen("close", first.Directive))
 
-	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--worktree", "--json", "Change it."))), &second); err != nil {
+	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--workflow", "auto", "--worktree", "--json", "Change it."))), &second); err != nil {
 		t.Fatal(err)
 	}
 	record := filepath.Join(w.home, "directives", second.Directive, "record.md")

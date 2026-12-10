@@ -132,6 +132,10 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 	if err != nil {
 		return api.Acted{}, err
 	}
+	// An area is a proposal, which waits for the Queen in any case.
+	if top.Plan == home.PlanWaits && req.Action != actArea {
+		return api.Acted{}, errorf(http.StatusConflict, "%s", planWaits(top, d.ID == top.ID, "A lasting step"))
+	}
 	if err := s.site(d.Host).reach(ctx); err != nil {
 		return api.Acted{}, err
 	}

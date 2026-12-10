@@ -291,6 +291,14 @@ func cmdReport(e *env, args []string) error {
 	return droneText(e, "/v1/report", api.ReportRequest{Text: text})
 }
 
+func cmdPlan(e *env, args []string) error {
+	text, err := textFrom(args, e.stdin)
+	if err != nil {
+		return err
+	}
+	return droneText(e, "/v1/plan", api.PlanRequest{Text: text})
+}
+
 func cmdMail(e *env, args []string) error {
 	return droneText(e, "/v1/mail", nil)
 }

@@ -40,7 +40,10 @@ func TestADirectiveFollowsTheFirstWorkflowThatIsNamed(t *testing.T) {
 	c := newCube(t)
 	follows := func(req api.NewRequest) string {
 		t.Helper()
-		return c.directive(c.begin(req).Directive).Workflow
+		var started api.Started
+		req.Words = "work"
+		c.must("block:queen", "POST", "/v1/new", req, &started)
+		return c.directive(started.Directive).Workflow
 	}
 	// Where nothing names one, it is the one that is built in for that.
 	if got := follows(api.NewRequest{Dir: c.work}); got != home.WorkflowTalk {
@@ -127,10 +130,10 @@ func TestTheBriefTellsADroneItsWorkflow(t *testing.T) {
 	}
 
 	// A drone that talks the work through asks in its reply.
-	talk := c.begin(api.NewRequest{Dir: c.work})
+	talk := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowTalk})
 	check("a directive that follows talk", c.brief(talk.RexBlock),
 		[]string{"\n## The workflow talk\n\nThis is how the Queen has her directives of this kind done, in her words. Where it differs from what stands above, it holds.\n\n" +
-			"Talk the work through with the Queen before you build.\n", "Until she tells you to start, change no files and have none changed.", inReply, title},
+			"Talk the work through with the Queen before you build.\n", "Until she accepts your plan, change no files and have none changed.", inReply, title},
 		[]string{inInbox, "Say it in your reply as well"})
 	// One that goes ahead asks in her inbox.
 	auto := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowAuto})
@@ -166,7 +169,7 @@ func TestTheBriefTellsADroneItsWorkflow(t *testing.T) {
 func TestADroneThatWaitsForTheQueensWordsIsInHerInbox(t *testing.T) {
 	c := newCube(t)
 	c.twoAreas()
-	top := c.begin(api.NewRequest{Dir: c.work})
+	top := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowTalk})
 	block := top.RexBlock
 	waits := func(what string, want bool) {
 		t.Helper()
@@ -407,7 +410,7 @@ func TestADroneWithSomethingUnderWayDoesNotWaitForTheQueen(t *testing.T) {
 
 func TestTheQueenIsWithADirectiveInTheTerminalOfADroneThatHoldsIt(t *testing.T) {
 	c := newCube(t)
-	top := c.begin(api.NewRequest{Dir: c.work})
+	top := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowTalk})
 	drones, err := c.srv.Store.Drones(true)
 	if err != nil {
 		t.Fatal(err)
@@ -423,7 +426,7 @@ func TestTheQueenIsWithADirectiveInTheTerminalOfADroneThatHoldsIt(t *testing.T) 
 
 func TestADroneNoLongerWaitsWhenItEndsOrItsDirectiveCloses(t *testing.T) {
 	c := newCube(t)
-	top := c.begin(api.NewRequest{Dir: c.work})
+	top := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowTalk})
 	c.firstTurn(top.RexBlock)
 	if turns := c.turns(); len(turns) != 1 {
 		t.Fatalf("with the drone at rest the inbox has %+v", c.items())
@@ -465,7 +468,7 @@ func TestTheDroneThatHoldsARequestIsItsNewestBody(t *testing.T) {
 
 func TestADirectiveThatIsItsOwnAncestorStopsTheWalkToItsTop(t *testing.T) {
 	c := newCube(t)
-	top := c.begin(api.NewRequest{Dir: c.work})
+	top := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowTalk})
 	if _, err := c.srv.Home.UpdateDirective(top.Directive, "a loop", func(d *home.Directive) { d.Parent = top.Directive }); err != nil {
 		t.Fatal(err)
 	}

@@ -71,6 +71,12 @@ type Directive struct {
 	// Workflow names the workflow of a directive the Queen started; empty
 	// for none.
 	Workflow string `toml:"workflow,omitempty"`
+	// Plan says where the plan of a directive the Queen started stands,
+	// where its workflow has her accept the plan: PlanWaits until she
+	// accepts it, PlanAccepted after. Empty where nothing waits for a
+	// plan. Accepted is when she last accepted one.
+	Plan     string    `toml:"plan,omitempty"`
+	Accepted time.Time `toml:"accepted,omitempty"`
 	// Grants are the lasting actions the vinculum performs without asking
 	// the Queen, for a directive she started and all requested under it:
 	// commit, land, push, pr, or run: and one exact command line.
@@ -78,6 +84,12 @@ type Directive struct {
 	Budget  *Budget   `toml:"budget,omitempty"` // on a top directive, over the cube's
 	Created time.Time `toml:"created"`
 }
+
+// Where a directive's plan stands.
+const (
+	PlanWaits    = "waits"
+	PlanAccepted = "accepted"
+)
 
 // Workspaces a request can name.
 const (
