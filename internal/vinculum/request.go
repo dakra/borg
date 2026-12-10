@@ -107,6 +107,16 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		return api.Started{}, errorf(http.StatusBadRequest,
 			"give the request a name, a few words that say what the work is: --name NAME")
 	}
+	return s.startRequest(ctx, asker, area, req, text, "")
+}
+
+// startRequest starts a directive under the asker's, with a drone of the
+// area, or of no area where it is the zero one. review names the review of
+// a workflow that it is, or is "".
+func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.Area, req api.RequestRequest, text, review string) (api.Started, error) {
+	if _, known := s.Adapters[req.Harness]; req.Harness != "" && !known {
+		return api.Started{}, errorf(http.StatusBadRequest, "there is no harness %q: there are %s", req.Harness, strings.Join(harness.Names, ", "))
+	}
 	m := s.site(hostFor(asker, area))
 	if err := m.reach(ctx); err != nil {
 		return api.Started{}, err
@@ -139,7 +149,11 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		return api.Started{}, errorf(http.StatusConflict, "%s. A request with --workspace none may go now",
 			planWaits(top, parent.ID == top.ID, "Work that changes files"))
 	}
-	if budget := s.budgetOf(top); depth+1 > budget.Depth {
+	if review != "" {
+		if err := s.reviewUnderWay(top, review); err != nil {
+			return api.Started{}, err
+		}
+	} else if budget := s.budgetOf(top); depth+1 > budget.Depth {
 		return api.Started{}, errorf(http.StatusConflict,
 			"the budget of %s allows requests %d deep, and you are at depth %d: do this work yourself, or ask the Queen to raise it with `borg budget`",
 			top.ID, budget.Depth, depth)
@@ -156,6 +170,7 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		Workspace: req.Workspace,
 		Dir:       base,
 		Host:      m.host,
+		Review:    review,
 		Created:   s.now(),
 	}
 	runs, err := s.runsFor(&child, req, area, asker, top)
@@ -209,42 +224,58 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 // runsFor decides what the drone of a requested directive runs on, sets it
 // in the directive's header and returns the body that was picked. That is
 // the model the area names. Else, for a request that names no size, asks
-// for no review and goes to an area that names no harness, it is the model
-// the Queen named for the top directive. Else it is a model of the size the
-// request names, on the harness the area names or the one the top directive
-// is held to; a review is held to the area's harness alone. It answers with
-// an error when no body can be had for it now.
+// for no review, names no harness but the top directive's and goes to an
+// area that names no harness, it is the model the Queen named for the top
+// directive. Else it is a model of the size the request names, on the
+// harness the request names, else the area's, else the one the top
+// directive is held to; a review is held to the first two alone. It
+// answers with an error when no body can be had for it now.
 func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, top home.Directive) (run, error) {
 	subs, err := s.subscriptions()
 	if err != nil {
 		return run{}, err
 	}
-	if child.Effort, err = s.effortUnder(subs, top, req.Effort); err != nil {
+	// The size and effort of a review that a workflow names are the
+	// Queen's standing word, as an area's model is.
+	if child.Review != "" && req.Effort != "" {
+		child.Effort = req.Effort
+	} else if child.Effort, err = s.effortUnder(subs, top, req.Effort); err != nil {
 		return run{}, err
 	}
 	switch {
 	case area.Model != "":
-		if req.Size != "" {
-			return run{}, errorf(http.StatusBadRequest, "the area %s names the model its drones run on: ask without --size", area.Name)
+		if req.Size != "" || req.Harness != "" {
+			return run{}, errorf(http.StatusBadRequest, "the area %s names the model its drones run on: ask without --size and --harness", area.Name)
 		}
 		child.Harness, child.Model = runsOn(area, asker.Harness, asker.Model)
-	case req.Size == "" && !req.Review && area.Harness == "" && top.Model != "":
+	case area.Harness != "" && req.Harness != "" && req.Harness != area.Harness:
+		return run{}, errorf(http.StatusBadRequest, "the drones of the area %s run on %s: ask without --harness", area.Name, area.Harness)
+	case req.Size == "" && !req.Review && cmp.Or(req.Harness, top.Harness) == top.Harness && area.Harness == "" && top.Model != "":
 		child.Harness, child.Model = top.Harness, top.Model
 	default:
-		if child.Harness = area.Harness; !req.Review {
-			child.Harness = cmp.Or(area.Harness, top.Harness)
+		if child.Harness = cmp.Or(req.Harness, area.Harness); !req.Review {
+			child.Harness = cmp.Or(req.Harness, area.Harness, top.Harness)
 		}
-		if child.Size, err = s.sizeUnder(subs, top, req.Size); err != nil {
+		if child.Review != "" && req.Size != "" {
+			child.Size = req.Size
+		} else if child.Size, err = s.sizeUnder(subs, top, req.Size); err != nil {
 			return run{}, err
 		}
 	}
 	if req.Review {
 		switch own := vendorOf(subs, asker); {
+		case own != "" && req.Harness != "" && home.VendorOf(req.Harness) == own:
+			return run{}, errorf(http.StatusConflict,
+				"%s runs %s's models, like the model you run on: ask for another harness, or without --review", req.Harness, own)
 		case own != "" && child.Harness != "" && home.VendorOf(child.Harness) == own:
 			return run{}, errorf(http.StatusConflict,
 				"the drones of the area %s run on %s, which is %s's like the model you run on. Where a review by that vendor will do, ask without --review",
 				area.Name, child.Harness, own)
 		case child.Model != "":
+		case own == "" && child.Review != "":
+			return run{}, errorf(http.StatusConflict,
+				"who makes the model you run on is not known for %s, so no other vendor can be picked. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s",
+				asker.Harness, child.Review, top.Workflow)
 		case own == "":
 			return run{}, errorf(http.StatusConflict,
 				"who makes the model you run on is not known for %s, so no other vendor can be picked: ask without --review", asker.Harness)
@@ -256,12 +287,24 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 	if none := (*noBody)(nil); errors.As(err, &none) {
 		// With only the vendor in the way the drone decides; the Queen
 		// is asked when the size has nothing left at all.
-		if child.Avoid != "" {
+		if child.Avoid != "" && child.Review == "" {
 			if _, err := s.pick(subs, child.Harness, child.Size, ""); err == nil {
 				return run{}, errorf(http.StatusConflict, "%v. Where a review by %s's own model will do, ask again without --review", none, child.Avoid)
 			}
 		}
-		return run{}, s.outOfBodies(asker, none, "a drone of the area "+area.Name+" "+none.where())
+		// A review that no subscription can ever give is not waited for.
+		if child.Avoid != "" && child.Review != "" && !slices.ContainsFunc(subs.List, func(sub home.Subscription) bool {
+			return sub.Vendor != child.Avoid && sub.Models[child.Size] != "" && (child.Harness == "" || sub.Harness == child.Harness)
+		}) {
+			return run{}, errorf(http.StatusConflict,
+				"%v. No subscription of another vendor has a model of the size %s. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s",
+				none, child.Size, child.Review, top.Workflow)
+		}
+		who := "a drone of the area " + area.Name
+		if child.Review != "" {
+			who = "a drone for the review " + child.Review + " of the workflow"
+		}
+		return run{}, s.outOfBodies(asker, none, who+" "+none.where())
 	} else if err != nil {
 		return run{}, err
 	}
@@ -328,7 +371,13 @@ func (s *Server) report(ctx context.Context, c caller, req api.ReportRequest) (a
 	if err := s.Home.AppendRecord(d.ID, drone.Designation, "report", text, s.now()); err != nil {
 		return api.Text{}, err
 	}
-	if _, err := s.Home.UpdateDirective(d.ID, "delivered", func(d *home.Directive) { d.State = home.StateDelivered }); err != nil {
+	now := s.now()
+	if _, err := s.Home.UpdateDirective(d.ID, "delivered", func(d *home.Directive) {
+		d.State = home.StateDelivered
+		if d.Review != "" {
+			d.Reviewed = now
+		}
+	}); err != nil {
 		return api.Text{}, err
 	}
 	s.publish("directive.delivered", d.ID, drone.Designation, "")

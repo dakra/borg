@@ -195,7 +195,7 @@ key = "…"
 - Both files are read anew for every body, and a file that cannot be read stops every start.
 - An `[[api]]` block is an account with the API of a model: the `url` of an endpoint that takes the requests of Anthropic's Messages API, the `model`, and the `key` that is sent as `x-api-key`, which a server that asks for none does without. Only the file in her config directory defines APIs, because a cube's home is committed with all it holds. A `cube.toml` that defines one is an error, like one that defines a subscription.
 - `namer` names the API whose model names a directive that she starts without a name. It is taken from the first file that has one, and the cube for her work, say, holds `namer = "bedrock"`. `namer = ""` in a cube's `cube.toml` leaves its directives to their first words. A `namer` that names no API that is defined is an error.
-- A request names a size and an effort, up to what its top directive's budget allows. One that names none gets those of `[request]`, or the budget's where they are lower. It runs on the harness its area names, else on the one its top directive is held to: an area's harness is that of its own drones. Under a top directive whose model the Queen named, a request without a size runs on that model.
+- A request names a size and an effort, up to what its top directive's budget allows. One that names none gets those of `[request]`, or the budget's where they are lower. It runs on the harness it names with `--harness`, else on the one its area names, else on the one its top directive is held to: an area's harness is that of its own drones, and a request to it that names another harness is refused. Under a top directive whose model the Queen named, a request that names no size and no other harness runs on that model.
 - An area that names its model keeps to it for its own drones, and the budget's size does not bound it: it is the Queen's standing word. A body that answers for an area whose harness takes the place of its asker's model is of the size of a request that names none.
 - A request for a review names the vendor of its asker's model as the one to avoid, and its body comes from a subscription of another vendor, whatever harness its top directive is held to. When only the vendor stands in the way, the asker is told, and decides whether a review by the same vendor will do.
 - No other size is ever used in place of the one asked for. When no body is left, a request or a hand over is refused and a question waits in the Queen's inbox, which parks the asking directive. Her answer reaches the drone as mail, and it asks again. When she marks a subscription as available, or the time of its mark is over, the question closes and the drone is told to ask again.
@@ -219,6 +219,7 @@ Talk the work through with the Queen before you build.
 - **Header:**
   - `questions` says where the drone puts a question to her. With `reply` it asks in its reply in its terminal and ends its turn, and her inbox says that it waits for her words, as "Questions" describes. With `inbox`, which holds where the header says nothing, a question is an item of its own in her inbox.
   - `plan = true` has the drone put up its plan for her to accept before it builds, as "Plan" describes. Where the header says nothing, no plan is accepted.
+  - `reviews` names the reviews the work has before it lasts, as "Reviews" describes: `reviews = ["other", "claude:xl"]`. Each is `other`, for a drone of another vendor than the one whose work it is, or a harness, each with `:SIZE` for a size of model, `:EFFORT` for an effort, or both in that order, as in `claude:xl:max`.
   - A key that is no setting is an error.
 - **Body:** what the drone is told, as it stands. It is a section of the brief of the drone of a directive she started, which says that it holds before the rest of the brief where the two differ. A drone that a drone asked for is not told it.
 - Two workflows are built in, and a file of the same name takes the place of one.
@@ -240,6 +241,20 @@ A directive whose workflow has `plan = true` builds only after the Queen accepts
 - **Her answer:** `borg answer N accept` lets the drone build. The plan goes into the record as a decision, and the drone is told by mail, which reaches it with her next prompt while she is in its terminal. Her words in place of an accept reach the drone as mail and close the item, and the drone puts the plan up again. Her "go" in the terminal is no accept.
 - While the plan is in her inbox, no item says that its drone waits for her words.
 
+### Reviews
+
+A workflow that names reviews has the work under a directive she started reviewed before it lasts.
+
+- **Asking:** `borg review TEXT` from a drone of the directive or of one requested under it starts a request for each review that has none under way, where TEXT says what changed, where, and what it is for.
+  - A review is under way while it is open and was asked for since the plan was accepted, or since the directive started where she accepted none. One that was closed without a report, or whose drone did not start, is asked for again.
+  - While the plan waits for her accept, `borg review` is refused. It fails when no review starts and none is under way, and says why for each.
+  - The request has no area, changes no files and works where the drone that asked works. Its header names the review in `review`. The depth of the budget does not hold it back.
+  - `other` picks a body of another vendor than the asker's, as `borg request --review` does. Where none is left, the Queen is asked, as for a request that finds no body. Where no subscription of another vendor has a model of the size, or the asker's vendor is not known, the drone is told to ask her to change the workflow's review. A harness picks a body on that harness, as `borg request --harness` does.
+  - A review is of the size and at the effort it names, which the budget does not bound: the workflow is her standing word. One that names no size runs on what a request that names no size runs on, and one that names no effort runs at the effort of a request that names none. A body that answers a question of the review's drone for an area is of neither the size nor the effort the review names: where the area names no model, it is of the size and at the effort of a request that names neither.
+  - Its drone is told to look for what is wrong, to check each finding against the code, and to report them most severe first, or that it found nothing. The report reaches the asker as mail, and `reviewed` in the header says when it came.
+- **The gate:** a commit, a landing, a push or a pull request under the directive is refused until each review that the workflow names has been asked for and has reported since she last accepted the plan, or since the directive started where she accepted none. A new plan that she accepts needs reviews of its own. A command line and the proposal of an area do not wait for reviews. While the workflow cannot be read, the steps are refused as well.
+- A drone that builds is told the reviews in its brief. A workflow that names none holds nothing back, and `borg review` refuses with how to ask for a review of one's own.
+
 ### Directive
 
 A directive is a directory, called by the day it was made and its name, with a number after it where that day has the name already. A child directive has its own directory and names its parent.
@@ -250,7 +265,7 @@ A directive is a directory, called by the day it was made and its name, with a n
   - A cube without a namer names the directive by the first five of her words. So does a namer that gives no name, and `borg new` then says why.
 
 - **`directive.md` header:** state (open, delivered, closed), asker, parent, area, the machine its drones run on when it is not the Queen's (`host`), what its drones run on, workspace, the branch of its worktree and the directory that was taken from, the workflow of a directive she started and where its plan stands (`plan`, `accepted`), grants, budget.
-  What its drones run on is a `size`, or a `model` that was named outright, with an `effort`, and the `harness` it is held to. `avoid` names the vendor a review's drones do not run on.
+  What its drones run on is a `size`, or a `model` that was named outright, with an `effort`, and the `harness` it is held to. `avoid` names the vendor a review's drones do not run on. `review` names the review of a workflow that a requested directive is, and `reviewed` when its drone reported.
   The grant `commit` is the commit setting: with it the vinculum commits at once, without it the Queen checks first.
   Parked is shown, not stored: an open directive is parked while a question, an approval or a plan of it waits in the inbox, or its drone waits for her words.
 - **`directive.md` body:** the Queen's words, verbatim, with times, appended as she says them.
@@ -420,7 +435,8 @@ Names are provisional.
 | `borg ask TARGET` | A quick question to an area, a drone or the asker. Waits for the answer up to a limit; past it, the answer arrives as mail. `queen` puts it in her inbox |
 | `borg settle N` | Close its own question N in the inbox, once the Queen answered it in the terminal |
 | `borg reply [--to N]` | The answer to a question: question N, or the only one open |
-| `borg request AREA --workspace W --name NAME` | Real work: a child directive, with a name, size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, and `--review` asks for a drone of another vendor than the asker's |
+| `borg request AREA --workspace W --name NAME` | Real work: a child directive, with a name, size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, `--review` asks for a drone of another vendor than the asker's, and `--harness` for one on that harness |
+| `borg review TEXT` | Have the work reviewed as the workflow of the directive the Queen started names: a request for each review that has none under way |
 | `borg mail` | Fetch what is waiting |
 | `borg report` | The result to the asker, with the evidence that the request is met, or that it was called off and what is left |
 | `borg plan` | Put up the plan for the Queen to accept, where the workflow of the directive she started has her accept it |
@@ -498,7 +514,7 @@ They do not hold against a drone that works to get around them; that takes isola
 - **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write. While a plan waits for the Queen, it also refuses the tools that edit files where the work is, as "Plan" describes.
 - **A marked session holds no grants.** Its requests always reach the Queen, and the item says what the session had read.
 - **The result** of a directive she started waits in the inbox. Accepting it closes the directive, and with it the questions of the directive that are still open; her words send it back to the drone. So do her words to the drone after its report, in its terminal or as the answer to one of its questions: the directive is open again, its record says why, and the drone is told to report again when it is done, also where its report still stands.
-- **Budgets hold by construction,** because the vinculum starts every body. The default is depth 5, twenty bodies at once per top directive, and no size or effort above the top drone's. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget under `[budget]`, with `depth`, `bodies`, `size` and `effort`, and the Queen changes it per directive with `borg budget`. A top directive whose model was named outright counts as the size of a directive that names none.
+- **Budgets hold by construction,** because the vinculum starts every body. The default is depth 5, twenty bodies at once per top directive, and no size or effort above the top drone's. The reviews a workflow names are bounded by none of the depth, the size and the effort, as "Reviews" describes. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget under `[budget]`, with `depth`, `bodies`, `size` and `effort`, and the Queen changes it per directive with `borg budget`. A top directive whose model was named outright counts as the size of a directive that names none.
 - **A question** a drone asked is closed by that drone once the Queen answers it in conversation. **An approval** is closed only by her, through the inbox.
 
 Two limits can be made real without isolation, each optional: a read-only account on a machine, named in the area's rules, and a read-only GitHub token for drones.
@@ -650,7 +666,6 @@ Several cubes side by side, shown together in the inbox.
 - **Isolation:** a sandbox, a separate user account, or a machine without credentials, for drones that read outside content.
 - **Standing directives.**
 - **Web and mobile clients.**
-- **Reviews in a workflow:** lasting steps that are held back until the reviews a workflow names have reported.
 
 ## Open
 
@@ -672,7 +687,7 @@ Several cubes side by side, shown together in the inbox.
 - An area names no size or effort of its own. Its drones run at what the request names.
 - A namer speaks the requests of Anthropic's Messages API alone, and sends its key as `x-api-key`. Amazon Bedrock takes that with a Bedrock API key and not with the credentials of a role, and an API that takes other requests, such as OpenAI's, cannot name directives.
 - The words of a directive go to the namer's API whole, whatever harness and vendor the directive's drone runs on.
-- With a model named outright that lacks the effort, a Codex or agy drone does not start. The Queen names a lower effort.
+- With a model named outright that lacks the effort, a Codex or agy drone does not start. The Queen names a lower effort, for a review in its workflow.
 - Mail for a drone whose harness reported an error waits until someone prompts the drone: the vinculum wakes a drone only at rest.
 - When the terminal of the drone of a requested directive is gone, its asker is not told, and waits for a report that does not come.
 - A drone that works on what its asker found missing after its report holds a delivered directive: it does not count in the budget, and `borg ls` and its asker's brief show its request as delivered.
@@ -688,7 +703,8 @@ Several cubes side by side, shown together in the inbox.
 - The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
 - The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.
-- A directive the Queen started closes only on her word. A drone is told to have what it built reviewed before it reports. Nothing checks that it did.
+- A directive the Queen started closes only on her word. A drone is told to have what it built reviewed before it reports. Nothing checks that it did, except where the workflow names reviews.
+- The reviews a workflow names hold back a lasting step once each has reported since the plan was accepted, whatever it covered: a review of an earlier state of the work counts as well. Commits with plain git in a worktree of the drone's own do not wait for them.
 - A drone is told to enter what it learned before it reports. Nothing checks that it did.
 - While a plan waits for the Queen, writes from the shell, commits with plain git in a worktree of the drone's own and the tools of Codex and agy are not refused: the drone is only told not to build.
 - A directive keeps the workflow it started with.

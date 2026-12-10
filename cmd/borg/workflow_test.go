@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -64,5 +66,27 @@ func TestAPlanFromTheDronesCommandToTheQueensAccept(t *testing.T) {
 	}
 	if out, err := w.droneIn(repo, "act", "run", "make").CombinedOutput(); err != nil || !strings.Contains(string(out), "waits for the Queen's word") {
 		t.Errorf("a lasting step after the plan is accepted: %v\n%s", err, out)
+	}
+}
+
+func TestAReviewFromTheDronesCommandToItsReport(t *testing.T) {
+	w := newWorld(t)
+	repo := w.project()
+	flows := filepath.Join(filepath.Dir(w.home), "config", "workflows")
+	if err := os.MkdirAll(flows, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(flows, "reviewed.md"), []byte("+++\nreviews = [\"claude\"]\n+++\nHave it reviewed.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.must(w.queen("new", "--dir", repo, "--workflow", "reviewed", "Fix it."))
+	if out, err := w.droneIn(repo, "act", "push").CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "this step waits for the reviews that the workflow reviewed names: claude did not report") {
+		t.Errorf("a push before the review: %v\n%s", err, out)
+	}
+	review := w.droneIn(repo, "review", "-")
+	review.Stdin = strings.NewReader("Look at main.txt.\n")
+	if out := w.must(review); !regexp.MustCompile(`^drone-2 reviews as claude, in the directive \S+-review-claude\.\n`).MatchString(out) {
+		t.Errorf("borg review printed:\n%s", out)
 	}
 }

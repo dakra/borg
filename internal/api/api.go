@@ -124,8 +124,16 @@ type RequestRequest struct {
 	// effort it runs at.
 	Size   string `json:"size,omitempty"`
 	Effort string `json:"effort,omitempty"`
-	// Review asks for a drone of another vendor than the caller's.
-	Review bool `json:"review,omitempty"`
+	// Review asks for a drone of another vendor than the caller's, and
+	// Harness for a drone on that harness.
+	Review  bool   `json:"review,omitempty"`
+	Harness string `json:"harness,omitempty"`
+}
+
+// ReviewRequest asks for the reviews that the workflow names, of the work
+// that Text says.
+type ReviewRequest struct {
+	Text string `json:"text"`
 }
 
 // AskRequest puts a quick question to an area, a drone, or "asker".

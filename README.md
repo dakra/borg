@@ -128,13 +128,14 @@ A workflow is a file in `~/.config/borg/workflows/`, and one of your own is a fi
 +++
 questions = "reply"    # the drone asks in its reply; "inbox" for an item in your inbox
 plan = true            # it builds once you accept its plan
+reviews = ["other", "claude:xl"]  # the reviews before a commit, a landing, a push or a pull request
 +++
 Talk the work through with me before you build.
-
-- Before you report, have another model review what was built.
 ```
 
 The text below the header is told to the drone as it stands, and is read again for each brief, so a change reaches a drone that runs with its next `borg brief`. Whether a directive waits for its plan is set when it starts.
+
+`reviews` names the reviews the work has before it lasts: `other` for a drone of another vendor than the one that built it, or a harness such as `claude` or `codex`, each with `:SIZE` for a size of model, `:EFFORT` for an effort, or both in that order, as in `claude:xl:max`. The drone asks for them with `borg review`, each reviewer reports to it, and it fixes what they find. A commit, a landing, a push or a pull request is refused until each review has reported since you accepted the plan, or since the directive started where it has no plan. The size and effort a review names are not bounded by the budget. The two built-in workflows name no reviews.
 
 The wait for your accept holds for what goes through borg and for those tools. Writes from the shell, commits in a worktree of the drone's own, and the tools of Codex and agy are only told to wait.
 

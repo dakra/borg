@@ -194,12 +194,13 @@ func cmdRequest(e *env, args []string) error {
 	size := o.str("size", "s")
 	effort := o.str("effort", "e")
 	review := o.flag("review")
+	harnessName := o.str("harness")
 	rest, err := o.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: borg request AREA --workspace worktree|shared|none --name NAME [--size SIZE] [--effort EFFORT] [--review] [--dir DIR] TEXT")
+		return errors.New("usage: borg request AREA --workspace worktree|shared|none --name NAME [--size SIZE] [--effort EFFORT] [--review] [--harness HARNESS] [--dir DIR] TEXT")
 	}
 	text, err := textFrom(rest[1:], e.stdin)
 	if err != nil {
@@ -215,7 +216,7 @@ func cmdRequest(e *env, args []string) error {
 		return err
 	}
 	var started api.Started
-	req := api.RequestRequest{Area: rest[0], Name: *name, Text: text, Workspace: *workspace, Dir: *dir, Size: *size, Effort: *effort, Review: *review}
+	req := api.RequestRequest{Area: rest[0], Name: *name, Text: text, Workspace: *workspace, Dir: *dir, Size: *size, Effort: *effort, Review: *review, Harness: *harnessName}
 	if err := c.call(context.Background(), "POST", "/v1/request", req, &started); err != nil {
 		return err
 	}
@@ -289,6 +290,14 @@ func cmdReport(e *env, args []string) error {
 		return err
 	}
 	return droneText(e, "/v1/report", api.ReportRequest{Text: text})
+}
+
+func cmdReview(e *env, args []string) error {
+	text, err := textFrom(args, e.stdin)
+	if err != nil {
+		return err
+	}
+	return droneText(e, "/v1/review", api.ReviewRequest{Text: text})
 }
 
 func cmdPlan(e *env, args []string) error {

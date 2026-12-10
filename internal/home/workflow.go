@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/dakra/borg/internal/harness"
 )
 
 // Workflow is how the drone of a directive that the Queen starts works with
@@ -26,6 +29,9 @@ type Workflow struct {
 	// Plan has the drone put up its plan for the Queen to accept before it
 	// builds.
 	Plan bool `toml:"plan"`
+	// Reviews names the reviews of the work before a lasting step that
+	// stays: each "other", or a harness, as ParseReview reads it.
+	Reviews []string `toml:"reviews"`
 
 	Body string `toml:"-"`
 }
@@ -121,6 +127,17 @@ func parseWorkflow(content string) (Workflow, error) {
 	default:
 		return w, fmt.Errorf("questions is %q, and not %s or %s", w.Questions, QuestionsReply, QuestionsInbox)
 	}
+	if len(w.Reviews) == 0 {
+		w.Reviews = nil
+	}
+	for i, name := range w.Reviews {
+		if _, err := ParseReview(name); err != nil {
+			return w, err
+		}
+		if slices.Contains(w.Reviews[:i], name) {
+			return w, fmt.Errorf("the review %q is named twice", name)
+		}
+	}
 	w.Body = strings.TrimSpace(body)
 	return w, nil
 }
@@ -166,7 +183,82 @@ func WorkflowFile(w Workflow) string {
 ` + fmt.Sprintf("questions = %q\n", w.Questions) + `
 # Whether the drone puts up its plan for you to accept before it builds.
 # Until you accept it, the vinculum refuses what would change files.
-` + fmt.Sprintf("plan = %t\n", w.Plan) + fence + "\n" + body
+` + fmt.Sprintf("plan = %t\n", w.Plan) + `
+# The reviews of the work before a commit, a landing, a push or a pull
+# request: "other" for a drone of another vendor than the one whose work it
+# is, or a harness, such as "claude" or "codex", each with ":SIZE" for a
+# size of model and ":EFFORT" for an effort, as in "claude:l",
+# "codex:xhigh" or "other:xl:max".
+` + "reviews = [" + quoted(w.Reviews) + "]\n" + fence + "\n" + body
+}
+
+// quoted joins names as the items of a TOML array.
+func quoted(names []string) string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = strconv.Quote(name)
+	}
+	return strings.Join(out, ", ")
+}
+
+// Review is one review that a workflow names: by a drone of another vendor
+// than the one whose work it reviews, or by a drone on a harness, at a size
+// of model and an effort, or at those of a request where none is named.
+type Review struct {
+	Other   bool
+	Harness string
+	Size    string
+	Effort  string
+}
+
+// ReviewOther is the review by a drone of another vendor.
+const ReviewOther = "other"
+
+// ParseReview reads a review as a workflow names it: "other" or a harness,
+// each with ":SIZE", ":EFFORT" or both in that order after it, as in
+// "claude:l", "codex:xhigh" or "other:xl:max".
+func ParseReview(name string) (Review, error) {
+	parts := strings.Split(name, ":")
+	var r Review
+	switch by := parts[0]; {
+	case by == ReviewOther:
+		r.Other = true
+	case slices.Contains(harness.Names, by):
+		r.Harness = by
+	default:
+		return r, fmt.Errorf("the review %q is by neither %s nor a harness, one of %s", name, ReviewOther, strings.Join(harness.Names, ", "))
+	}
+	rest := parts[1:]
+	if len(rest) > 0 && slices.Contains(Sizes, rest[0]) {
+		r.Size, rest = rest[0], rest[1:]
+	}
+	if len(rest) > 0 && slices.Contains(harness.Efforts, rest[0]) {
+		r.Effort, rest = rest[0], rest[1:]
+	}
+	switch {
+	case len(rest) == 0:
+		return r, nil
+	case slices.Contains(Sizes, rest[0]) || slices.Contains(harness.Efforts, rest[0]):
+		return r, fmt.Errorf("the review %q names %q out of place: a review names one size, then one effort, as in %s:xl:high", name, rest[0], parts[0])
+	default:
+		return r, fmt.Errorf("the review %q names %q, which is neither a size, one of %s, nor an effort, one of %s",
+			name, rest[0], strings.Join(Sizes, ", "), strings.Join(harness.Efforts, ", "))
+	}
+}
+
+// String says who reviews, for a sentence.
+func (r Review) String() string {
+	who := "a drone of another vendor"
+	if !r.Other {
+		who = "a drone on " + r.Harness
+	}
+	if r.Size != "" {
+		who += " of the size " + r.Size
+	}
+	if r.Effort != "" {
+		who += " at the effort " + r.Effort
+	}
+	return who
 }
 
 // BuiltInWorkflows returns the workflows that are built in, by name.

@@ -407,7 +407,7 @@ func TestSetup(t *testing.T) {
 	// the built-in ones say.
 	flows := filepath.Join(config, home.WorkflowsDir)
 	for _, builtIn := range home.BuiltInWorkflows() {
-		if got, err := home.ReadWorkflow(flows, builtIn.Name); err != nil || got != builtIn {
+		if got, err := home.ReadWorkflow(flows, builtIn.Name); err != nil || !reflect.DeepEqual(got, builtIn) {
 			t.Errorf("the file of the workflow %s says %+v, %v", builtIn.Name, got, err)
 		}
 		if file := read(filepath.Join(flows, builtIn.Name+".md")); !strings.Contains(file, "\n# Where the drone puts a question to you:") {

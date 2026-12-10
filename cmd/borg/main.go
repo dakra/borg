@@ -113,10 +113,12 @@ For a drone:
   borg brief                   who it is, its directive and the record
   borg note [-k KIND] TEXT     add to the directive's record
   borg request AREA --workspace worktree|shared|none --name NAME
-           [--size SIZE] [--effort EFFORT] [--review] [--dir DIR] TEXT
+           [--size SIZE] [--effort EFFORT] [--review] [--harness HARNESS]
+           [--dir DIR] TEXT
                                hand work to an area under a name, to a drone on
                                a model of the size, at the effort; --review
-                               picks one of another vendor
+                               picks one of another vendor, and --harness one
+                               on that harness
   borg ask TARGET TEXT         a quick question to an area, a drone or "asker";
                                "queen" puts it in the Queen's inbox
   borg settle N                close a question the Queen answered in the terminal
@@ -124,6 +126,8 @@ For a drone:
   borg report TEXT             the directive's result, for its asker
   borg plan TEXT               put up the plan for the Queen to accept, where
                                the directive's workflow has her accept it
+  borg review TEXT             have the work reviewed as the workflow names:
+                               a drone for each review, which reports as mail
   borg mail                    fetch waiting mail
   borg handover [--size SIZE] [--effort EFFORT] [TEXT]
                                hand the directive to a fresh body, of another
@@ -188,6 +192,7 @@ var commands = map[string]func(e *env, args []string) error{
 	"reply":        cmdReply,
 	"report":       cmdReport,
 	"plan":         cmdPlan,
+	"review":       cmdReview,
 	"mail":         cmdMail,
 	"handover":     cmdHandover,
 	"hook":         cmdHook,

@@ -68,6 +68,11 @@ type Directive struct {
 	// Avoid is the vendor a directive's drones do not run on: that of the
 	// drone whose work they review.
 	Avoid string `toml:"avoid,omitempty"`
+	// Review names the review of a workflow that a requested directive is,
+	// as the workflow names it; empty for work of other kinds. Reviewed is
+	// when its drone reported.
+	Review   string    `toml:"review,omitempty"`
+	Reviewed time.Time `toml:"reviewed,omitempty"`
 	// Workflow names the workflow of a directive the Queen started; empty
 	// for none.
 	Workflow string `toml:"workflow,omitempty"`

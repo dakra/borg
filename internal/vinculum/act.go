@@ -136,6 +136,11 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 	if top.Plan == home.PlanWaits && req.Action != actArea {
 		return api.Acted{}, errorf(http.StatusConflict, "%s", planWaits(top, d.ID == top.ID, "A lasting step"))
 	}
+	if why, err := s.reviewsMissing(top, req.Action); err != nil {
+		return api.Acted{}, err
+	} else if why != "" {
+		return api.Acted{}, errorf(http.StatusConflict, "%s", why)
+	}
 	if err := s.site(d.Host).reach(ctx); err != nil {
 		return api.Acted{}, err
 	}

@@ -310,6 +310,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/request", handle(s, droneOnly, s.request))
 	mux.HandleFunc("POST /v1/report", handle(s, droneOnly, s.report))
 	mux.HandleFunc("POST /v1/plan", handle(s, droneOnly, s.plan))
+	mux.HandleFunc("POST /v1/review", handle(s, droneOnly, s.review))
 	mux.HandleFunc("POST /v1/ask", handle(s, droneOnly, s.ask))
 	mux.HandleFunc("POST /v1/reply", handle(s, droneOnly, s.reply))
 	mux.HandleFunc("POST /v1/mail", handle(s, droneOnly, s.mail))

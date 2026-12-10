@@ -202,6 +202,13 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 				"building then waits until she accepts that one.\n")
 		}
 	}
+	if d.Review != "" {
+		b.WriteString("\n## Your review\n\n" + reviewerBrief(d))
+	}
+	reviews := s.reviewsBrief(d)
+	if reviews != "" {
+		b.WriteString("\n## Reviews\n\n" + reviews)
+	}
 	if rules := s.workspaceRules(d); rules != "" {
 		b.WriteString("\n## Your workspace\n\n" + rules)
 	}
@@ -225,6 +232,9 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		if d.Plan != "" {
 			b.WriteString("    borg plan TEXT               put up your plan for the Queen to accept\n")
 		}
+	}
+	if reviews != "" {
+		b.WriteString("    borg review TEXT             have the work reviewed as the workflow names\n")
 	}
 	if fromQueen || len(areas) > 0 {
 		b.WriteString(`    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]…
@@ -400,7 +410,11 @@ func (s *Server) requestsOf(id string) string {
 		if holder, err := s.Store.Holder(d.ID); err == nil {
 			who = holder.Designation
 		}
-		fmt.Fprintf(&b, "- %s, to the area %s (%s): %s\n", d.ID, d.Area, who, d.State)
+		to := "to the area " + d.Area
+		if d.Review != "" {
+			to = "the review " + d.Review
+		}
+		fmt.Fprintf(&b, "- %s, %s (%s): %s\n", d.ID, to, who, d.State)
 	}
 	return b.String()
 }

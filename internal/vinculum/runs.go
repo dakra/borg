@@ -212,13 +212,15 @@ func (s *Server) runFor(d home.Directive) (run, error) {
 // runForArea returns what a body of an area runs on that is started for a
 // drone's directive without holding one of its own: what the area names,
 // else what the directive's own body would. Where the area's harness takes
-// the place of a model that the directive names, the body is of the size
-// of a request that names none.
+// the place of a model that the directive names, the body is of the size of
+// a request that names none. For a review, whose size and effort the
+// workflow named for its own drone, it is of the size and effort of such a
+// request.
 func (s *Server) runForArea(area home.Area, asker store.Drone, d home.Directive) (run, error) {
 	if area.Harness != "" || area.Model != "" {
 		d.Harness, d.Model = runsOn(area, asker.Harness, asker.Model)
 	}
-	if d.Model == "" && d.Size == "" {
+	if d.Model == "" && d.Size == "" || d.Review != "" {
 		subs, err := s.subscriptions()
 		if err != nil {
 			return run{}, err
@@ -227,8 +229,15 @@ func (s *Server) runForArea(area home.Area, asker store.Drone, d home.Directive)
 		if err != nil {
 			return run{}, err
 		}
-		if d.Size, err = s.sizeUnder(subs, top, ""); err != nil {
-			return run{}, err
+		if d.Model == "" {
+			if d.Size, err = s.sizeUnder(subs, top, ""); err != nil {
+				return run{}, err
+			}
+		}
+		if d.Review != "" {
+			if d.Effort, err = s.effortUnder(subs, top, ""); err != nil {
+				return run{}, err
+			}
 		}
 	}
 	return s.runFor(d)
@@ -662,9 +671,9 @@ func (s *Server) runsBrief(drone store.Drone, d home.Directive, requests bool) s
 	for _, sub := range subs.List {
 		vendors[sub.Vendor] = true
 	}
-	if requests && len(vendors) > 1 {
+	if requests && len(vendors) > 1 && d.Review == "" && s.reviewsBrief(d) == "" {
 		b.WriteString("- Review comes before work is called done. Before you report what you built, request a review of it from the area it belongs to, " +
-			"with `--review`: it goes to a model of another vendor than yours. " +
+			"with `--review`: it goes to a model of another vendor than yours. `--harness NAME` asks for a drone on that harness. " +
 			"Where a review does not fit, such as for a change of a few lines, say so in your report.\n")
 	}
 	return b.String()

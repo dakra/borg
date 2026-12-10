@@ -3,6 +3,7 @@ package home
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -41,13 +42,14 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 	// built in. A header that leaves questions out sends them to the inbox,
 	// and one that leaves the plan out has none accepted.
 	write("careful.md", "+++\n+++\n\nPlan on paper first.\n\n- Then ask.\n")
-	write("talk.md", "+++\nquestions = \"reply\"\nplan = true\n+++\nJust talk.\n")
+	write("talk.md", "+++\nquestions = \"reply\"\nplan = true\nreviews = [\"other\", \"claude:l\"]\n+++\nJust talk.\n")
 	write("notes.txt", "no workflow")
 	write("Not A Name.md", "no workflow")
-	if w, err := ReadWorkflow(dir, "careful"); err != nil || w != (Workflow{Name: "careful", Questions: QuestionsInbox, Body: "Plan on paper first.\n\n- Then ask."}) {
+	if w, err := ReadWorkflow(dir, "careful"); err != nil || !reflect.DeepEqual(w, Workflow{Name: "careful", Questions: QuestionsInbox, Body: "Plan on paper first.\n\n- Then ask."}) {
 		t.Errorf("careful is %+v, %v", w, err)
 	}
-	if w, err := ReadWorkflow(dir, "talk"); err != nil || w != (Workflow{Name: "talk", Questions: QuestionsReply, Plan: true, Body: "Just talk."}) {
+	if w, err := ReadWorkflow(dir, "talk"); err != nil ||
+		!reflect.DeepEqual(w, Workflow{Name: "talk", Questions: QuestionsReply, Plan: true, Reviews: []string{"other", "claude:l"}, Body: "Just talk."}) {
 		t.Errorf("talk with a file is %+v, %v", w, err)
 	}
 	if names, err := Workflows(dir); err != nil || !slices.Equal(names, []string{"auto", "careful", "talk"}) {
@@ -58,7 +60,7 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 	for _, w := range BuiltInWorkflows() {
 		path := write("copy.md", WorkflowFile(w))
 		got, err := ReadWorkflow(dir, "copy")
-		if w.Name = "copy"; err != nil || got != w {
+		if w.Name = "copy"; err != nil || !reflect.DeepEqual(got, w) {
 			t.Errorf("%s was read back as %+v, %v", path, got, err)
 		}
 		os.Remove(path)
@@ -80,12 +82,19 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 		t.Errorf("a workflow with no directory for files: %v", err)
 	}
 	for content, want := range map[string]string{
-		"Just prose.\n":                        "no +++ header",
-		"+++\nquestions = \"aloud\"\n+++\n":    `questions is "aloud", and not reply or inbox`,
-		"+++\ngate = \"ask\"\n+++\n":           `"gate" is not a setting of a workflow`,
-		"+++\nplan = \"ask\"\n+++\n":           "toml:",
-		"+++\nquestions = \"reply\"\nTalk.\n":  "the +++ header is not closed",
-		"+++\nquestions = reply\n+++\nTalk.\n": "toml:",
+		"Just prose.\n":                             "no +++ header",
+		"+++\nquestions = \"aloud\"\n+++\n":         `questions is "aloud", and not reply or inbox`,
+		"+++\ngate = \"ask\"\n+++\n":                `"gate" is not a setting of a workflow`,
+		"+++\nplan = \"ask\"\n+++\n":                "toml:",
+		"+++\nreviews = [\"friend\"]\n+++\n":        `the review "friend" is by neither other nor a harness, one of claude, codex, agy, pi`,
+		"+++\nreviews = [\"codex:huge\"]\n+++\n":    `the review "codex:huge" names "huge", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
+		"+++\nreviews = [\"codex:xl:lots\"]\n+++\n": `the review "codex:xl:lots" names "lots", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
+		"+++\nreviews = [\"codex:\"]\n+++\n":        `the review "codex:" names "", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
+		"+++\nreviews = [\"other:max:xl\"]\n+++\n":  `the review "other:max:xl" names "xl" out of place: a review names one size, then one effort, as in other:xl:high`,
+		"+++\nreviews = [\"claude:l:l\"]\n+++\n":    `the review "claude:l:l" names "l" out of place: a review names one size, then one effort, as in claude:xl:high`,
+		"+++\nreviews = [\"pi\", \"pi\"]\n+++\n":    `the review "pi" is named twice`,
+		"+++\nquestions = \"reply\"\nTalk.\n":       "the +++ header is not closed",
+		"+++\nquestions = reply\n+++\nTalk.\n":      "toml:",
 	} {
 		path := write("bad.md", content)
 		if _, err := ReadWorkflow(dir, "bad"); err == nil || !strings.HasPrefix(err.Error(), path+": "+want) {
@@ -126,5 +135,23 @@ func TestTheWorkflowIsTheOneTheFirstFileNames(t *testing.T) {
 	if _, err := ReadSubscriptions(cube, shared); err == nil ||
 		err.Error() != cube+`: the workflow name "Not A Name" is not lower-case words joined by hyphens` {
 		t.Errorf("a workflow that is no name: %v", err)
+	}
+}
+
+func TestAReviewNamesWhoReviewsAtWhatSizeAndEffort(t *testing.T) {
+	for name, want := range map[string]Review{
+		"other":        {Other: true},
+		"claude:l":     {Harness: "claude", Size: "l"},
+		"codex:xhigh":  {Harness: "codex", Effort: "xhigh"},
+		"other:xl:max": {Other: true, Size: "xl", Effort: "max"},
+		"pi:s:low":     {Harness: "pi", Size: "s", Effort: "low"},
+	} {
+		if r, err := ParseReview(name); err != nil || r != want {
+			t.Errorf("%s reads as %+v, %v", name, r, err)
+		}
+	}
+	r, _ := ParseReview("other:xl:max")
+	if said := r.String(); said != "a drone of another vendor of the size xl at the effort max" {
+		t.Errorf("the review says %q", said)
 	}
 }
