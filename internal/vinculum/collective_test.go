@@ -1368,3 +1368,69 @@ func TestTheTerminalOfADroneThatEndedIsNotTheQueens(t *testing.T) {
 		t.Errorf("the hook of an ended drone printed %q", out)
 	}
 }
+
+func TestWhatTheHarnessSubmitsByItselfIsNotTheQueensWords(t *testing.T) {
+	c := newCube(t)
+	top := c.newDirective("work")
+	block := top.RexBlock
+	c.firstTurn(block)
+	words := func() string { return c.file("directives", top.Directive, "directive.md") }
+	stop := func(input string) {
+		t.Helper()
+		if out := c.hook(block, "stop", input); out != "" {
+			t.Fatalf("the stop hook printed %q", out)
+		}
+	}
+
+	// Work that the harness ran in the background reports back.
+	c.prompt(block, "<task-notification>\n<summary>Agent \"Look around\" finished</summary>\n</task-notification>")
+	if strings.Contains(words(), "Look around") {
+		t.Errorf("a notice of the harness is recorded as her words:\n%s", words())
+	}
+
+	// A prompt that the harness has scheduled is its own, and what she
+	// types is hers, also where it begins the same way.
+	stop(`{"session_crons":[{"id":"c1","schedule":"*/5 * * * *","recurring":true,"prompt":"check the build"}]}`)
+	c.prompt(block, "check the build")
+	if strings.Contains(words(), "check the build") {
+		t.Errorf("a scheduled prompt is recorded as her words:\n%s", words())
+	}
+	c.prompt(block, "check the build now")
+	c.endTurn(block)
+	if !strings.Contains(words(), "check the build now") {
+		t.Errorf("her words are not recorded:\n%s", words())
+	}
+
+	// What she types in its terminal is hers, also where the harness has
+	// scheduled the same.
+	stop(`{"session_crons":[{"id":"c1","schedule":"*/5 * * * *","recurring":true,"prompt":"check the build"}]}`)
+	c.must("block:queen", "POST", "/v1/presence", api.PresenceRequest{Block: block}, nil)
+	c.prompt(block, "check the build")
+	c.must("block:queen", "POST", "/v1/presence", api.PresenceRequest{}, nil)
+	if !strings.Contains(words(), "\ncheck the build\n") {
+		t.Errorf("what she typed where the drone has it scheduled is not recorded as hers:\n%s", words())
+	}
+
+	// Work in the background that reports back sets the drone to work, and
+	// what it waited for is taken away.
+	stop(`{"background_tasks":[{"id":"a1","type":"subagent","status":"running","description":"Look around"}]}`)
+	if turns := c.turns(); len(turns) != 1 {
+		t.Errorf("with the drone at rest, the inbox has %+v", c.items())
+	}
+	c.prompt(block, "<task-notification>\n<summary>Agent \"Look around\" finished</summary>\n</task-notification>")
+	if turns := c.turns(); len(turns) != 0 {
+		t.Errorf("with the report of a subagent, the inbox says the drone waits: %+v", turns)
+	}
+
+	// A report stands when what the harness submits comes after it.
+	c.prompt(block, "Go on.")
+	c.must(block, "POST", "/v1/report", api.ReportRequest{Text: "Shipped."}, nil)
+	c.endTurn(block)
+	c.prompt(block, "<task-notification>\n<summary>Background command finished</summary>\n</task-notification>")
+	if items := c.items(); len(items) != 1 || items[0].Kind != store.ItemResult {
+		t.Errorf("after a notice of the harness, the inbox has %+v", items)
+	}
+	if d := c.directive(top.Directive); d.State != home.StateDelivered {
+		t.Errorf("after a notice of the harness, the directive is %s", d.State)
+	}
+}

@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func TestCodexArgv(t *testing.T) {
 func TestCodexHooks(t *testing.T) {
 	c := Codex{}
 	h := c.ParseHook(EventTool, []byte(`{"session_id":"s1","transcript_path":"/t.jsonl","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push"}}`))
-	if h != (Hook{Event: EventTool, Tool: "Bash", Command: "git push", SessionID: "s1", Transcript: "/t.jsonl"}) {
+	if !reflect.DeepEqual(h, Hook{Event: EventTool, Tool: "Bash", Command: "git push", SessionID: "s1", Transcript: "/t.jsonl"}) {
 		t.Errorf("ParseHook = %+v", h)
 	}
 	if h := c.ParseHook(EventStart, []byte(`{"session_id":"s1","source":"startup"}`)); h.Source != "startup" || h.SessionID != "s1" {

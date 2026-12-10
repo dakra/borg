@@ -515,6 +515,7 @@ func (s *Server) ended(d store.Drone, why string) bool {
 	}
 	s.publish("drone.ended", d.Directive, d.Designation, why)
 	s.logf("%s ended: %s", d.Designation, why)
+	s.schedule(d.Designation, nil)
 	s.drop(d.Directive, d.Designation, "the drone has ended", store.ItemBlocked, store.ItemTurn)
 	return true
 }

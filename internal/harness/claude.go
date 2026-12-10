@@ -1,6 +1,10 @@
 package harness
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+)
 
 // Claude is the adapter for Claude Code.
 type Claude struct{}
@@ -64,6 +68,13 @@ func (Claude) Argv(s Start) []string {
 		s.Prompt)
 }
 
+// claudeNotice begins a prompt that Claude Code submits itself when work it
+// ran in the background reports back.
+const claudeNotice = "<task-notification>"
+
+// claudeCut ends a text in a stop hook's input that Claude Code cut short.
+var claudeCut = regexp.MustCompile(`\s*… \[\+\d+ chars\]$`)
+
 func (Claude) ParseHook(event string, stdin []byte) Hook {
 	var in struct {
 		SessionID  string `json:"session_id"`
@@ -76,6 +87,9 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 			URL     string `json:"url"`
 			Query   string `json:"query"`
 		} `json:"tool_input"`
+		Crons []struct {
+			Prompt string `json:"prompt"`
+		} `json:"session_crons"`
 	}
 	_ = json.Unmarshal(stdin, &in) // a hook without usable input is still an event
 	h := Hook{
@@ -89,6 +103,20 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 	}
 	if in.Tool == "Bash" {
 		h.Command = in.Input.Command
+	}
+	h.Automatic = event == EventPrompt && strings.HasPrefix(strings.TrimSpace(in.Prompt), claudeNotice)
+	for _, cron := range in.Crons {
+		text := strings.TrimSpace(cron.Prompt)
+		cut := claudeCut.FindStringIndex(text)
+		if cut != nil {
+			// A cut inside a character leaves half of it, which no prompt
+			// holds.
+			text = strings.TrimRight(strings.TrimSpace(text[:cut[0]]), "\uFFFD")
+		}
+		if text == "" {
+			continue // matches no prompt, or the start of every one
+		}
+		h.Scheduled = append(h.Scheduled, Scheduled{Prompt: text, Cut: cut != nil})
 	}
 	return h
 }

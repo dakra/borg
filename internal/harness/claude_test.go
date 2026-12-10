@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"slices"
 	"testing"
@@ -65,10 +66,10 @@ func TestClaudeArgv(t *testing.T) {
 func TestClaudeHooks(t *testing.T) {
 	c := Claude{}
 	h := c.ParseHook(EventPrompt, []byte(`{"session_id":"s1","transcript_path":"/t.jsonl","prompt":"hello","source":"compact"}`))
-	if h != (Hook{Event: EventPrompt, Source: "compact", Prompt: "hello", SessionID: "s1", Transcript: "/t.jsonl"}) {
+	if !reflect.DeepEqual(h, Hook{Event: EventPrompt, Source: "compact", Prompt: "hello", SessionID: "s1", Transcript: "/t.jsonl"}) {
 		t.Errorf("ParseHook = %+v", h)
 	}
-	if h := c.ParseHook(EventStop, []byte("not json")); h != (Hook{Event: EventStop}) {
+	if h := c.ParseHook(EventStop, []byte("not json")); !reflect.DeepEqual(h, Hook{Event: EventStop}) {
 		t.Errorf("ParseHook of garbage = %+v", h)
 	}
 
@@ -124,7 +125,7 @@ func TestClaudeToolHook(t *testing.T) {
 		// Only the shell's command is a command line.
 		`{"tool_name":"mcp__x__run","tool_input":{"command":"gh pr create"}}`: {Event: EventTool, Tool: "mcp__x__run"},
 	} {
-		if h := c.ParseHook(EventTool, []byte(input)); h != want {
+		if h := c.ParseHook(EventTool, []byte(input)); !reflect.DeepEqual(h, want) {
 			t.Errorf("ParseHook(%s) = %+v", input, h)
 		}
 	}
@@ -140,5 +141,37 @@ func TestClaudeToolHook(t *testing.T) {
 	}
 	if out := c.Reply(EventTool, Answer{}); out != "" {
 		t.Errorf("a tool call that goes ahead printed %q", out)
+	}
+}
+
+func TestClaudeSaysWhatItSubmitsAndWaitsForByItself(t *testing.T) {
+	c := Claude{}
+	notice := "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"
+	in, _ := json.Marshal(map[string]string{"prompt": notice})
+	if h := c.ParseHook(EventPrompt, in); !h.Automatic || h.Prompt != notice {
+		t.Errorf("a notice of background work is %+v", h)
+	}
+	if h := c.ParseHook(EventPrompt, []byte(`{"prompt":"What does <task-notification> mean?"}`)); h.Automatic {
+		t.Errorf("a typed prompt is %+v", h)
+	}
+
+	h := c.ParseHook(EventStop, []byte(`{
+	  "background_tasks": [{"id": "1", "type": "subagent", "status": "running", "agent_type": "general-purpose"}],
+	  "session_crons": [
+	    {"id": "c1", "schedule": "0 9 * * *", "recurring": true, "prompt": " check the build "},
+	    {"id": "c2", "schedule": "5 10 9 12 *", "recurring": false, "prompt": "Look at every open pull request… [+1234 chars]"},
+	    {"id": "c3", "schedule": "5 11 9 12 *", "recurring": false, "prompt": "   … [+1234 chars]"}]}`))
+	if !reflect.DeepEqual(h.Scheduled, []Scheduled{{Prompt: "check the build"}, {Prompt: "Look at every open pull request", Cut: true}}) {
+		t.Errorf("the scheduled prompts are %+v", h.Scheduled)
+	}
+	for prompt, want := range map[string]bool{
+		"check the build":     true,
+		"check the build now": false,
+		"Look at every open pull request, and say which can be merged.": true,
+		"Look at the build": false,
+	} {
+		if got := slices.ContainsFunc(h.Scheduled, func(s Scheduled) bool { return s.Submits(prompt) }); got != want {
+			t.Errorf("%q is scheduled: %v", prompt, got)
+		}
 	}
 }

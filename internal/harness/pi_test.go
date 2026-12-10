@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -82,7 +83,7 @@ func TestPiArgvAndExtension(t *testing.T) {
 func TestPiHooks(t *testing.T) {
 	p := Pi{}
 	h := p.ParseHook(EventTool, []byte(`{"session_file":"/s/x.jsonl","tool_name":"bash","tool_input":{"command":"git push","timeout":60}}`))
-	if h != (Hook{Event: EventTool, Tool: "bash", Command: "git push", Transcript: "/s/x.jsonl"}) {
+	if !reflect.DeepEqual(h, Hook{Event: EventTool, Tool: "bash", Command: "git push", Transcript: "/s/x.jsonl"}) {
 		t.Errorf("ParseHook = %+v", h)
 	}
 	if h := p.ParseHook(EventTool, []byte(`{"tool_name":"fetch","tool_input":{"url":"https://example.com"}}`)); h.Command != "" || h.Target != "https://example.com" {

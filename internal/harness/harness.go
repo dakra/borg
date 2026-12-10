@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 // Efforts are the reasoning efforts every harness takes, the lowest first.
@@ -81,6 +82,28 @@ type Hook struct {
 	Target     string // for tool: what a tool that reads the web is pointed at
 	SessionID  string
 	Transcript string
+
+	// Automatic, for prompt: the harness submitted the prompt itself, as
+	// when work it ran in the background reports back. Nobody typed it.
+	Automatic bool
+	// Scheduled, for stop: the prompts the harness submits by itself at
+	// times set.
+	Scheduled []Scheduled
+}
+
+// Scheduled is a prompt that a harness submits by itself at a time set.
+type Scheduled struct {
+	Prompt string // its text; its start where Cut
+	Cut    bool
+}
+
+// Submits reports whether a submitted prompt is this one.
+func (s Scheduled) Submits(prompt string) bool {
+	prompt = strings.TrimSpace(prompt)
+	if s.Cut {
+		return strings.HasPrefix(prompt, s.Prompt)
+	}
+	return prompt == s.Prompt
 }
 
 // Answer is what the vinculum wants a hook to do. The zero Answer lets the

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dakra/borg/internal/api"
@@ -492,8 +493,12 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 			s.tell(drone.Directive, 0, standing(drone.Designation, "compact"))
 		}
 	case harness.EventPrompt:
-		answer.Add = s.prompted(drone, h.Prompt)
+		// What the Queen types where she is, is hers, also where it is
+		// what the harness has scheduled.
+		scheduled := !s.present(drone.RexBlock) && s.scheduledFor(drone.Designation, h.Prompt)
+		answer.Add = s.prompted(drone, h.Prompt, h.Automatic || scheduled)
 	case harness.EventStop:
+		s.schedule(drone.Designation, h.Scheduled)
 		answer.Continue = s.turnEnded(drone)
 	case harness.EventTool:
 		answer.Deny = s.toolCalled(drone, h)
@@ -534,9 +539,10 @@ func (s *Server) toolCalled(drone store.Drone, h harness.Hook) string {
 }
 
 // prompted handles a prompt submitted in a drone's terminal, and returns
-// the mail to attach to it. Anything but the vinculum's own lines was typed
-// by the Queen and is recorded as her words.
-func (s *Server) prompted(drone store.Drone, prompt string) string {
+// the mail to attach to it. Anything but the vinculum's own lines and what
+// the harness submitted by itself, automatic, was typed by the Queen and is
+// recorded as her words.
+func (s *Server) prompted(drone store.Drone, prompt string, automatic bool) string {
 	s.setActivity(drone, store.ActivityWorking)
 	s.drop(drone.Directive, drone.Designation, "it works again", store.ItemTurn)
 	if top := s.openUnder(drone.Directive); drone.Question == 0 && top != "" {
@@ -546,7 +552,7 @@ func (s *Server) prompted(drone store.Drone, prompt string) string {
 		s.turnsMu.Unlock()
 	}
 	prompt = strings.TrimSpace(prompt)
-	hers := prompt != "" && prompt != FirstPrompt && prompt != WakeLine
+	hers := !automatic && prompt != "" && prompt != FirstPrompt && prompt != WakeLine
 	if hers {
 		s.herWords(drone.Directive, drone.Designation, prompt, drone.Question == 0)
 	}
@@ -627,6 +633,29 @@ func (s *Server) turnEnded(drone store.Drone) string {
 	s.setActivity(drone, store.ActivityIdle)
 	s.watchTurns(s.topOf(drone.Directive))
 	return ""
+}
+
+// schedule keeps what a drone's harness submits by itself at times set, as
+// its last stop hook said.
+func (s *Server) schedule(designation string, scheduled []harness.Scheduled) {
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	if len(scheduled) == 0 {
+		delete(s.scheduled, designation)
+		return
+	}
+	if s.scheduled == nil {
+		s.scheduled = map[string][]harness.Scheduled{}
+	}
+	s.scheduled[designation] = scheduled
+}
+
+// scheduledFor reports whether a prompt is one that the drone's harness
+// submits by itself at a time set.
+func (s *Server) scheduledFor(designation, prompt string) bool {
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	return slices.ContainsFunc(s.scheduled[designation], func(sc harness.Scheduled) bool { return sc.Submits(prompt) })
 }
 
 func (s *Server) setActivity(drone store.Drone, activity string) {

@@ -147,6 +147,11 @@ type Server struct {
 	waiters map[int64]chan struct{} // by question: closed when its answer arrives
 	nudged  map[string]bool         // by designation: bodies reminded to answer their question
 	halted  map[string]string       // by designation: blocked or error, where its harness reported that on the last look
+
+	// scheduled holds, by designation, the prompts a drone's harness
+	// submits by itself at times set, as its last stop hook said. mailMu
+	// guards it.
+	scheduled map[string][]harness.Scheduled
 }
 
 func (s *Server) now() time.Time {

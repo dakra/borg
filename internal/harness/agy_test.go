@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -92,7 +93,7 @@ func TestAgyArgvAndHooks(t *testing.T) {
 	}
 
 	first := a.ParseHook(EventPrompt, []byte(`{"conversationId":"c1","transcriptPath":"/t.jsonl","lastUserInput":"hello","invocationNum":0}`))
-	if first != (Hook{Event: EventPrompt, Prompt: "hello", SessionID: "c1", Transcript: "/t.jsonl"}) {
+	if !reflect.DeepEqual(first, Hook{Event: EventPrompt, Prompt: "hello", SessionID: "c1", Transcript: "/t.jsonl"}) {
 		t.Errorf("the first model call of a turn = %+v", first)
 	}
 	if later := a.ParseHook(EventPrompt, []byte(`{"conversationId":"c1","lastUserInput":"hello","invocationNum":2}`)); later.Event != "" || later.SessionID != "c1" {
@@ -169,7 +170,7 @@ func TestAgyToolHook(t *testing.T) {
 		`{"toolCall":{"name":"search_web","args":{"query":"borg cube"}}}`:                                        {Event: EventTool, Tool: "search_web", Target: "borg cube"},
 		`{"toolCall":{"name":"view_file","args":{"AbsolutePath":"/w/a.go"}}}`:                                    {Event: EventTool, Tool: "view_file"},
 	} {
-		if h := a.ParseHook(EventTool, []byte(input)); h != want {
+		if h := a.ParseHook(EventTool, []byte(input)); !reflect.DeepEqual(h, want) {
 			t.Errorf("ParseHook(%s) = %+v", input, h)
 		}
 	}

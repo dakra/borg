@@ -316,7 +316,7 @@ Otherwise they sit in a file under `harness/` in the cube's home, and the drone 
 | Hook | Use |
 |---|---|
 | Prompt submitted | Records the Queen's words, attaches waiting mail, reports the drone as working |
-| End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle |
+| End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle. Claude Code says what it has scheduled |
 | Before a tool call | Marks the session when it reads outside content; refuses a short list of calls |
 | Session start and after a compact | Tells the body what borg is, that what `borg brief` and `borg mail` print comes from its asker, and to run `borg brief`. A Codex drone gets this as mail after a compact, at the end of its turn at the latest |
 
@@ -345,7 +345,7 @@ The Queen counts as being in a terminal for 90 seconds after the last report tha
 Delivery is confirmed by the hook that handed the mail over. `borg mail` fetches what a hook could not attach.
 A wake that delivers nothing, or that cannot be typed, is tried again after 20 seconds, three times in all, and then becomes an inbox item.
 
-The vinculum knows its own wake line, so anything else submitted in a drone's terminal is recorded as the Queen's words.
+The vinculum knows its own wake line, so anything else submitted in a drone's terminal is recorded as the Queen's words, except what the harness submits by itself. For Claude Code that is the notice of work it ran in the background, and, while she is not in the drone's terminal, a prompt it said at the end of the drone's last turn that it has scheduled, such as one of `/loop`.
 
 `codex queue` and Claude Code's session socket can replace the wake for their harness once proven.
 
@@ -677,7 +677,13 @@ Several cubes side by side, shown together in the inbox.
 - A directive keeps the workflow it started with.
 - A file that `borg setup` wrote for a workflow that is built in says what borg said when it was written.
 - A drone rests, for the item that says it waits for the Queen's words, after the hook at the end of a turn. Claude Code runs none when she interrupts a turn, and the drone then counts as working until its next turn ends.
-- A drone that has work of its harness running in the background, such as a subagent or a command, rests at the end of its turn though it goes on by itself. The item that says a drone waits for the Queen's words then comes for the drone of the directive she started that it works under.
+- A drone that has work of its harness running in the background, such as a subagent or a command, rests at the end of its turn though it goes on by itself when that work reports back. The item that says a drone waits for the Queen's words then comes for the drone of the directive she started that it works under, and goes when the work reports back.
+- A body that answers a question and ends its turn to wait for work of its harness in the background is reminded once, then answered for and ended.
+- A message to a Claude Code drone from another of her sessions, from an agent team or from a channel is recorded as her words.
+- A bare `/loop` in a Claude Code drone, which its harness expands only when it fires, is recorded as her words each time it fires.
+- Where the vinculum does not know that the Queen is in a Claude Code drone's terminal, as with `borg-presence-mode` off, what she types there that is the same as a prompt its harness has scheduled is taken as the harness's.
+- A prompt that a Claude Code drone's harness has scheduled and that fires while the Queen is in its terminal is recorded as her words.
+- What a drone's harness has scheduled is known from the end of its last turn, and not after the vinculum starts again until the next one.
 - The item that says a drone waits for the Queen's words can come for a moment while mail is on its way to the drone, after her answer to another item of its directive and after the report of a request; the wake for the mail takes it away. It can also come while she hands a request over with `borg handover --replace`, between the end of its drone and the start of the fresh one, whose first prompt takes it away.
 - With `borg-presence-mode` off, the vinculum does not know that she is in a drone's terminal, and its item comes at the end of each turn of a conversation with it.
 - What a drone says in its terminal is in its harness's transcript alone. The record holds the Queen's side of a conversation, and a fresh body reads of the drone's side what it noted.
