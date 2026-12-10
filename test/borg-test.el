@@ -13,7 +13,7 @@
 (defconst borg-test--program "#!/bin/sh
 # Answers from the files beside it, and writes down how it was called.
 dir=$(dirname \"$0\")
-case \"$1\" in answer|new) cat > \"$dir/stdin\" ;; esac
+case \"$1\" in answer|new) [ \"$2\" = --dry-run ] || cat > \"$dir/stdin\" ;; esac
 printf '%s\\n' \"$*\" >> \"$dir/calls\"
 fail() { if [ -e \"$dir/fail-$1\" ]; then cat \"$dir/fail-$1\" >&2; exit 1; fi; }
 case \"$1\" in
@@ -25,7 +25,12 @@ case \"$1\" in
       --cube) fail \"$3\"; fail \"inbox-$3\"; cat \"$dir/inbox-$3.json\" ;;
       *) fail \"item-$2\"; cat \"$dir/item-$2.json\" ;;
     esac ;;
-  answer|new|area|close|record) fail \"$1\"; cat \"$dir/$1.out\" ;;
+  new)
+    case \"$2\" in
+      --dry-run) fail dry-run; cat \"$dir/dry-run.out\" ;;
+      *) fail new; cat \"$dir/new.out\" ;;
+    esac ;;
+  answer|area|close|record) fail \"$1\"; cat \"$dir/$1.out\" ;;
 esac
 "
   "A shell script that stands in for the borg program.")
@@ -1177,7 +1182,7 @@ In full each carries a draft and a seal that name its ID."
         (should (equal (buffer-string) "Fix the login.\n\nIt fails for names with a space.\n"))
         (should-error (borg-words-send) :type 'user-error)
         (borg-test--until (string-match-p "borg: /nowhere is not a directory" said))
-        (should (equal (borg-test--calls "new")
+        (should (equal (borg-test--calls "new --dir")
                        (list (concat "new --dir=" (expand-file-name "~/src/app")
                                      " --worktree --grant=commit --grant=run:make test --json -"))))
         (should (equal (borg-test--input)
@@ -1208,9 +1213,32 @@ In full each carries a draft and a seal that name its ID."
         (should (string-match-p
                  "borg: drone-10 started for d10 in /srv/~app on far\nIt is named by its first words\\."
                  said)))
-      (should (equal (car (last (borg-test--calls "new")))
+      (should (equal (car (last (borg-test--calls "new --dir")))
                      "new --dir=/srv/~app --host=far --json -"))
       (should (equal (car shown) '("session:10" "block:10" "far"))))))
+
+(ert-deftest borg-test-the-words-of-a-directive-say-what-it-starts-with ()
+  (borg-test--with-borg
+    (borg-test--write "dry-run.out" '((dir . "/src/app") (area . "alpha") (workspace . "worktree")
+                                      (workflow . "talk") (plan . t)
+                                      (runs . ((size . "l") (effort . "xhigh") (harness . "claude")
+                                               (model . "opus") (subscription . "max")))))
+    (save-window-excursion
+      (borg-new-words '("--dir=~/src/app" "--worktree" "--effort=xhigh"))
+      (borg-test--until
+       (string-match-p (regexp-quote "Your words for a drone on claude opus at xhigh (l, max), in a worktree of /src/app, for the area alpha, with the workflow talk, which has you accept its plan first.")
+                       header-line-format))
+      (should (string-match-p "C-c C-c starts the directive, C-c C-k cancels" header-line-format))
+      (should (equal (borg-test--calls "new --dry-run")
+                     (list (concat "new --dry-run --dir=" (expand-file-name "~/src/app")
+                                   " --worktree --effort=xhigh --json"))))
+      ;; Where it would not start, the header says why.
+      (borg-test--write "fail-dry-run" "borg: no body at the size xl is left: max is exhausted\n")
+      (borg-new-words '("--dir=/src/app" "--size=xl"))
+      (borg-test--until
+       (string-match-p "It would not start: no body at the size xl is left: max is exhausted"
+                       header-line-format))
+      (should-not (borg-test--calls "new --dir")))))
 
 (ert-deftest borg-test-a-directive-is-written-in-markdown ()
   (skip-unless (borg--markdown-p 'markdown-ts-mode))

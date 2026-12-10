@@ -66,22 +66,36 @@ type NewRequest struct {
 	// Workflow names the workflow the directive follows. Without it that
 	// is its area's, else the cube's.
 	Workflow string `json:"workflow,omitempty"`
+	// DryRun asks for what the directive would start with, and starts
+	// nothing. It needs no words.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
-// Started names a directive and the drone that was started for it.
+// Started names a directive and the drone that was started for it. Of a
+// dry run of a new directive, it names neither.
 type Started struct {
 	Directive  string `json:"directive"`
 	Drone      string `json:"drone"`
 	RexSession string `json:"rex_session"`
 	RexBlock   string `json:"rex_block"`
-	// Host is the machine whose Rex server has the session, as Rex names
-	// it; empty for the Queen's machine.
+	// Host is the machine the drone works on, whose Rex server has its
+	// session, as Rex names it; empty for the Queen's machine.
 	Host string `json:"host,omitempty"`
-	// Dir is where the drone of a new directive works.
+	// Dir is where the drone of a new directive works; of a dry run of one
+	// in a worktree, the directory the worktree is taken from.
 	Dir string `json:"dir,omitempty"`
 	// Text, when set, is for the caller to read: what a drone does next
 	// after handing over, or why a new directive's namer gave it no name.
 	Text string `json:"text,omitempty"`
+	// Area, Workspace, Workflow and Grants are those of a new directive,
+	// and Runs what its drone runs on. Plan is set where the workflow has
+	// the Queen accept a plan before the drone builds.
+	Area      string   `json:"area,omitempty"`
+	Workspace string   `json:"workspace,omitempty"`
+	Workflow  string   `json:"workflow,omitempty"`
+	Plan      bool     `json:"plan,omitempty"`
+	Grants    []string `json:"grants,omitempty"`
+	Runs      *Runs    `json:"runs,omitempty"`
 }
 
 // Text is a response that is prose for the caller to read.
@@ -477,9 +491,11 @@ type Runs struct {
 	Size   string `json:"size,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	// Harness and Model are empty when no subscription has a model of
-	// the size and quota left.
-	Harness string `json:"harness,omitempty"`
-	Model   string `json:"model,omitempty"`
+	// the size and quota left. Subscription is the one whose account the
+	// drone runs on; empty for the harness's own account.
+	Harness      string `json:"harness,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Subscription string `json:"subscription,omitempty"`
 }
 
 // Area is one area in a listing.

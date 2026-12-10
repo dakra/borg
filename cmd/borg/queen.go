@@ -43,6 +43,7 @@ func cmdNew(e *env, args []string) error {
 	worktree := o.flag("worktree", "w")
 	grants := o.list("grant", "g")
 	workflow := o.str("workflow")
+	dryRun := o.flag("dry-run")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
 	if err != nil {
@@ -79,6 +80,7 @@ func cmdNew(e *env, args []string) error {
 	req := api.NewRequest{
 		Name: *name, Words: words, Dir: abs, Cwd: cwd, CubeDir: *cubeDir, Host: *host,
 		Harness: *harness, Model: *model, Size: *size, Effort: *effort, Area: *area, Grants: *grants, Workflow: *workflow,
+		DryRun: *dryRun,
 	}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
@@ -86,7 +88,54 @@ func cmdNew(e *env, args []string) error {
 	if err := c.call(context.Background(), "POST", "/v1/new", req, &started); err != nil {
 		return err
 	}
+	if *dryRun && !*asJSON {
+		printStarting(e, started)
+		return nil
+	}
 	return printStarted(e, started, *asJSON)
+}
+
+// printStarting says what a directive would start with, as a dry run of
+// `borg new` answered.
+func printStarting(e *env, s api.Started) {
+	where := s.Dir
+	if s.Host != "" {
+		where += " on " + s.Host
+	}
+	if s.Workspace == home.WorkspaceWorktree {
+		where = "a worktree of its own, taken from " + where
+	}
+	if s.Area != "" {
+		where += ", for the area " + s.Area
+	}
+	fmt.Fprintf(e.stdout, "The directive would start in %s.\n", where)
+	if r := s.Runs; r != nil {
+		fmt.Fprintf(e.stdout, "Its drone would run on %s.\n", runsOn(r.Harness, r.Model, r.Effort, r.Size, r.Subscription))
+	}
+	flow := "It would follow the workflow " + s.Workflow
+	if s.Plan {
+		flow += ", which has you accept its plan before its drone builds"
+	}
+	fmt.Fprintln(e.stdout, flow+".")
+	if len(s.Grants) > 0 {
+		fmt.Fprintf(e.stdout, "It would be granted %s.\n", strings.Join(s.Grants, ", "))
+	}
+}
+
+// runsOn says what a drone runs on: its harness and model, its effort, and
+// the size and subscription it was picked by.
+func runsOn(harness, model, effort, size, subscription string) string {
+	if model == "" {
+		model = "default"
+	}
+	out := harness + "/" + model
+	if effort != "" {
+		out += " " + effort
+	}
+	if of := slices.DeleteFunc([]string{size, subscription}, func(s string) bool { return s == "" }); len(of) > 0 {
+		out += " (" + strings.Join(of, ", ") + ")"
+	}
+	return out
 }
 
 // printStarted says which drone started for which directive, and where.
@@ -99,6 +148,9 @@ func printStarted(e *env, started api.Started, asJSON bool) error {
 		where += " on " + started.Host
 	}
 	fmt.Fprintf(e.stdout, "%s started for %s in %s\n", started.Drone, started.Directive, where)
+	if r := started.Runs; r != nil {
+		fmt.Fprintf(e.stdout, "It runs on %s.\n", runsOn(r.Harness, r.Model, r.Effort, r.Size, r.Subscription))
+	}
 	if started.Text != "" {
 		fmt.Fprintln(e.stdout, started.Text)
 	}
@@ -167,16 +219,6 @@ func cmdLs(e *env, args []string) error {
 			if dr.StatusDetail != "" {
 				status += ", " + dr.StatusDetail
 			}
-			model := dr.Model
-			if model == "" {
-				model = "default"
-			}
-			if dr.Effort != "" {
-				model += " " + dr.Effort
-			}
-			if of := slices.DeleteFunc([]string{dr.Size, dr.Subscription}, func(s string) bool { return s == "" }); len(of) > 0 {
-				model += " (" + strings.Join(of, ", ") + ")"
-			}
 			what := dr.Activity
 			switch {
 			case dr.CloneOf != "":
@@ -187,7 +229,7 @@ func cmdLs(e *env, args []string) error {
 			if dr.Outside != "" {
 				what += ", has read outside content"
 			}
-			fmt.Fprintf(e.stdout, "%s  %-14s %s/%s  %s (rex: %s)\n", indent, dr.Designation, dr.Harness, model, what, status)
+			fmt.Fprintf(e.stdout, "%s  %-14s %s  %s (rex: %s)\n", indent, dr.Designation, runsOn(dr.Harness, dr.Model, dr.Effort, dr.Size, dr.Subscription), what, status)
 		}
 	}
 	if len(l.Areas) > 0 {

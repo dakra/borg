@@ -66,6 +66,18 @@ models = { s = "" }
 		}
 	}
 
+	// A dry run says what borg new would start with, and starts nothing.
+	want := "The directive would start in " + repo + ".\nIts drone would run on claude/sonnet high (m, max).\n" +
+		"It would follow the workflow talk, which has you accept its plan before its drone builds.\nIt would be granted commit.\n"
+	if out := w.must(w.queen("new", "--dir", repo, "--grant", "commit", "--dry-run")); out != want {
+		t.Errorf("borg new --dry-run printed:\n%s", out)
+	}
+	var dry api.Started
+	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--size", "l", "--harness", "codex", "--dry-run", "--json"))), &dry); err != nil ||
+		dry.Directive != "" || dry.Runs == nil || *dry.Runs != (api.Runs{Size: "l", Effort: "high", Harness: "codex", Model: "gpt-6.2-sol", Subscription: "plus"}) {
+		t.Errorf("borg new --dry-run --json printed %+v, %v", dry, err)
+	}
+
 	started := regexp.MustCompile(`drone-1 started for (\S+)`).FindStringSubmatch(w.must(w.queen("new", "--dir", repo, "--size", "s", "--effort", "low", "Count the lines.")))
 	if started == nil {
 		t.Fatal("borg new --size did not start a drone")
@@ -183,7 +195,7 @@ func TestANewDirectiveIsNamedByTheNamer(t *testing.T) {
 	w.write(filepath.Join(filepath.Dir(w.home), "config", "subscriptions.toml"),
 		"namer = \"haiku\"\n\n[[api]]\nname = \"haiku\"\nurl = \""+server.URL+"\"\nmodel = \"claude-haiku-5-5\"\nkey = \"sk-one\"\n")
 
-	named := regexp.MustCompile(`^drone-1 started for \d{4}-\d\d-\d\d-count-the-lines in \S+\n$`)
+	named := regexp.MustCompile(`^drone-1 started for \d{4}-\d\d-\d\d-count-the-lines in \S+\nIt runs on claude/opus high \(l, claude\)\.\n$`)
 	if out := w.must(w.queen("new", "--dir", repo, "How many lines does the file have?")); !named.MatchString(out) {
 		t.Errorf("borg new printed:\n%s", out)
 	}
@@ -192,7 +204,7 @@ func TestANewDirectiveIsNamedByTheNamer(t *testing.T) {
 	mu.Lock()
 	status, body = http.StatusUnauthorized, `{"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}`
 	mu.Unlock()
-	first := regexp.MustCompile(`^drone-2 started for \d{4}-\d\d-\d\d-look-at-the-file in \S+\n` +
+	first := regexp.MustCompile(`^drone-2 started for \d{4}-\d\d-\d\d-look-at-the-file in \S+\nIt runs on claude/opus high \(l, claude\)\.\n` +
 		`It is named by its first words, as the namer haiku gave no name: 401 Unauthorized: invalid x-api-key\n$`)
 	if out := w.must(w.queen("new", "--dir", repo, "Look at the file.")); !first.MatchString(out) {
 		t.Errorf("with a namer that gives no name, borg new printed:\n%s", out)

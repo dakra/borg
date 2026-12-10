@@ -22,7 +22,7 @@ For the Queen:
                                cube yet, it asks whether to make one
   borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
            [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]
-           [--worktree] [--grant GRANT]… [--workflow NAME] [WORDS]
+           [--worktree] [--grant GRANT]… [--workflow NAME] [--dry-run] [WORDS]
                                start a directive with a drone, in DIR as it is or
                                in a worktree of its own taken from DIR. Without
                                DIR it starts in the area's first project; else in
@@ -45,7 +45,9 @@ For the Queen:
                                talk or auto, or a file NAME.md of yours in the
                                workflows directory of borg's config directory;
                                without it, the one its area names, else the
-                               cube's
+                               cube's. --dry-run says what it would start with
+                               and what its drone would run on, and starts
+                               nothing
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in

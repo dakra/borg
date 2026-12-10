@@ -32,7 +32,7 @@ func TestWhereBorgNewStarts(t *testing.T) {
 	}
 	started := func(out string, err error) (drone, dir string) {
 		t.Helper()
-		m := regexp.MustCompile(`^(\S+) started for \S+ in (\S+)\n$`).FindStringSubmatch(out)
+		m := regexp.MustCompile(`^(\S+) started for \S+ in (\S+)\nIt runs on .+\.\n$`).FindStringSubmatch(out)
 		if err != nil || m == nil {
 			t.Fatalf("borg new printed %q, %v", out, err)
 		}

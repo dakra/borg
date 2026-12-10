@@ -183,7 +183,10 @@ A drone runs on a model of a size, at an effort. The efforts are `low`, `medium`
 borg new --size xl --effort xhigh "…"   # the largest model
 borg new --harness codex "…"            # Codex, at the size and effort of any directive of yours
 borg new --model sonnet "…"             # one model, by its name
+borg new --size xl --dry-run            # what it would run on, and nothing starts
 ```
+
+`borg new` says what the drone runs on once it has started, and `--dry-run` what it would run on, where the directive would start, and its area, workflow and grants, or why it would not start.
 
 A directive that names none of this runs on Claude Code's opus at `high`, and so does a drone that a drone asks for. `~/.config/borg/subscriptions.toml` says otherwise, and defines your accounts. `borg setup` writes it, and you change it by hand:
 
@@ -285,7 +288,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 - `borg-overview` shows the directives with their drones, and the areas.
 - `i` in either buffer shows the inbox, `o` the overview, and `l` the record of the directive at point, as `borg record` does. `RET` shows the record too where the directive has no drone left.
 - `k` in either buffer closes the directive at point after a question, as `borg close` does, and `C-u k` as `borg close --no-teardown` does.
-- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts, the harnesses and the workflows. The words of a directive are written in `markdown-ts-mode` where Emacs has that mode and the grammars of Markdown, and else in `text-mode`; `C-c C-c` starts the directive and `C-c C-k` cancels.
+- `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts, the harnesses and the workflows. `c` in the menu opens a buffer for the words of the directive, whose header says what its drone would run on, where it would start, and its area and workflow, or why it would not start. They are written in `markdown-ts-mode` where Emacs has that mode and the grammars of Markdown, and else in `text-mode`; `C-c C-c` starts the directive and `C-c C-k` cancels.
 - `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
 - `borg-accept-plan` accepts, after one question, the plan that the drone of the terminal you are in put up. It knows the plans that `borg-mode` or the inbox has read. With `borg-presence-mode` on, borg types nothing into that terminal, so the drone hears of it with your next prompt there. Bind it to a key of your own.

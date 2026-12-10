@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -160,7 +161,7 @@ func TestADroneIsPickedByItsSize(t *testing.T) {
 	if d := l.Directives[0]; d.Size != "l" || d.Effort != "high" || d.Drones[0].Size != "l" || d.Drones[0].Effort != "high" || d.Drones[0].Subscription != "max" {
 		t.Errorf("the listing shows %+v", d)
 	}
-	if l.Start != (api.Runs{Size: "l", Effort: "high", Harness: "claude", Model: "opus"}) {
+	if l.Start != (api.Runs{Size: "l", Effort: "high", Harness: "claude", Model: "opus", Subscription: "max"}) {
 		t.Errorf("the listing says a directive starts on %+v", l.Start)
 	}
 
@@ -1030,6 +1031,59 @@ func TestAnAreasHarnessIsThatOfItsOwnDrones(t *testing.T) {
 	c.mark("max", "exhausted", "")
 	if _, code, why := c.requestAt(gpt.RexBlock, api.RequestRequest{Area: "alpha"}); code != http.StatusConflict || !strings.Contains(why, "no body on claude at the size l is left: max is exhausted") {
 		t.Errorf("a request under it answered %d %q", code, why)
+	}
+}
+
+func TestADryRunSaysWhatADirectiveStartsWith(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	c.subscriptions(threeSubscriptions)
+	c.workflow("careful", "+++\nplan = true\n+++\nBuild with care.\n")
+	c.area("gpt", "description = \"Runs on Codex\"\nharness = \"codex\"\nworkflow = \"careful\"\nprojects = [\""+c.work+"\"]", "")
+	// It needs no words, and says what the area and the cube give the
+	// directive where she names nothing.
+	req := api.NewRequest{Dir: c.work, Workspace: home.WorkspaceWorktree, Grants: []string{"commit"}, Effort: "xhigh", DryRun: true}
+	var dry api.Started
+	c.must("block:queen", "POST", "/v1/new", req, &dry)
+	want := api.Started{
+		Dir: c.work, Area: "gpt", Workspace: home.WorkspaceWorktree, Workflow: "careful", Plan: true, Grants: []string{"commit"},
+		Runs: &api.Runs{Size: "l", Effort: "xhigh", Harness: "codex", Model: "gpt-6.2-sol", Subscription: "plus"},
+	}
+	if !reflect.DeepEqual(dry, want) {
+		t.Errorf("a dry run answered %+v, %+v", dry, *dry.Runs)
+	}
+	if ds, err := c.srv.Home.Directives(); err != nil || len(ds) != 0 || len(c.rex.started) != 0 {
+		t.Fatalf("a dry run made %d directives and started %d drones, %v", len(ds), len(c.rex.started), err)
+	}
+	// The directive then starts with it.
+	req.DryRun, req.Words = false, "Build it."
+	var started api.Started
+	c.must("block:queen", "POST", "/v1/new", req, &started)
+	if !reflect.DeepEqual(started.Runs, want.Runs) || started.Area != "gpt" || started.Workflow != "careful" || !started.Plan ||
+		started.Workspace != home.WorkspaceWorktree || started.Dir == c.work || !slices.Equal(started.Grants, want.Grants) {
+		t.Errorf("the directive started with %+v, %+v", started, *started.Runs)
+	}
+	if got := c.runsOn(started.Drone); got != "codex gpt-6.2-sol xhigh plus l" {
+		t.Errorf("its drone runs on %q", got)
+	}
+
+	// The effort is the one its harness runs the model at, and a body on
+	// a harness that the list has no subscription of runs on its own
+	// account.
+	var agy api.Started
+	c.must("block:queen", "POST", "/v1/new", api.NewRequest{Dir: c.work, Harness: "agy", Size: "xl", Effort: "max", DryRun: true}, &agy)
+	if want := (api.Runs{Size: "xl", Effort: "high", Harness: "agy", Model: "gemini-4-carbon"}); *agy.Runs != want {
+		t.Errorf("a dry run on agy at the effort max runs on %+v", *agy.Runs)
+	}
+	// What would be refused is.
+	if code, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, Name: "Fix It", DryRun: true}); code != http.StatusBadRequest ||
+		why != `directive name "Fix It": use up to five lower-case words joined by hyphens, in no more than 48 bytes` {
+		t.Errorf("a dry run with a name that is not one answered %d %q", code, why)
+	}
+	c.mark("plus", "exhausted", "")
+	if code, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, DryRun: true}); code != http.StatusConflict ||
+		why != "no body on codex at the size l is left: plus is exhausted" {
+		t.Errorf("a dry run with no body left answered %d %q", code, why)
 	}
 }
 

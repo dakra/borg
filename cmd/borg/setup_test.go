@@ -424,7 +424,7 @@ func TestAreaAdd(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	started := regexp.MustCompile(`^(\S+) started for (\S+-area-\S+) in (\S+)\n$`)
+	started := regexp.MustCompile(`^(\S+) started for (\S+-area-\S+) in (\S+)\nIt runs on claude/opus high \(l, claude\)\.\n$`)
 
 	// The drone starts in the directory with words that ask for its area.
 	out, err := in(repo, "area", "add")

@@ -106,8 +106,11 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		return api.Started{}, errorf(http.StatusBadRequest, "unknown harness %q", runs.Harness)
 	}
 	words := strings.TrimSpace(req.Words)
-	if req.Name == "" && home.Slug(words) == "" {
+	switch {
+	case req.Name == "" && home.Slug(words) == "" && !req.DryRun:
 		return api.Started{}, errorf(http.StatusBadRequest, "give the directive a name or first words")
+	case req.Name != "" && home.Slug(req.Name) != req.Name:
+		return api.Started{}, fmt.Errorf("directive name %q: %w", req.Name, home.ErrBadName)
 	}
 	var tree worktree
 	switch req.Workspace {
@@ -125,17 +128,7 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, err
 	}
-	// The namer is asked last of what happens before the directive is
-	// made, and with no lock held: its answer can take a while.
-	name, unnamed := req.Name, ""
-	if name == "" {
-		name, unnamed = s.nameFor(ctx, subs, words)
-	}
-
-	s.bodies.Lock()
-	defer s.bodies.Unlock()
-	d, err := s.Home.CreateDirective(home.Directive{
-		Name:     name,
+	header := home.Directive{
 		State:    home.StateOpen,
 		Asker:    home.AskerQueen,
 		Area:     req.Area,
@@ -148,8 +141,25 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Workflow: req.Workflow,
 		Plan:     plan,
 		Grants:   granted,
-		Created:  s.now(),
-	}, words)
+	}
+	if req.DryRun {
+		header.Workspace = req.Workspace
+		// The body would be recorded at the effort its harness runs the
+		// model at.
+		runs.Effort = harness.EffortOn(s.Adapters[runs.Harness], runs.Model, runs.Effort)
+		return startsWith(header, runs), nil
+	}
+	// The namer is asked last of what happens before the directive is
+	// made, and with no lock held: its answer can take a while.
+	name, unnamed := req.Name, ""
+	if name == "" {
+		name, unnamed = s.nameFor(ctx, subs, words)
+	}
+
+	s.bodies.Lock()
+	defer s.bodies.Unlock()
+	header.Name, header.Created = name, s.now()
+	d, err := s.Home.CreateDirective(header, words)
 	if err != nil {
 		return api.Started{}, err
 	}
@@ -176,10 +186,19 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
+	started := startsWith(d, runOf(drone))
+	started.Directive, started.Drone, started.RexSession, started.RexBlock = d.ID, drone.Designation, drone.RexSession, drone.RexBlock
+	started.Text = unnamed
+	return started, nil
+}
+
+// startsWith returns what the Queen's directive d starts with, and its
+// drone runs on.
+func startsWith(d home.Directive, runs run) api.Started {
 	return api.Started{
-		Directive: d.ID, Drone: drone.Designation, RexSession: drone.RexSession, RexBlock: drone.RexBlock, Host: drone.Host, Dir: d.Dir,
-		Text: unnamed,
-	}, nil
+		Dir: d.Dir, Host: d.Host, Area: d.Area, Workspace: d.Workspace, Workflow: d.Workflow, Plan: d.Plan != "", Grants: d.Grants,
+		Runs: &api.Runs{Size: runs.Size, Effort: runs.Effort, Harness: runs.Harness, Model: runs.Model, Subscription: runs.Subscription},
+	}
 }
 
 // nameFor returns the name of a directive that the Queen starts with words
@@ -836,7 +855,7 @@ func (s *Server) list(ctx context.Context, c caller, _ struct{}) (api.Listing, e
 	if subs, err := s.subscriptions(); err == nil {
 		out.Start = api.Runs{Size: subs.Size, Effort: subs.Effort}
 		if runs, err := s.pick(subs, "", subs.Size, ""); err == nil {
-			out.Start.Harness, out.Start.Model = runs.Harness, runs.Model
+			out.Start.Harness, out.Start.Model, out.Start.Subscription = runs.Harness, runs.Model, runs.Subscription
 		}
 	}
 	if err := s.reconcile(ctx); err != nil {

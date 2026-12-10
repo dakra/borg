@@ -1465,6 +1465,10 @@ modes, and takes HEADER, DOES and SEND in place of its own."
       (text-mode))
     (borg-words-mode))
   (setq borg--words-send send)
+  (borg--words-header does header))
+
+(defun borg--words-header (does header)
+  "Have the header of this buffer say what sending its words DOES, and HEADER."
   (setq header-line-format
         (concat " "
                 (substitute-command-keys
@@ -1661,7 +1665,7 @@ argument the menu asks for the cube's directory, wherever you are."
    ("-e" "Effort" "--effort=" :choices ("low" "medium" "high" "xhigh" "max"))
    ("-H" "Harness" "--harness=" :choices ("claude" "codex" "pi" "agy"))
    ("-m" "Model, in place of a size" "--model=")]
-  [("RET" "Write its words" borg-new-words)]
+  [("c" "Write its words" borg-new-words)]
   (interactive)
   ;; The cubes and their areas are read for the menu to offer.
   (unless borg-mode
@@ -1669,34 +1673,67 @@ argument the menu asks for the cube's directory, wherever you are."
   (transient-setup 'borg-new))
 
 (defun borg-new-words (args)
-  "Write the words of a directive that `borg new' starts with ARGS."
+  "Write the words of a directive that `borg new' starts with ARGS.
+The header of their buffer says what the directive would start with, as
+`borg new --dry-run' says, or why it would not start."
   (interactive (list (transient-args 'borg-new)))
-  (borg--write-words "*borg-directive*" "Your words for the drone." "starts the directive"
-                     (lambda (words done)
-                       (borg--new args words done))))
+  (let* ((args (borg--new-args args))
+         (does "starts the directive")
+         (send (lambda (words done)
+                 (borg--new args words done))))
+    (borg--write-words "*borg-directive*" "Your words for the drone." does send)
+    (let ((buffer (current-buffer)))
+      (borg--call-json
+       `("new" "--dry-run" ,@args "--json")
+       (lambda (ok answer)
+         ;; The buffer may be gone, or shown again for other arguments.
+         (when (and (buffer-live-p buffer)
+                    (eq (buffer-local-value 'borg--words-send buffer) send))
+           (with-current-buffer buffer
+             (borg--words-header does
+                                 (if ok
+                                     (borg--starts-with answer)
+                                   (propertize (concat "It would not start: " answer)
+                                               'face 'error))))))))))
+
+(defun borg--new-args (args)
+  "Return ARGS of the menu of `borg-new', with the directory expanded.
+A directory on another machine stays as it was named."
+  (if (seq-some (lambda (arg) (string-prefix-p "--host=" arg)) args)
+      args
+    (mapcar (lambda (arg)
+              (if (string-prefix-p "--dir=" arg)
+                  (concat "--dir=" (expand-file-name (substring arg 6)))
+                arg))
+            args)))
+
+(defun borg--starts-with (answer)
+  "Say what a directive would start with, as borg printed it in ANSWER."
+  (let-alist answer
+    (concat "Your words for a drone on " .runs.harness " " .runs.model " at " .runs.effort
+            (and (or .runs.size .runs.subscription)
+                 (concat " (" (string-join (delq nil (list .runs.size .runs.subscription)) ", ") ")"))
+            (if (equal .workspace "worktree") ", in a worktree of " ", in ")
+            (if .host (concat .dir " on " .host) (abbreviate-file-name .dir))
+            (and .area (concat ", for the area " .area))
+            ", with the workflow " .workflow
+            (and .plan ", which has you accept its plan first")
+            ".")))
 
 (defun borg--new (args words done)
   "Start a directive with ARGS of `borg new' and WORDS.
 Call DONE with whether it started."
   (when (string-empty-p words)
     (user-error "A directive starts with your words"))
-  (let ((args (if (seq-some (lambda (arg) (string-prefix-p "--host=" arg)) args)
-                  ;; The directory is one on that machine.
-                  args
-                (mapcar (lambda (arg)
-                          (if (string-prefix-p "--dir=" arg)
-                              (concat "--dir=" (expand-file-name (substring arg 6)))
-                            arg))
-                        args))))
-    (message "borg: starting a drone…")
-    (borg--call-json
-     `("new" ,@args "--json" "-")
-     (lambda (ok answer)
-       (funcall done ok)
-       (if ok
-           (borg--started answer)
-         (message "borg: %s" answer)))
-     words)))
+  (message "borg: starting a drone…")
+  (borg--call-json
+   `("new" ,@args "--json" "-")
+   (lambda (ok answer)
+     (funcall done ok)
+     (if ok
+         (borg--started answer)
+       (message "borg: %s" answer)))
+   words))
 
 (defun borg--started (answer)
   "Say which drone started, as borg printed it in ANSWER, and show its terminal."
