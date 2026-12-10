@@ -205,7 +205,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	if d.Review != "" {
 		b.WriteString("\n## Your review\n\n" + reviewerBrief(d))
 	}
-	reviews := s.reviewsBrief(d)
+	reviews := s.reviewsBrief(drone, d)
 	if reviews != "" {
 		b.WriteString("\n## Reviews\n\n" + reviews)
 	}
@@ -234,7 +234,8 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 		}
 	}
 	if reviews != "" {
-		b.WriteString("    borg review TEXT             have the work reviewed as the workflow names\n")
+		b.WriteString("    borg review [--only NAME]… TEXT\n" +
+			"                                 have the work reviewed as the workflow names\n")
 	}
 	if fromQueen || len(areas) > 0 {
 		b.WriteString(`    borg act area NAME [--description TEXT] [--project DIR]… [--grant GRANT]…

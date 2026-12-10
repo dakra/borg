@@ -76,7 +76,7 @@ func TestAReviewFromTheDronesCommandToItsReport(t *testing.T) {
 	if err := os.MkdirAll(flows, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(flows, "reviewed.md"), []byte("+++\nreviews = [\"claude\"]\n+++\nHave it reviewed.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(flows, "reviewed.md"), []byte("+++\nreviews = [\"claude\", \"codex?\"]\n+++\nHave it reviewed.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	w.must(w.queen("new", "--dir", repo, "--workflow", "reviewed", "Fix it."))
@@ -84,7 +84,7 @@ func TestAReviewFromTheDronesCommandToItsReport(t *testing.T) {
 		!strings.Contains(string(out), "this step waits for the reviews that the workflow reviewed names: claude did not report") {
 		t.Errorf("a push before the review: %v\n%s", err, out)
 	}
-	review := w.droneIn(repo, "review", "-")
+	review := w.droneIn(repo, "review", "--only", "claude", "-")
 	review.Stdin = strings.NewReader("Look at main.txt.\n")
 	if out := w.must(review); !regexp.MustCompile(`^drone-2 reviews as claude, in the directive \S+-review-claude\.\n`).MatchString(out) {
 		t.Errorf("borg review printed:\n%s", out)

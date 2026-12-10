@@ -667,14 +667,12 @@ func (s *Server) runsBrief(drone store.Drone, d home.Directive, requests bool) s
 			"then hand it to a body at a higher effort: `borg handover --effort EFFORT TEXT`.")
 	}
 	b.WriteString("\n")
-	vendors := map[string]bool{}
-	for _, sub := range subs.List {
-		vendors[sub.Vendor] = true
-	}
-	if requests && len(vendors) > 1 && d.Review == "" && s.reviewsBrief(d) == "" {
-		b.WriteString("- Review comes before work is called done. Before you report what you built, request a review of it from the area it belongs to, " +
-			"with `--review`: it goes to a model of another vendor than yours. `--harness NAME` asks for a drone on that harness. " +
-			"Where a review does not fit, such as for a change of a few lines, say so in your report.\n")
+	if requests && d.Review == "" {
+		b.WriteString("- A request with `--harness NAME` goes to a drone on that harness")
+		if anotherVendor(subs, drone) {
+			b.WriteString(", and one with `--review` to a model of another vendor than yours")
+		}
+		b.WriteString(".\n")
 	}
 	return b.String()
 }

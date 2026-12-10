@@ -31,6 +31,7 @@ type Workflow struct {
 	Plan bool `toml:"plan"`
 	// Reviews names the reviews of the work before a lasting step that
 	// stays: each "other", or a harness, as ParseReview reads it.
+	// ParsedReviews returns them read.
 	Reviews []string `toml:"reviews"`
 
 	Body string `toml:"-"`
@@ -57,14 +58,14 @@ const (
 )
 
 var builtInWorkflows = map[string]Workflow{
-	WorkflowTalk: {Name: WorkflowTalk, Questions: QuestionsReply, Plan: true, Body: `Talk the work through with the Queen before you build.
+	WorkflowTalk: {Name: WorkflowTalk, Questions: QuestionsReply, Plan: true, Reviews: []string{"other?"}, Body: `Talk the work through with the Queen before you build.
 
 - Read what her request touches first. Look things up yourself, and ask her only what you cannot find out.
 - Then give her your view in your reply: what you found, the ways to do it, the one you recommend and what speaks against it. Push back where the request has a weakness.
 - Where a decision is hers, ask in a few questions, each with the answer you recommend.
 - Until she accepts your plan, change no files and have none changed. A question from her, or a "what about X?", is no acceptance.
 - When you agree, put up what was agreed with ` + "`borg plan`" + `, and build once she has accepted it.`},
-	WorkflowAuto: {Name: WorkflowAuto, Questions: QuestionsInbox, Body: `Go ahead with what the Queen's words ask for, without waiting for her word first.
+	WorkflowAuto: {Name: WorkflowAuto, Questions: QuestionsInbox, Reviews: []string{"other?"}, Body: `Go ahead with what the Queen's words ask for, without waiting for her word first.
 
 - What you can settle yourself, settle, and note the decision in the record.
 - Bring her only what is hers to decide, and go on meanwhile with what does not depend on it.`},
@@ -130,13 +131,16 @@ func parseWorkflow(content string) (Workflow, error) {
 	if len(w.Reviews) == 0 {
 		w.Reviews = nil
 	}
-	for i, name := range w.Reviews {
-		if _, err := ParseReview(name); err != nil {
+	named := map[string]bool{}
+	for _, name := range w.Reviews {
+		r, err := ParseReview(name)
+		if err != nil {
 			return w, err
 		}
-		if slices.Contains(w.Reviews[:i], name) {
-			return w, fmt.Errorf("the review %q is named twice", name)
+		if named[r.Name] {
+			return w, fmt.Errorf("the review %q is named twice", r.Name)
 		}
+		named[r.Name] = true
 	}
 	w.Body = strings.TrimSpace(body)
 	return w, nil
@@ -186,9 +190,12 @@ func WorkflowFile(w Workflow) string {
 ` + fmt.Sprintf("plan = %t\n", w.Plan) + `
 # The reviews of the work before a commit, a landing, a push or a pull
 # request: "other" for a drone of another vendor than the one whose work it
-# is, or a harness, such as "claude" or "codex", each with ":SIZE" for a
-# size of model and ":EFFORT" for an effort, as in "claude:l",
-# "codex:xhigh" or "other:xl:max".
+# is, or a harness, such as "claude" or "codex". Those steps wait until each
+# has reported. A "?" after who reviews makes it a review the drone has by
+# default and may leave out, for a small change or in a later round, and
+# that holds nothing back. Each can have ":SIZE" for a size of model and
+# ":EFFORT" for an effort after it, as in "claude:l", "codex?:xhigh" or
+# "other:xl:max".
 ` + "reviews = [" + quoted(w.Reviews) + "]\n" + fence + "\n" + body
 }
 
@@ -203,24 +210,32 @@ func quoted(names []string) string {
 
 // Review is one review that a workflow names: by a drone of another vendor
 // than the one whose work it reviews, or by a drone on a harness, at a size
-// of model and an effort, or at those of a request where none is named.
+// of model and an effort, or at those of a request where none is named. An
+// optional one is the drone's to leave out.
 type Review struct {
-	Other   bool
-	Harness string
-	Size    string
-	Effort  string
+	Name     string // as the workflow names it, without ReviewOptional
+	Optional bool
+	Other    bool
+	Harness  string
+	Size     string
+	Effort   string
 }
 
 // ReviewOther is the review by a drone of another vendor.
 const ReviewOther = "other"
 
+// ReviewOptional marks an optional review, after who reviews.
+const ReviewOptional = "?"
+
 // ParseReview reads a review as a workflow names it: "other" or a harness,
-// each with ":SIZE", ":EFFORT" or both in that order after it, as in
-// "claude:l", "codex:xhigh" or "other:xl:max".
+// with ReviewOptional after it for an optional one, and with ":SIZE",
+// ":EFFORT" or both in that order after that, as in "claude:l",
+// "codex?:xhigh" or "other:xl:max".
 func ParseReview(name string) (Review, error) {
 	parts := strings.Split(name, ":")
-	var r Review
-	switch by := parts[0]; {
+	by, optional := strings.CutSuffix(parts[0], ReviewOptional)
+	r := Review{Optional: optional}
+	switch {
 	case by == ReviewOther:
 		r.Other = true
 	case slices.Contains(harness.Names, by):
@@ -237,13 +252,28 @@ func ParseReview(name string) (Review, error) {
 	}
 	switch {
 	case len(rest) == 0:
+		r.Name = strings.Join(append([]string{by}, parts[1:]...), ":")
 		return r, nil
+	case strings.HasSuffix(rest[0], ReviewOptional):
+		return r, fmt.Errorf("the review %q has its %s out of place: it goes after who reviews, as in %s%s:xl", name, ReviewOptional, by, ReviewOptional)
 	case slices.Contains(Sizes, rest[0]) || slices.Contains(harness.Efforts, rest[0]):
 		return r, fmt.Errorf("the review %q names %q out of place: a review names one size, then one effort, as in %s:xl:high", name, rest[0], parts[0])
 	default:
 		return r, fmt.Errorf("the review %q names %q, which is neither a size, one of %s, nor an effort, one of %s",
 			name, rest[0], strings.Join(Sizes, ", "), strings.Join(harness.Efforts, ", "))
 	}
+}
+
+// ParsedReviews returns the reviews the workflow names, as ParseReview
+// reads them.
+func (w Workflow) ParsedReviews() []Review {
+	out := make([]Review, 0, len(w.Reviews))
+	for _, name := range w.Reviews {
+		if r, err := ParseReview(name); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // String says who reviews, for a sentence.

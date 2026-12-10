@@ -144,10 +144,11 @@ type RequestRequest struct {
 	Harness string `json:"harness,omitempty"`
 }
 
-// ReviewRequest asks for the reviews that the workflow names, of the work
-// that Text says.
+// ReviewRequest asks for the reviews that the workflow names, or those of
+// them that Only names, of the work that Text says.
 type ReviewRequest struct {
-	Text string `json:"text"`
+	Text string   `json:"text"`
+	Only []string `json:"only,omitempty"`
 }
 
 // AskRequest puts a quick question to an area, a drone, or "asker".

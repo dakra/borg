@@ -149,7 +149,7 @@ func TestADroneIsPickedByItsSize(t *testing.T) {
 			"You run on a model of the size l, at the effort high.",
 		"A request names what its work needs, the cheapest that fits, and at most the size l and the effort high: `borg request AREA --size SIZE --effort EFFORT …`.",
 		"A request that names neither runs at l and high.",
-		"- Review comes before work is called done. Before you report what you built, request a review of it from the area it belongs to, with `--review`: it goes to a model of another vendor than yours.",
+		"## Reviews\n\nThe workflow auto has the work reviewed before it lasts, by default by a drone of another vendor (other). ",
 		"`borg handover --size SIZE TEXT`, or `--effort EFFORT`",
 	} {
 		if !strings.Contains(brief, want) {
@@ -358,7 +358,8 @@ func TestWithoutAFileDronesRunOnWhatIsBuiltIn(t *testing.T) {
 	if header := c.file("directives", top.Directive, "directive.md"); !strings.Contains(header, `size = "l"`) || !strings.Contains(header, `effort = "high"`) || strings.Contains(header, "harness") {
 		t.Errorf("the directive's header is:\n%s", header)
 	}
-	if brief := c.brief(top.RexBlock); !strings.Contains(brief, "You run on a model of the size l, at the effort high.") || strings.Contains(brief, "Review comes before") {
+	if brief := c.brief(top.RexBlock); !strings.Contains(brief, "You run on a model of the size l, at the effort high.") ||
+		!strings.Contains(brief, "- A request with `--harness NAME` goes to a drone on that harness.\n") {
 		t.Errorf("the brief says:\n%s", brief)
 	}
 	if small, _, _ := c.requestAt(top.RexBlock, api.RequestRequest{Area: "alpha", Size: "s", Effort: "low"}); c.runsOn(small.Drone) != "claude haiku low claude s" {

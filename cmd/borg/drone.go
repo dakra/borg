@@ -293,11 +293,18 @@ func cmdReport(e *env, args []string) error {
 }
 
 func cmdReview(e *env, args []string) error {
-	text, err := textFrom(args, e.stdin)
+	const usage = "usage: borg review [--only NAME]… TEXT"
+	o := newOpts()
+	only := o.list("only")
+	rest, err := o.parse(args)
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, usage)
+	}
+	text, err := textFrom(rest, e.stdin)
 	if err != nil {
 		return err
 	}
-	return droneText(e, "/v1/review", api.ReviewRequest{Text: text})
+	return droneText(e, "/v1/review", api.ReviewRequest{Text: text, Only: *only})
 }
 
 func cmdPlan(e *env, args []string) error {

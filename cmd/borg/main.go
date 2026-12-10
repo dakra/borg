@@ -128,8 +128,10 @@ For a drone:
   borg report TEXT             the directive's result, for its asker
   borg plan TEXT               put up the plan for the Queen to accept, where
                                the directive's workflow has her accept it
-  borg review TEXT             have the work reviewed as the workflow names:
-                               a drone for each review, which reports as mail
+  borg review [--only NAME]… TEXT
+                               have the work reviewed as the workflow names:
+                               a drone for each review, or each that --only
+                               names, which reports as mail
   borg mail                    fetch waiting mail
   borg handover [--size SIZE] [--effort EFFORT] [TEXT]
                                hand the directive to a fresh body, of another

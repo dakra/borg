@@ -141,7 +141,7 @@ func TestAReviewIsAskedForFromBelowARequest(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("the request answered %d %q", code, why)
 	}
-	if brief := c.brief(child.RexBlock); !strings.Contains(brief, "## Reviews") || strings.Contains(brief, "with `--review`") {
+	if brief := c.brief(child.RexBlock); !strings.Contains(brief, "## Reviews") || strings.Contains(brief, "Review comes before") {
 		t.Errorf("the brief of the request's drone:\n%s", brief)
 	}
 
@@ -248,16 +248,117 @@ config = "/accounts/max"
 
 func TestAWorkflowWithoutReviewsHoldsNothingForThem(t *testing.T) {
 	c := newCube(t)
-	top := c.new(api.NewRequest{})
+	c.twoAreas()
+	c.subscriptions(threeSubscriptions)
+	c.workflow("bare", "+++\nreviews = []\n+++\nBuild.\n")
+	top := c.new(api.NewRequest{Workflow: "bare"})
 	if code, why := c.refused(top.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusBadRequest ||
-		!strings.HasPrefix(why, "the workflow of "+top.Directive+" names no reviews") {
+		why != "the workflow of "+top.Directive+" names no reviews: for one of your own, ask an area with `borg request AREA --workspace none --review`, or with `--harness NAME`" {
 		t.Errorf("borg review without reviews: %d %s", code, why)
 	}
 	if _, why := c.refused(top.RexBlock, "/v1/act", api.ActRequest{Action: "push"}); strings.Contains(why, "waits for the reviews") {
 		t.Errorf("a push without reviews: %s", why)
 	}
-	if brief := c.brief(top.RexBlock); strings.Contains(brief, "## Reviews") || strings.Contains(brief, "borg review") {
+	// The brief says what a request can ask for, and asks for no review.
+	if brief := c.brief(top.RexBlock); strings.Contains(brief, "## Reviews") || strings.Contains(brief, "borg review") || strings.Contains(brief, "Review comes before") ||
+		!strings.Contains(brief, "- A request with `--harness NAME` goes to a drone on that harness, and one with `--review` to a model of another vendor than yours.\n") {
 		t.Errorf("the brief speaks of reviews:\n%s", brief)
+	}
+}
+
+func TestAnOptionalReviewHoldsNothingBack(t *testing.T) {
+	c := newCube(t)
+	c.subscriptions(threeSubscriptions)
+	c.workflow("mixed", "+++\nreviews = [\"claude:xl\", \"other?\"]\n+++\nBuild.\n")
+	top := c.new(api.NewRequest{Workflow: "mixed"})
+	block := top.RexBlock
+	brief := c.brief(block)
+	for _, want := range []string{
+		"## Reviews\n\nThe workflow mixed has the work reviewed before it lasts, by a drone on claude of the size xl (claude:xl), and by default also by a drone of another vendor (other). ",
+		"`--only NAME` asks for the review of that name alone",
+		"Leave out a review it names by default only where the change is small, or in a later round, as when you only fixed what an earlier review found, and say in your report which you left out and why. ",
+		"The vinculum refuses those steps until claude:xl has reported since " + top.Directive + " started. ",
+		"    borg review [--only NAME]… TEXT\n",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the brief lacks %q:\n%s", want, brief)
+		}
+	}
+
+	// The optional review is not waited for.
+	push := api.ActRequest{Action: "push"}
+	if _, why := c.refused(block, "/v1/act", push); !strings.Contains(why, ": claude:xl did not report since "+top.Directive+" started.") {
+		t.Errorf("a push before the reviews: %s", why)
+	}
+
+	// --only asks for the reviews it names, with or without the mark of an
+	// optional one, and for no other.
+	if code, why := c.refused(block, "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"codex"}}); code != http.StatusBadRequest ||
+		why != "the workflow mixed has you ask for no review codex: it has you ask for claude:xl, other" {
+		t.Errorf("borg review --only codex: %d %s", code, why)
+	}
+	c.must(block, "POST", "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"other?"}}, nil)
+	if reviews := c.reviews(top.Directive); len(reviews) != 1 || reviews[0].Review != "other" {
+		t.Fatalf("borg review --only other? asked for %+v", reviews)
+	}
+	c.must(block, "POST", "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"claude?:xl"}}, nil)
+	reviews := c.reviews(top.Directive)
+	if len(reviews) != 2 || reviews[0].Review != "claude:xl" {
+		t.Fatalf("borg review --only claude?:xl asked for %+v", reviews)
+	}
+	holder, err := c.srv.Store.Holder(reviews[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.must(holder.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Nothing is wrong."}, nil)
+	if _, why := c.refused(block, "/v1/act", push); strings.Contains(why, "waits for the reviews") {
+		t.Errorf("a push with the required review reported: %s", why)
+	}
+}
+
+func TestAnOptionalReviewByAnotherVendorIsLeftOutWhereTheCubeHasOneVendor(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	// The built-in workflows name the optional review other.
+	top := c.new(api.NewRequest{})
+	if brief := c.brief(top.RexBlock); strings.Contains(brief, "## Reviews") || strings.Contains(brief, "borg review") ||
+		!strings.Contains(brief, "- A request with `--harness NAME` goes to a drone on that harness.\n") {
+		t.Errorf("the brief of a drone in a cube of one vendor:\n%s", brief)
+	}
+	if code, why := c.refused(top.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusBadRequest ||
+		why != "the workflow auto names only reviews by another vendor that you may leave out, and the cube uses no subscription of another vendor than yours: leave them out. "+
+			"For one of your own, ask an area with `borg request AREA --workspace none --harness NAME`" {
+		t.Errorf("borg review in a cube of one vendor: %d %s", code, why)
+	}
+
+	// Another vendor is one other than the drone's own: a drone on a
+	// harness of which the cube uses no subscription has the review.
+	c.subscriptions(`
+[[subscription]]
+name = "max"
+harness = "claude"
+config = "/accounts/max"
+`)
+	if brief := c.brief(c.new(api.NewRequest{}).RexBlock); strings.Contains(brief, "## Reviews") {
+		t.Errorf("the brief of a drone on claude in a cube of claude:\n%s", brief)
+	}
+	if brief := c.brief(c.new(api.NewRequest{Harness: "codex"}).RexBlock); !strings.Contains(brief, "## Reviews\n\nThe workflow auto has the work reviewed before it lasts, by default by a drone of another vendor (other). ") ||
+		!strings.Contains(brief, "- A request with `--harness NAME` goes to a drone on that harness, and one with `--review` to a model of another vendor than yours.\n") {
+		t.Errorf("the brief of a drone on codex in a cube of claude:\n%s", brief)
+	}
+}
+
+func TestAnOptionalReviewThatCannotBeHadIsLeftOut(t *testing.T) {
+	c := newCube(t)
+	c.subscriptions(threeSubscriptions)
+	c.workflow("maybe", "+++\nreviews = [\"other?\"]\n+++\n")
+	top := c.new(api.NewRequest{Workflow: "maybe"})
+	c.mark("plus", "exhausted", "")
+	// The Queen is not asked for a body: the drone leaves the review out.
+	if code, why := c.refused(top.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusConflict ||
+		!strings.HasPrefix(why, "The review other does not start: no body of another vendor than anthropic") ||
+		!strings.HasSuffix(why, ". The workflow lets you leave this review out: say in your report that it could not be had.") || len(c.items()) != 0 {
+		t.Errorf("an optional review with only anthropic left: %d %s, with %d items", code, why, len(c.items()))
 	}
 }
 

@@ -210,6 +210,7 @@ A workflow says how the drone of a directive that the Queen starts works with he
 +++
 questions = "reply"
 plan = true
+reviews = ["other?"]
 +++
 Talk the work through with the Queen before you build.
 
@@ -219,12 +220,13 @@ Talk the work through with the Queen before you build.
 - **Header:**
   - `questions` says where the drone puts a question to her. With `reply` it asks in its reply in its terminal and ends its turn, and her inbox says that it waits for her words, as "Questions" describes. With `inbox`, which holds where the header says nothing, a question is an item of its own in her inbox.
   - `plan = true` has the drone put up its plan for her to accept before it builds, as "Plan" describes. Where the header says nothing, no plan is accepted.
-  - `reviews` names the reviews the work has before it lasts, as "Reviews" describes: `reviews = ["other", "claude:xl"]`. Each is `other`, for a drone of another vendor than the one whose work it is, or a harness, each with `:SIZE` for a size of model, `:EFFORT` for an effort, or both in that order, as in `claude:xl:max`.
+  - `reviews` names the reviews the work has before it lasts, as "Reviews" describes: `reviews = ["other", "claude?:xl"]`. Each is `other`, for a drone of another vendor than the one whose work it is, or a harness. A `?` after it makes the review optional. Then come `:SIZE` for a size of model, `:EFFORT` for an effort, or both in that order, as in `claude?:xl:max`. The name of a review is what the workflow names, without the `?`; one name named twice is an error.
   - A key that is no setting is an error.
 - **Body:** what the drone is told, as it stands. It is a section of the brief of the drone of a directive she started, which says that it holds before the rest of the brief where the two differ. A drone that a drone asked for is not told it.
 - Two workflows are built in, and a file of the same name takes the place of one.
   - `talk` has the drone talk the work through with her first: it reads what her request touches, gives its view and what it recommends, asks what is hers to decide, puts up what they agreed as its plan, and asks in its reply. It has `plan = true`.
   - `auto` has it go ahead without waiting for her word, and ask in her inbox.
+  - Both name `reviews = ["other?"]`.
 - A directive follows the first of: the workflow she names with `borg new --workflow`, the one its area's header names, the one the cube's `cube.toml` names, the one `subscriptions.toml` in her config directory names, and `talk`. The directives that `borg cube init` and `borg area add` start follow `auto`.
 - A workflow that is not there, or whose file cannot be read, starts no directive, and the refusal says where it was named.
 - The directive's header keeps the name. The file is read for each brief, so a change of it reaches a drone with its next brief. A directive whose workflow can no longer be read is briefed without one, as a directive is that names none: its drone asks in her inbox.
@@ -245,15 +247,17 @@ A directive whose workflow has `plan = true` builds only after the Queen accepts
 
 A workflow that names reviews has the work under a directive she started reviewed before it lasts.
 
-- **Asking:** `borg review TEXT` from a drone of the directive or of one requested under it starts a request for each review that has none under way, where TEXT says what changed, where, and what it is for.
+- **Asking:** `borg review TEXT` from a drone of the directive or of one requested under it starts a request for each review that has none under way, where TEXT says what changed, where, and what it is for. `--only NAME`, which can be given more than once, starts the reviews of those names alone, with or without the `?`.
+- **Optional reviews:** the drone is told to have them by default, and to leave one out only where the change is small or in a later round, as when it only fixed what an earlier review found, saying in its report which it left out and why. Where the cube uses no subscription of another vendor than the drone's, an optional `other` is left out of its brief and of `borg review`. An optional review that finds no body, or whose asker's vendor is not known, is not waited for: the drone is told to leave it out and to say so in its report, and the Queen is not asked.
   - A review is under way while it is open and was asked for since the plan was accepted, or since the directive started where she accepted none. One that was closed without a report, or whose drone did not start, is asked for again.
   - While the plan waits for her accept, `borg review` is refused. It fails when no review starts and none is under way, and says why for each.
   - The request has no area, changes no files and works where the drone that asked works. Its header names the review in `review`. The depth of the budget does not hold it back.
   - `other` picks a body of another vendor than the asker's, as `borg request --review` does. Where none is left, the Queen is asked, as for a request that finds no body. Where no subscription of another vendor has a model of the size, or the asker's vendor is not known, the drone is told to ask her to change the workflow's review. A harness picks a body on that harness, as `borg request --harness` does.
   - A review is of the size and at the effort it names, which the budget does not bound: the workflow is her standing word. One that names no size runs on what a request that names no size runs on, and one that names no effort runs at the effort of a request that names none. A body that answers a question of the review's drone for an area is of neither the size nor the effort the review names: where the area names no model, it is of the size and at the effort of a request that names neither.
   - Its drone is told to look for what is wrong, to check each finding against the code, and to report them most severe first, or that it found nothing. The report reaches the asker as mail, and `reviewed` in the header says when it came.
-- **The gate:** a commit, a landing, a push or a pull request under the directive is refused until each review that the workflow names has been asked for and has reported since she last accepted the plan, or since the directive started where she accepted none. A new plan that she accepts needs reviews of its own. A command line and the proposal of an area do not wait for reviews. While the workflow cannot be read, the steps are refused as well.
-- A drone that builds is told the reviews in its brief. A workflow that names none holds nothing back, and `borg review` refuses with how to ask for a review of one's own.
+- **The gate:** a commit, a landing, a push or a pull request under the directive is refused until each review that the workflow names and that is not optional has been asked for and has reported since she last accepted the plan, or since the directive started where she accepted none. A new plan that she accepts needs reviews of its own. A command line and the proposal of an area do not wait for reviews. While the workflow cannot be read, the steps are refused as well.
+- A drone that builds is told the reviews in its brief. A workflow that names none holds nothing back, its drones are not told to have the work reviewed, and `borg review` refuses with how to ask for a review of one's own.
+- A drone that can make requests is told that a request with `--harness NAME` goes to a drone on that harness, and, where the cube uses a subscription of another vendor than its own, one with `--review` to a model of another vendor.
 
 ### Directive
 
@@ -436,7 +440,7 @@ Names are provisional.
 | `borg settle N` | Close its own question N in the inbox, once the Queen answered it in the terminal |
 | `borg reply [--to N]` | The answer to a question: question N, or the only one open |
 | `borg request AREA --workspace W --name NAME` | Real work: a child directive, with a name, size, effort, workspace and assignment. Its drone works where the asker works, or in the area's first project when the area does not cover that directory or is on another machine; `--dir` names another. `--size` and `--effort` name what it runs at, `--review` asks for a drone of another vendor than the asker's, and `--harness` for one on that harness |
-| `borg review TEXT` | Have the work reviewed as the workflow of the directive the Queen started names: a request for each review that has none under way |
+| `borg review [--only NAME]… TEXT` | Have the work reviewed as the workflow of the directive the Queen started names: a request for each review, or each that `--only` names, that has none under way |
 | `borg mail` | Fetch what is waiting |
 | `borg report` | The result to the asker, with the evidence that the request is met, or that it was called off and what is left |
 | `borg plan` | Put up the plan for the Queen to accept, where the workflow of the directive she started has her accept it |
@@ -703,7 +707,7 @@ Several cubes side by side, shown together in the inbox.
 - The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
 - The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
 - An action that still runs when the vinculum stops is not recorded, and its approval stays open.
-- A directive the Queen started closes only on her word. A drone is told to have what it built reviewed before it reports. Nothing checks that it did, except where the workflow names reviews.
+- A directive the Queen started closes only on her word. Nothing checks that a drone had the optional reviews of its workflow, or said in its report why it left one out.
 - The reviews a workflow names hold back a lasting step once each has reported since the plan was accepted, whatever it covered: a review of an earlier state of the work counts as well. Commits with plain git in a worktree of the drone's own do not wait for them.
 - A drone is told to enter what it learned before it reports. Nothing checks that it did.
 - While a plan waits for the Queen, writes from the shell, commits with plain git in a worktree of the drone's own and the tools of Codex and agy are not refused: the drone is only told not to build.

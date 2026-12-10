@@ -12,11 +12,13 @@ import (
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/home"
 	"github.com/dakra/borg/internal/policy"
+	"github.com/dakra/borg/internal/store"
 )
 
 // review asks for the reviews that the workflow of the caller's top
-// directive names: a request of work that changes no files, in the caller's
-// workspace, for each that has none under way.
+// directive names, or those of them that the request names: a request of
+// work that changes no files, in the caller's workspace, for each that has
+// none under way.
 func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (api.Text, error) {
 	asker := *c.drone
 	if asker.Question != 0 {
@@ -41,36 +43,62 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 	if err != nil {
 		return api.Text{}, err
 	}
-	if len(flow.Reviews) == 0 {
+	reviews := s.reviewsTo(flow, asker)
+	if len(reviews) == 0 {
+		own := "ask an area with `borg request AREA --workspace none --harness NAME`"
+		if subs, err := s.subscriptions(); err == nil && anotherVendor(subs, asker) {
+			own = "ask an area with `borg request AREA --workspace none --review`, or with `--harness NAME`"
+		}
+		if len(flow.Reviews) == 0 {
+			return api.Text{}, errorf(http.StatusBadRequest, "the workflow of %s names no reviews: for one of your own, %s", top.ID, own)
+		}
 		return api.Text{}, errorf(http.StatusBadRequest,
-			"the workflow of %s names no reviews: for one of your own, ask an area with `borg request AREA --workspace none --review`, or with `--harness NAME`", top.ID)
+			"the workflow %s names only reviews by another vendor that you may leave out, and the cube uses no subscription of another vendor than yours: leave them out. For one of your own, %s",
+			flow.Name, own)
+	}
+	if len(req.Only) > 0 {
+		var names []string
+		for _, r := range reviews {
+			names = append(names, r.Name)
+		}
+		var only []home.Review
+		for _, name := range req.Only {
+			want, err := home.ParseReview(name)
+			i := slices.IndexFunc(reviews, func(r home.Review) bool { return err == nil && r.Name == want.Name })
+			if i < 0 {
+				return api.Text{}, errorf(http.StatusBadRequest, "the workflow %s has you ask for no review %s: it has you ask for %s", flow.Name, name, strings.Join(names, ", "))
+			}
+			if !slices.Contains(only, reviews[i]) {
+				only = append(only, reviews[i])
+			}
+		}
+		reviews = only
 	}
 	if top.Plan == home.PlanWaits {
 		return api.Text{}, errorf(http.StatusConflict, "%s", planWaits(top, d.ID == top.ID, "A review of the work"))
 	}
 	var said []string
 	going := 0
-	for _, name := range flow.Reviews {
-		r, _ := home.ParseReview(name)
+	for _, r := range reviews {
 		// startRequest looks again, where no other call can start one.
-		err := s.reviewUnderWay(top, name)
+		err := s.reviewUnderWay(top, r.Name)
 		var got api.Started
 		if err == nil {
 			got, err = s.startRequest(ctx, asker, home.Area{}, api.RequestRequest{
-				Name: home.Slug("review " + strings.ReplaceAll(name, ":", " ")), Workspace: home.WorkspaceNone,
+				Name: home.Slug("review " + strings.ReplaceAll(r.Name, ":", " ")), Workspace: home.WorkspaceNone,
 				Size: r.Size, Effort: r.Effort, Harness: r.Harness, Review: r.Other,
-			}, text, name)
+			}, text, r)
 		}
 		var under *underWay
 		switch {
 		case errors.As(err, &under):
 			going++
-			said = append(said, fmt.Sprintf("The review %s is under way, as the directive %s.", name, under.id))
+			said = append(said, fmt.Sprintf("The review %s is under way, as the directive %s.", r.Name, under.id))
 		case err != nil:
-			said = append(said, fmt.Sprintf("The review %s does not start: %v.", name, err))
+			said = append(said, fmt.Sprintf("The review %s does not start: %v.", r.Name, err))
 		default:
 			going++
-			said = append(said, fmt.Sprintf("%s reviews as %s, in the directive %s.", got.Drone, name, got.Directive))
+			said = append(said, fmt.Sprintf("%s reviews as %s, in the directive %s.", got.Drone, r.Name, got.Directive))
 		}
 	}
 	if going == 0 {
@@ -93,6 +121,24 @@ func (s *Server) reviewsOf(top home.Directive) (home.Workflow, error) {
 			"the workflow %s of %s cannot be read, so the reviews it names are not known: %v. Tell the Queen with `borg ask queen`", top.Workflow, top.ID, err)
 	}
 	return flow, nil
+}
+
+// reviewsTo returns the reviews of a workflow that a drone under it is to
+// ask for: each, but an optional one by another vendor where the cube uses
+// no subscription of another vendor than the drone's.
+func (s *Server) reviewsTo(flow home.Workflow, drone store.Drone) []home.Review {
+	reviews := flow.ParsedReviews()
+	if subs, err := s.subscriptions(); err == nil && !anotherVendor(subs, drone) {
+		reviews = slices.DeleteFunc(reviews, func(r home.Review) bool { return r.Optional && r.Other })
+	}
+	return reviews
+}
+
+// anotherVendor reports whether the cube uses a subscription of another
+// vendor than the one whose model a drone runs on, where that is known.
+func anotherVendor(subs home.Subscriptions, drone store.Drone) bool {
+	own := vendorOf(subs, drone)
+	return own != "" && slices.ContainsFunc(subs.List, func(sub home.Subscription) bool { return sub.Vendor != own })
 }
 
 // reviewsSince returns when the reviews under a top directive count from:
@@ -159,9 +205,9 @@ func (s *Server) reviewsUnder(top home.Directive) ([]home.Directive, error) {
 var reviewedSteps = []string{policy.Commit, policy.Land, policy.Push, policy.PR}
 
 // reviewsMissing returns why a lasting step of a kind under a top directive
-// waits for reviews, or "": of the reviews its workflow names, those that
-// were not asked for and reported since the Queen accepted its plan, or
-// since it started.
+// waits for reviews, or "": of the reviews its workflow names that are not
+// optional, those that were not asked for and reported since the Queen
+// accepted its plan, or since it started.
 func (s *Server) reviewsMissing(top home.Directive, kind string) (string, error) {
 	if !slices.Contains(reviewedSteps, kind) {
 		return "", nil
@@ -176,11 +222,11 @@ func (s *Server) reviewsMissing(top home.Directive, kind string) (string, error)
 		return "", err
 	}
 	var missing []string
-	for _, name := range flow.Reviews {
-		if !slices.ContainsFunc(under, func(d home.Directive) bool {
-			return d.Review == name && !d.Reviewed.IsZero() && !d.Created.Before(since)
+	for _, r := range flow.ParsedReviews() {
+		if !r.Optional && !slices.ContainsFunc(under, func(d home.Directive) bool {
+			return d.Review == r.Name && !d.Reviewed.IsZero() && !d.Created.Before(since)
 		}) {
-			missing = append(missing, name)
+			missing = append(missing, r.Name)
 		}
 	}
 	if len(missing) == 0 {
@@ -192,7 +238,7 @@ func (s *Server) reviewsMissing(top home.Directive, kind string) (string, error)
 
 // reviewsBrief tells a drone that builds under a workflow that names
 // reviews how to have them, or returns "".
-func (s *Server) reviewsBrief(d home.Directive) string {
+func (s *Server) reviewsBrief(drone store.Drone, d home.Directive) string {
 	if d.Review != "" || d.Workspace == home.WorkspaceNone {
 		return ""
 	}
@@ -201,25 +247,48 @@ func (s *Server) reviewsBrief(d home.Directive) string {
 		return ""
 	}
 	flow := s.workflowOf(top)
-	if len(flow.Reviews) == 0 {
-		return ""
-	}
-	var who []string
-	for _, name := range flow.Reviews {
-		if r, err := home.ParseReview(name); err == nil {
-			who = append(who, fmt.Sprintf("%s (%s)", r, name))
+	var must, mustNames, may []string
+	for _, r := range s.reviewsTo(flow, drone) {
+		who := fmt.Sprintf("%s (%s)", r, r.Name)
+		if r.Optional {
+			may = append(may, who)
+		} else {
+			must, mustNames = append(must, who), append(mustNames, r.Name)
 		}
 	}
-	since := "since " + top.ID + " started"
-	if top.Plan != "" {
-		since = "since the Queen accepted the plan"
+	if len(must)+len(may) == 0 {
+		return ""
 	}
-	return fmt.Sprintf("The workflow %s has the work reviewed before it lasts, by %s. "+
-		"Before you ask for a commit, a landing, a push or a pull request, have it reviewed with `borg review TEXT`, where TEXT says what changed, where, and what it is for. "+
-		"Each reviewer reports to you as mail. Fix what they find that holds, and say in your report what you left and why. "+
-		"The vinculum refuses those steps until each review has reported %s. "+
-		"`borg review` asks again for each review that is not under way, as after a fix that needs another look.\n",
-		flow.Name, strings.Join(who, " and "), since)
+	var b strings.Builder
+	switch {
+	case len(must) == 0:
+		fmt.Fprintf(&b, "The workflow %s has the work reviewed before it lasts, by default by %s. ", flow.Name, strings.Join(may, " and "))
+	case len(may) == 0:
+		fmt.Fprintf(&b, "The workflow %s has the work reviewed before it lasts, by %s. ", flow.Name, strings.Join(must, " and "))
+	default:
+		fmt.Fprintf(&b, "The workflow %s has the work reviewed before it lasts, by %s, and by default also by %s. ",
+			flow.Name, strings.Join(must, " and "), strings.Join(may, " and "))
+	}
+	b.WriteString("Before you ask for a commit, a landing, a push or a pull request, have it reviewed with `borg review TEXT`, where TEXT says what changed, where, and what it is for. " +
+		"It asks for each review the workflow names; `--only NAME` asks for the review of that name alone, and can be given more than once. ")
+	if len(may) > 0 {
+		b.WriteString("Leave out a review it names by default only where the change is small, or in a later round, as when you only fixed what an earlier review found, " +
+			"and say in your report which you left out and why. ")
+	}
+	b.WriteString("Each reviewer reports to you as mail. Fix what they find that holds, and say in your report what you left and why. ")
+	if len(must) > 0 {
+		since := "since " + top.ID + " started"
+		if top.Plan != "" {
+			since = "since the Queen accepted the plan"
+		}
+		have := "has"
+		if len(must) > 1 {
+			have = "have"
+		}
+		fmt.Fprintf(&b, "The vinculum refuses those steps until %s %s reported %s. ", strings.Join(mustNames, " and "), have, since)
+	}
+	b.WriteString("`borg review` asks again for each review that is not under way, as after a fix that needs another look.\n")
+	return b.String()
 }
 
 // reviewerBrief tells the drone of a review what it does.

@@ -107,13 +107,13 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		return api.Started{}, errorf(http.StatusBadRequest,
 			"give the request a name, a few words that say what the work is: --name NAME")
 	}
-	return s.startRequest(ctx, asker, area, req, text, "")
+	return s.startRequest(ctx, asker, area, req, text, home.Review{})
 }
 
 // startRequest starts a directive under the asker's, with a drone of the
-// area, or of no area where it is the zero one. review names the review of
-// a workflow that it is, or is "".
-func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.Area, req api.RequestRequest, text, review string) (api.Started, error) {
+// area, or of no area where it is the zero one. review is the review of a
+// workflow that it is, or the zero one.
+func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.Area, req api.RequestRequest, text string, review home.Review) (api.Started, error) {
 	if _, known := s.Adapters[req.Harness]; req.Harness != "" && !known {
 		return api.Started{}, errorf(http.StatusBadRequest, "there is no harness %q: there are %s", req.Harness, strings.Join(harness.Names, ", "))
 	}
@@ -149,8 +149,8 @@ func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.
 		return api.Started{}, errorf(http.StatusConflict, "%s. A request with --workspace none may go now",
 			planWaits(top, parent.ID == top.ID, "Work that changes files"))
 	}
-	if review != "" {
-		if err := s.reviewUnderWay(top, review); err != nil {
+	if review.Name != "" {
+		if err := s.reviewUnderWay(top, review.Name); err != nil {
 			return api.Started{}, err
 		}
 	} else if budget := s.budgetOf(top); depth+1 > budget.Depth {
@@ -170,10 +170,10 @@ func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.
 		Workspace: req.Workspace,
 		Dir:       base,
 		Host:      m.host,
-		Review:    review,
+		Review:    review.Name,
 		Created:   s.now(),
 	}
-	runs, err := s.runsFor(&child, req, area, asker, top)
+	runs, err := s.runsFor(&child, req, area, asker, top, review.Optional)
 	if err != nil {
 		return api.Started{}, err
 	}
@@ -229,8 +229,9 @@ func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.
 // directive. Else it is a model of the size the request names, on the
 // harness the request names, else the area's, else the one the top
 // directive is held to; a review is held to the first two alone. It
-// answers with an error when no body can be had for it now.
-func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, top home.Directive) (run, error) {
+// answers with an error when no body can be had for it now: for an
+// optional review, one that tells the drone to leave it out.
+func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, top home.Directive, optional bool) (run, error) {
 	subs, err := s.subscriptions()
 	if err != nil {
 		return run{}, err
@@ -272,6 +273,8 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 				"the drones of the area %s run on %s, which is %s's like the model you run on. Where a review by that vendor will do, ask without --review",
 				area.Name, child.Harness, own)
 		case child.Model != "":
+		case own == "" && optional:
+			return run{}, leaveOut(fmt.Sprintf("who makes the model you run on is not known for %s, so no other vendor can be picked", asker.Harness))
 		case own == "" && child.Review != "":
 			return run{}, errorf(http.StatusConflict,
 				"who makes the model you run on is not known for %s, so no other vendor can be picked. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s",
@@ -284,7 +287,9 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 		}
 	}
 	runs, err := s.runFor(*child)
-	if none := (*noBody)(nil); errors.As(err, &none) {
+	if none := (*noBody)(nil); errors.As(err, &none) && optional {
+		return run{}, leaveOut(none.Error())
+	} else if errors.As(err, &none) {
 		// With only the vendor in the way the drone decides; the Queen
 		// is asked when the size has nothing left at all.
 		if child.Avoid != "" && child.Review == "" {
@@ -312,6 +317,11 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 		return run{}, errorf(http.StatusBadRequest, "the area %s names the unknown harness %q", area.Name, runs.Harness)
 	}
 	return runs, nil
+}
+
+// leaveOut answers for an optional review that cannot be had now, and why.
+func leaveOut(why string) error {
+	return errorf(http.StatusConflict, "%s. The workflow lets you leave this review out: say in your report that it could not be had", why)
 }
 
 // runsOn returns the harness and model an area's drones run on: the area's
