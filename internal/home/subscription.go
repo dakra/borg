@@ -57,6 +57,10 @@ type Subscriptions struct {
 	// Workflow names the workflow of a directive the Queen starts for
 	// which she names none, and whose area names none.
 	Workflow string `toml:"workflow"`
+	// Reviews holds, by the name of a workflow, the reviews that take the
+	// place of those the workflow names, in this cube. Only a cube's
+	// cube.toml sets them.
+	Reviews map[string][]string `toml:"reviews"`
 	// APIs holds the APIs that are defined.
 	APIs []API `toml:"api"`
 }
@@ -188,18 +192,88 @@ func ReadSubscriptions(cube, shared string) (Subscriptions, error) {
 		return s, fmt.Errorf("%s: namer names %s, and %s defines no api of that name", namerOf, *s.Namer, shared)
 	}
 	s.Catalogue = s.List
-	if s.Use == nil {
-		return s, nil
-	}
-	s.List = nil
-	for _, name := range s.Use {
-		i := slices.IndexFunc(s.Catalogue, func(sub Subscription) bool { return sub.Name == name })
-		if i < 0 {
-			return s, fmt.Errorf("%s: use names %s, and %s defines no subscription of that name", of, name, shared)
+	if s.Use != nil {
+		s.List = nil
+		for _, name := range s.Use {
+			i := slices.IndexFunc(s.Catalogue, func(sub Subscription) bool { return sub.Name == name })
+			if i < 0 {
+				return s, fmt.Errorf("%s: use names %s, and %s defines no subscription of that name", of, name, shared)
+			}
+			s.List = append(s.List, s.Catalogue[i])
 		}
-		s.List = append(s.List, s.Catalogue[i])
+	}
+	if err := s.checkReviews(); err != nil {
+		return s, fmt.Errorf("%s: %w", cube, err)
 	}
 	return s, nil
+}
+
+// checkReviews reports what is wrong with the reviews a cube's file names:
+// one that is by none of its subscriptions or a harness, or by a harness
+// whose name is that of a subscription it does not use. Whether the
+// workflows it names are there, `borg setup` says.
+func (s Subscriptions) checkReviews() error {
+	for _, flow := range slices.Sorted(maps.Keys(s.Reviews)) {
+		named := map[string]bool{}
+		for _, name := range s.Reviews[flow] {
+			r, err := ParseReview(name)
+			if err == nil {
+				var by Reviewer
+				switch by, err = s.Reviewer(r); {
+				case err != nil:
+				case by.Unused:
+					err = fmt.Errorf("the review %s is by the subscription %s, which the cube does not use", r.Name, r.By)
+				case by.Subscription == "" && slices.ContainsFunc(s.Catalogue, func(sub Subscription) bool { return sub.Name == r.By }):
+					err = fmt.Errorf("the review %s names the subscription %s, which the cube does not use, as well as the harness of that name: "+
+						"name the subscription in use, or give it another name", r.Name, r.By)
+				}
+			}
+			if err == nil && named[r.Name] {
+				err = fmt.Errorf("the review %q is named twice", r.Name)
+			}
+			if err != nil {
+				return fmt.Errorf("[reviews] %s: %w", flow, err)
+			}
+			named[r.Name] = true
+		}
+	}
+	return nil
+}
+
+// Reviewer is who does a review in a cube.
+type Reviewer struct {
+	Other bool
+	// Subscription is the one subscription of the cube the review runs on,
+	// and Harness the harness it runs on.
+	Subscription string
+	Harness      string
+	// Unused is set where the review names a subscription that the cube
+	// does not use.
+	Unused bool
+}
+
+// Reviewer returns who does a review in the cube: a drone of another
+// vendor, else one on the subscription of its name where the cube uses
+// it, else on the harness of its name. It is an error where the name is
+// neither that of a subscription that is defined nor of a harness.
+func (s Subscriptions) Reviewer(r Review) (Reviewer, error) {
+	named := func(sub Subscription) bool { return sub.Name == r.By }
+	defined := s.Catalogue
+	if defined == nil {
+		defined = s.List
+	}
+	switch i := slices.IndexFunc(s.List, named); {
+	case r.Other():
+		return Reviewer{Other: true}, nil
+	case i >= 0:
+		return Reviewer{Subscription: r.By, Harness: s.List[i].Harness}, nil
+	case slices.Contains(harness.Names, r.By):
+		return Reviewer{Harness: r.By}, nil
+	case slices.ContainsFunc(defined, named):
+		return Reviewer{Unused: true}, nil
+	}
+	return Reviewer{}, fmt.Errorf("the review %s is by neither %s, a harness, one of %s, nor a subscription that is defined",
+		r.Name, ReviewOther, strings.Join(harness.Names, ", "))
 }
 
 // ReadSubscriptionsFile reads one file as it is written: what it leaves
@@ -209,6 +283,9 @@ func ReadSubscriptionsFile(path string) (Subscriptions, error) {
 	s, meta, err := decode(path, false)
 	if err != nil {
 		return s, err
+	}
+	if s.Reviews != nil {
+		return s, fmt.Errorf("%s: [reviews] belongs in a cube's %s: the reviews of a workflow for every cube are in its file", path, CubeFile)
 	}
 	return s, s.verify(path, meta)
 }

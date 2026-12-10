@@ -255,7 +255,7 @@ func TestANewCubesFileShowsEverySetting(t *testing.T) {
 			t.Fatal(err)
 		}
 		all, err := home.ReadCubeSubscriptions(file)
-		if err != nil || all.Size != "xl" || all.Effort != "high" || all.Request != (home.At{Size: "l", Effort: "medium"}) || *all.Namer != "local" || all.Workflow != "talk" || !slices.Equal(all.Use, use) {
+		if err != nil || all.Size != "xl" || all.Effort != "high" || all.Request != (home.At{Size: "l", Effort: "medium"}) || *all.Namer != "local" || all.Workflow != "talk" || !slices.Equal(all.Use, use) || !slices.Equal(all.Reviews["talk"], []string{"other?"}) {
 			t.Errorf("a new cube's file with every setting sets %+v, %v:\n%s", all, err, content)
 		}
 		// The budget it shows is what holds without one for a directive
@@ -269,6 +269,10 @@ func TestANewCubesFileShowsEverySetting(t *testing.T) {
 		var keys []string
 		meta, err := toml.Decode(content, &map[string]any{})
 		for _, key := range meta.Keys() {
+			// The keys of [reviews] are the names of workflows.
+			if len(key) == 2 && key[0] == "reviews" {
+				continue
+			}
 			keys = append(keys, key.String())
 		}
 		slices.Sort(keys)

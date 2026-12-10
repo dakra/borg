@@ -362,6 +362,13 @@ func cubeLines(use []string, subs home.Subscriptions, sharedPath string) string 
 		fmt.Fprintf(&b, "\n# The API whose model names a directive you start without --name; \"\" for\n# none, which leaves the name to its first words.\n# namer = %q\n", namer)
 	}
 	fmt.Fprintf(&b, "\n# A drone that a drone asks for, where it names none.\n# [request]\n# size = %q\n# effort = %q\n", subs.Request.Size, subs.Request.Effort)
+	reviews := []string{"other?"}
+	if flow, err := home.ReadWorkflow(filepath.Join(filepath.Dir(sharedPath), home.WorkflowsDir), subs.Workflow); err == nil {
+		reviews = flow.Reviews
+	}
+	fmt.Fprintf(&b, "\n# The reviews of a workflow in this cube, in the place of those its file\n"+
+		"# names: \"other\", a subscription this cube uses or a harness, as there.\n"+
+		"# Only this file sets them.\n# [reviews]\n# %s = [%s]\n", subs.Workflow, quoted(reviews))
 	b.WriteString("\n# The most that a directive you start may spend, with all that is asked for\n# under it. Only this file sets it; where it says nothing, what is shown holds\n# for a directive that names no size or effort.\n# [budget]\n")
 	budget := home.DefaultBudget
 	for _, setting := range [][2]string{

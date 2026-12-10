@@ -68,6 +68,9 @@ type Directive struct {
 	// Avoid is the vendor a directive's drones do not run on: that of the
 	// drone whose work they review.
 	Avoid string `toml:"avoid,omitempty"`
+	// Subscription is the one subscription a directive's drones run on,
+	// where its review names one.
+	Subscription string `toml:"subscription,omitempty"`
 	// Review names the review of a workflow that a requested directive is,
 	// as the workflow names it; empty for work of other kinds. Reviewed is
 	// when its drone reported.

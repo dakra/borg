@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -609,7 +610,13 @@ func cmdSetup(e *env, args []string) error {
 		return err
 	}
 	for _, name := range workflows {
-		if _, err := home.ReadWorkflow(flows, name); err != nil {
+		flow, err := home.ReadWorkflow(flows, name)
+		for _, r := range flow.ParsedReviews() {
+			if _, by := subs.Reviewer(r); err == nil && by != nil {
+				err = fmt.Errorf("the workflow %s: %w", name, by)
+			}
+		}
+		if err != nil {
 			fmt.Fprintf(out, "\n%v\n", err)
 			lacks = append(lacks, err.Error())
 		}
@@ -627,6 +634,11 @@ func cmdSetup(e *env, args []string) error {
 		}
 		if err == nil && own.Workflow != "" && !slices.Contains(workflows, own.Workflow) {
 			err = fmt.Errorf("its workflow is %s, and there is no such workflow in %s", own.Workflow, flows)
+		}
+		for _, flow := range slices.Sorted(maps.Keys(own.Reviews)) {
+			if err == nil && !slices.Contains(workflows, flow) {
+				err = fmt.Errorf("[reviews] names the workflow %s, and there is no such workflow in %s", flow, flows)
+			}
 		}
 		switch {
 		case err != nil:

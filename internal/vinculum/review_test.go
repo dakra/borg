@@ -207,13 +207,17 @@ func TestAReviewIsAskedForFromBelowARequest(t *testing.T) {
 		}
 	}
 
-	// A workflow that cannot be read holds the steps back, and starts no
-	// review.
-	c.workflow("reviewed", "+++\nreviews = [\"gemini\"]\n+++\n")
-	for path, req := range map[string]any{"/v1/act": api.ActRequest{Action: "push"}, "/v1/review": api.ReviewRequest{Text: "Look."}} {
-		if code, why := c.refused(top.RexBlock, path, req); code != http.StatusConflict ||
-			!strings.HasPrefix(why, "the workflow reviewed of "+top.Directive+" cannot be read, so the reviews it names are not known: ") {
-			t.Errorf("%s under a broken workflow: %d %s", path, code, why)
+	// A workflow that cannot be read, or that names a review by nobody,
+	// holds the steps back, and starts no review.
+	for content, want := range map[string]string{
+		"+++\nreviews = [\"Gemini\"]\n+++\n": "the workflow reviewed of " + top.Directive + " cannot be read, so the reviews it names are not known: ",
+		"+++\nreviews = [\"gemini\"]\n+++\n": "the workflow reviewed of " + top.Directive + ": the review gemini is by neither other, a harness, one of claude, codex, agy, pi, nor a subscription that is defined. ",
+	} {
+		c.workflow("reviewed", content)
+		for path, req := range map[string]any{"/v1/act": api.ActRequest{Action: "push"}, "/v1/review": api.ReviewRequest{Text: "Look."}} {
+			if code, why := c.refused(top.RexBlock, path, req); code != http.StatusConflict || !strings.HasPrefix(why, want) {
+				t.Errorf("%s under a broken workflow: %d %s", path, code, why)
+			}
 		}
 	}
 }
@@ -326,7 +330,7 @@ func TestAnOptionalReviewByAnotherVendorIsLeftOutWhereTheCubeHasOneVendor(t *tes
 		t.Errorf("the brief of a drone in a cube of one vendor:\n%s", brief)
 	}
 	if code, why := c.refused(top.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusBadRequest ||
-		why != "the workflow auto names only reviews by another vendor that you may leave out, and the cube uses no subscription of another vendor than yours: leave them out. "+
+		why != "the workflow auto names only reviews that you may leave out and that this cube cannot give you: leave them out. "+
 			"For one of your own, ask an area with `borg request AREA --workspace none --harness NAME`" {
 		t.Errorf("borg review in a cube of one vendor: %d %s", code, why)
 	}
@@ -387,5 +391,129 @@ func TestARequestNamesAHarness(t *testing.T) {
 	if _, code, why := c.requestAt(top.RexBlock, api.RequestRequest{Area: "fixed", Harness: "codex"}); code != http.StatusBadRequest ||
 		why != "the drones of the area fixed run on claude: ask without --harness" {
 		t.Errorf("a request on another harness than its area's answered %d %q", code, why)
+	}
+}
+
+func TestAReviewRunsOnTheSubscriptionItNames(t *testing.T) {
+	c := newCube(t)
+	c.subscriptions(`
+[[subscription]]
+name = "claude2"
+harness = "claude"
+config = "/accounts/two"
+
+[[subscription]]
+name = "claude"
+harness = "claude"
+config = "/accounts/one"
+
+[[subscription]]
+name = "work"
+harness = "claude"
+config = "/accounts/work"
+`)
+	// The cube's reviews of a workflow take the place of the workflow's.
+	c.workflow("split", "+++\nreviews = [\"codex\"]\n+++\nBuild.\n")
+	c.uses("use = [\"claude2\", \"claude\"]\n[reviews]\nsplit = [\"claude\", \"claude2?:l\"]\n")
+	top := c.new(api.NewRequest{Workflow: "split"})
+	if on := c.runsOn(top.Drone); !strings.HasSuffix(on, " claude2 l") {
+		t.Errorf("the drone runs on %q", on)
+	}
+	if brief := c.brief(top.RexBlock); !strings.Contains(brief, "The workflow split has the work reviewed before it lasts, by a drone on claude (claude), "+
+		"and by default also by a drone on claude2 of the size l (claude2:l). ") {
+		t.Errorf("the brief:\n%s", brief)
+	}
+
+	// A review on a subscription comes from that one alone: the Queen is
+	// asked where it is exhausted, and an optional one is left out.
+	c.mark("claude", "exhausted", "")
+	var said api.Text
+	c.must(top.RexBlock, "POST", "/v1/review", api.ReviewRequest{Text: "Look."}, &said)
+	if !strings.Contains(said.Text, "The review claude does not start: no body on the subscription claude at the size l is left: claude is exhausted. Nothing else is used in its place. The Queen was asked") ||
+		strings.Contains(said.Text, "..") || len(c.items()) != 1 {
+		t.Errorf("borg review with claude exhausted said %q, with %d items", said.Text, len(c.items()))
+	}
+	reviews := c.reviews(top.Directive)
+	if len(reviews) != 1 || reviews[0].Review != "claude2:l" || reviews[0].Subscription != "claude2" {
+		t.Fatalf("the reviews are %+v", reviews)
+	}
+	holder, err := c.srv.Store.Holder(reviews[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on := c.runsOn(holder.Designation); !strings.HasSuffix(on, " claude2 l") {
+		t.Errorf("the review on claude2 runs on %q", on)
+	}
+	// The Queen's item goes when that subscription is available again, and
+	// not another.
+	c.mark("claude2", "available", "")
+	if items := c.items(); len(items) != 1 || items[0].Title != "No body left on the subscription claude at the size l" {
+		t.Errorf("with claude2 available, the inbox holds %+v", items)
+	}
+	c.mark("claude", "available", "")
+	if items := c.items(); len(items) != 0 {
+		t.Errorf("with claude available, the inbox holds %+v", items)
+	}
+	c.must(top.RexBlock, "POST", "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"claude"}}, nil)
+	reviews = c.reviews(top.Directive)
+	if holder, err = c.srv.Store.Holder(reviews[0].ID); err != nil || reviews[0].Review != "claude" {
+		t.Fatalf("the reviews are %+v, %v", reviews, err)
+	}
+	if on := c.runsOn(holder.Designation); !strings.HasSuffix(on, " claude l") {
+		t.Errorf("the review on claude runs on %q", on)
+	}
+	if text := c.mark("claude2", "exhausted", ""); !strings.Contains(text, "for "+reviews[1].ID+", a review that names it\n") ||
+		!strings.Contains(text, "These drones stay where they are. `borg handover DIRECTIVE --replace` gives a directive a body from another subscription. "+
+			"A review that names this subscription gets a body from no other.\n") {
+		t.Errorf("marking claude2 as exhausted says:\n%s", text)
+	}
+	c.must(top.RexBlock, "POST", "/v1/close", api.CloseRequest{Directive: reviews[1].ID}, nil)
+	items := len(c.items())
+	if code, why := c.refused(top.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"claude2:l"}}); code != http.StatusConflict ||
+		!strings.HasSuffix(why, "claude2 is exhausted. The workflow lets you leave this review out: say in your report that it could not be had.") || len(c.items()) != items {
+		t.Errorf("an optional review with claude2 exhausted: %d %s, with %d items", code, why, len(c.items()))
+	}
+
+	// A subscription that the cube does not use gives no review: an
+	// optional one is left out, and the drone is told to ask the Queen
+	// about one that is not.
+	c.workflow("at-work", "+++\nreviews = [\"work:l\", \"work?:s\"]\n+++\nBuild.\n")
+	other := c.new(api.NewRequest{Workflow: "at-work"})
+	if brief := c.brief(other.RexBlock); !strings.Contains(brief, "The workflow at-work has the work reviewed before it lasts, by a drone on work of the size l (work:l). ") {
+		t.Errorf("the brief:\n%s", brief)
+	}
+	if code, why := c.refused(other.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusConflict ||
+		why != "The review work:l does not start: this cube does not use the subscription work. Ask the Queen with `borg ask queen` to change the review work:l of the workflow at-work." {
+		t.Errorf("a review on a subscription the cube does not use: %d %s", code, why)
+	}
+
+	// A review on a subscription that names no size runs on the model the
+	// Queen named for the top directive, from that subscription.
+	c.mark("claude2", "available", "")
+	named := c.new(api.NewRequest{Workflow: "split", Harness: "claude", Model: "sonnet"})
+	c.must(named.RexBlock, "POST", "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"claude"}}, nil)
+	if holder, err = c.srv.Store.Holder(c.reviews(named.Directive)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if on := c.runsOn(holder.Designation); !strings.HasPrefix(on, "claude sonnet high claude") {
+		t.Errorf("the review under a named model runs on %q", on)
+	}
+
+	// A subscription that has no model of the size gives no review: the
+	// drone is told to ask the Queen to change it.
+	c.subscriptions("[[subscription]]\nname = \"claude2\"\nharness = \"claude\"\nmodels = { xl = \"\" }\n\n[[subscription]]\nname = \"claude\"\nharness = \"claude\"\n")
+	c.uses("use = [\"claude2\", \"claude\"]\n[reviews]\nsplit = [\"claude2:xl\"]\n")
+	items = len(c.items())
+	if code, why := c.refused(top.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusConflict ||
+		why != "The review claude2:xl does not start: no body on the subscription claude2 at the size xl is left: claude2 has no model of the size xl. "+
+			"Ask the Queen with `borg ask queen` to change the review claude2:xl of the workflow split." || len(c.items()) != items {
+		t.Errorf("a review on a subscription without the size: %d %s, with %d items", code, why, len(c.items()))
+	}
+
+	// A workflow whose review is by none of them starts no directive.
+	c.workflow("typo", "+++\nreviews = [\"cluade\"]\n+++\nBuild.\n")
+	if code, why := c.refused("block:queen", "/v1/new", api.NewRequest{Workflow: "typo", Words: "Build.", Dir: c.work}); code != http.StatusBadRequest ||
+		why != "the workflow typo: the review cluade is by neither other, a harness, one of claude, codex, agy, pi, nor a subscription that is defined" {
+		t.Errorf("a workflow with a review by nobody: %d %s", code, why)
 	}
 }

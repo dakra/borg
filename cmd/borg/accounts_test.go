@@ -437,6 +437,17 @@ func TestSetup(t *testing.T) {
 		t.Errorf("a second borg setup changed the file:\n%s", read(shared))
 	}
 
+	// A review that is by none of the subscriptions or harnesses is named.
+	typo := filepath.Join(flows, "typo.md")
+	w.write(typo, "+++\nreviews = [\"cluade?\"]\n+++\nBuild.\n")
+	if out, err = setup(config, bin); err == nil ||
+		!strings.Contains(out, "\nthe workflow typo: the review cluade is by neither other, a harness, one of claude, codex, agy, pi, nor a subscription that is defined\n") {
+		t.Errorf("borg setup with a review by nobody printed, %v:\n%s", err, out)
+	}
+	if err := os.Remove(typo); err != nil {
+		t.Fatal(err)
+	}
+
 	// A subscription that drones cannot run on is named, and is an error.
 	accounts := filepath.Join(root, "accounts")
 	for _, name := range []string{"work", "signed-out"} {
@@ -528,7 +539,8 @@ models = { s = "x" }
 		"use = [\"nope\"]\n": own + ": use names nope, and " + shared + " defines no subscription of that name\n",
 		"[[subscription]]\nname = \"mine\"\nharness = \"claude\"\n": own + ": the block of the subscription mine belongs in " + shared +
 			", and a cube names the subscriptions it uses with use = [\"mine\"]\n",
-		"size = \"huge\"\n": own + `: the size, "huge", is not one of s, m, l, xl` + "\n",
+		"size = \"huge\"\n":               own + `: the size, "huge", is not one of s, m, l, xl` + "\n",
+		"[reviews]\ntlak = [\"other\"]\n": "[reviews] names the workflow tlak, and there is no such workflow in " + filepath.Join(config, home.WorkflowsDir) + "\n",
 	} {
 		w.write(own, cube+content)
 		if out, err := setup(config, bin); err == nil || !strings.Contains(out, "\nThe cube t: "+why) {

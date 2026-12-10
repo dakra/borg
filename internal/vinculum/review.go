@@ -39,21 +39,21 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 	if err != nil {
 		return api.Text{}, err
 	}
-	flow, err := s.reviewsOf(top)
+	flow, all, err := s.reviewsOf(top)
 	if err != nil {
 		return api.Text{}, err
 	}
-	reviews := s.reviewsTo(flow, asker)
+	reviews := s.reviewsTo(all, asker)
 	if len(reviews) == 0 {
 		own := "ask an area with `borg request AREA --workspace none --harness NAME`"
 		if subs, err := s.subscriptions(); err == nil && anotherVendor(subs, asker) {
 			own = "ask an area with `borg request AREA --workspace none --review`, or with `--harness NAME`"
 		}
-		if len(flow.Reviews) == 0 {
+		if len(all) == 0 {
 			return api.Text{}, errorf(http.StatusBadRequest, "the workflow of %s names no reviews: for one of your own, %s", top.ID, own)
 		}
 		return api.Text{}, errorf(http.StatusBadRequest,
-			"the workflow %s names only reviews by another vendor that you may leave out, and the cube uses no subscription of another vendor than yours: leave them out. For one of your own, %s",
+			"the workflow %s names only reviews that you may leave out and that this cube cannot give you: leave them out. For one of your own, %s",
 			flow.Name, own)
 	}
 	if len(req.Only) > 0 {
@@ -61,10 +61,10 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 		for _, r := range reviews {
 			names = append(names, r.Name)
 		}
-		var only []home.Review
+		var only []aReview
 		for _, name := range req.Only {
 			want, err := home.ParseReview(name)
-			i := slices.IndexFunc(reviews, func(r home.Review) bool { return err == nil && r.Name == want.Name })
+			i := slices.IndexFunc(reviews, func(r aReview) bool { return err == nil && r.Name == want.Name })
 			if i < 0 {
 				return api.Text{}, errorf(http.StatusBadRequest, "the workflow %s has you ask for no review %s: it has you ask for %s", flow.Name, name, strings.Join(names, ", "))
 			}
@@ -83,10 +83,15 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 		// startRequest looks again, where no other call can start one.
 		err := s.reviewUnderWay(top, r.Name)
 		var got api.Started
-		if err == nil {
+		switch {
+		case err != nil:
+		case r.by.Unused:
+			err = errorf(http.StatusConflict, "this cube does not use the subscription %s. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s",
+				r.By, r.Name, flow.Name)
+		default:
 			got, err = s.startRequest(ctx, asker, home.Area{}, api.RequestRequest{
 				Name: home.Slug("review " + strings.ReplaceAll(r.Name, ":", " ")), Workspace: home.WorkspaceNone,
-				Size: r.Size, Effort: r.Effort, Harness: r.Harness, Review: r.Other,
+				Size: r.Size, Effort: r.Effort, Harness: r.by.Harness, Review: r.by.Other,
 			}, text, r)
 		}
 		var under *underWay
@@ -95,7 +100,7 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 			going++
 			said = append(said, fmt.Sprintf("The review %s is under way, as the directive %s.", r.Name, under.id))
 		case err != nil:
-			said = append(said, fmt.Sprintf("The review %s does not start: %v.", r.Name, err))
+			said = append(said, fmt.Sprintf("The review %s does not start: %s.", r.Name, strings.TrimSuffix(err.Error(), ".")))
 		default:
 			going++
 			said = append(said, fmt.Sprintf("%s reviews as %s, in the directive %s.", got.Drone, r.Name, got.Directive))
@@ -109,29 +114,67 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 }
 
 // reviewsOf reads the workflow of a top directive for the reviews it
-// names. A workflow that cannot be read is an error, so that the reviews
-// it names are not left out.
-func (s *Server) reviewsOf(top home.Directive) (home.Workflow, error) {
+// names in this cube. A workflow that cannot be read, or a review that is
+// by none of the cube's subscriptions or a harness, is an error, so that
+// the reviews it names are not left out.
+func (s *Server) reviewsOf(top home.Directive) (home.Workflow, []aReview, error) {
 	if top.Workflow == "" {
-		return home.Workflow{}, nil
+		return home.Workflow{}, nil, nil
 	}
 	flow, err := home.ReadWorkflow(s.workflows(), top.Workflow)
 	if err != nil {
-		return flow, errorf(http.StatusConflict,
+		return flow, nil, errorf(http.StatusConflict,
 			"the workflow %s of %s cannot be read, so the reviews it names are not known: %v. Tell the Queen with `borg ask queen`", top.Workflow, top.ID, err)
 	}
-	return flow, nil
+	subs, err := s.subscriptions()
+	if err != nil {
+		return flow, nil, err
+	}
+	reviews, err := reviewsIn(flow, subs)
+	if err != nil {
+		return flow, nil, errorf(http.StatusConflict, "the workflow %s of %s: %v. Tell the Queen with `borg ask queen`", flow.Name, top.ID, err)
+	}
+	return flow, reviews, nil
+}
+
+// aReview is a review that a workflow names, and who does it in the cube.
+type aReview struct {
+	home.Review
+	by home.Reviewer
+}
+
+// reviewsIn returns the reviews of a workflow in a cube: those its
+// cube.toml names for the workflow, else those the workflow names.
+func reviewsIn(flow home.Workflow, subs home.Subscriptions) ([]aReview, error) {
+	names := flow.Reviews
+	if list, ok := subs.Reviews[flow.Name]; ok {
+		names = list
+	}
+	var out []aReview
+	for _, name := range names {
+		r, err := home.ParseReview(name)
+		if err != nil {
+			return nil, err
+		}
+		by, err := subs.Reviewer(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, aReview{r, by})
+	}
+	return out, nil
 }
 
 // reviewsTo returns the reviews of a workflow that a drone under it is to
-// ask for: each, but an optional one by another vendor where the cube uses
-// no subscription of another vendor than the drone's.
-func (s *Server) reviewsTo(flow home.Workflow, drone store.Drone) []home.Review {
-	reviews := flow.ParsedReviews()
-	if subs, err := s.subscriptions(); err == nil && !anotherVendor(subs, drone) {
-		reviews = slices.DeleteFunc(reviews, func(r home.Review) bool { return r.Optional && r.Other })
+// ask for: each, but an optional one that the cube cannot give: by another
+// vendor where it uses no subscription of another vendor than the drone's,
+// or on a subscription it does not use.
+func (s *Server) reviewsTo(all []aReview, drone store.Drone) []aReview {
+	other := true
+	if subs, err := s.subscriptions(); err == nil {
+		other = anotherVendor(subs, drone)
 	}
-	return reviews
+	return slices.DeleteFunc(slices.Clone(all), func(r aReview) bool { return r.Optional && (r.by.Unused || r.by.Other && !other) })
 }
 
 // anotherVendor reports whether the cube uses a subscription of another
@@ -212,8 +255,8 @@ func (s *Server) reviewsMissing(top home.Directive, kind string) (string, error)
 	if !slices.Contains(reviewedSteps, kind) {
 		return "", nil
 	}
-	flow, err := s.reviewsOf(top)
-	if err != nil || len(flow.Reviews) == 0 {
+	flow, all, err := s.reviewsOf(top)
+	if err != nil || len(all) == 0 {
 		return "", err
 	}
 	since, sinceWhat := reviewsSince(top)
@@ -222,7 +265,7 @@ func (s *Server) reviewsMissing(top home.Directive, kind string) (string, error)
 		return "", err
 	}
 	var missing []string
-	for _, r := range flow.ParsedReviews() {
+	for _, r := range all {
 		if !r.Optional && !slices.ContainsFunc(under, func(d home.Directive) bool {
 			return d.Review == r.Name && !d.Reviewed.IsZero() && !d.Created.Before(since)
 		}) {
@@ -246,9 +289,12 @@ func (s *Server) reviewsBrief(drone store.Drone, d home.Directive) string {
 	if err != nil {
 		return ""
 	}
-	flow := s.workflowOf(top)
+	flow, all, err := s.reviewsOf(top)
+	if err != nil {
+		return ""
+	}
 	var must, mustNames, may []string
-	for _, r := range s.reviewsTo(flow, drone) {
+	for _, r := range s.reviewsTo(all, drone) {
 		who := fmt.Sprintf("%s (%s)", r, r.Name)
 		if r.Optional {
 			may = append(may, who)

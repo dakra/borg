@@ -30,7 +30,8 @@ type Workflow struct {
 	// builds.
 	Plan bool `toml:"plan"`
 	// Reviews names the reviews of the work before a lasting step that
-	// stays: each "other", or a harness, as ParseReview reads it.
+	// stays: each "other", a subscription or a harness, as ParseReview
+	// reads it.
 	// ParsedReviews returns them read.
 	Reviews []string `toml:"reviews"`
 
@@ -190,8 +191,9 @@ func WorkflowFile(w Workflow) string {
 ` + fmt.Sprintf("plan = %t\n", w.Plan) + `
 # The reviews of the work before a commit, a landing, a push or a pull
 # request: "other" for a drone of another vendor than the one whose work it
-# is, or a harness, such as "claude" or "codex". Those steps wait until each
-# has reported. A "?" after who reviews makes it a review the drone has by
+# is, a subscription, such as "claude2", or a harness, such as "claude" or
+# "codex": a name is the subscription where the cube uses one of that name,
+# else the harness. Those steps wait until each has reported. A "?" after who reviews makes it a review the drone has by
 # default and may leave out, for a small change or in a later round, and
 # that holds nothing back. Each can have ":SIZE" for a size of model and
 # ":EFFORT" for an effort after it, as in "claude:l", "codex?:xhigh" or
@@ -209,17 +211,19 @@ func quoted(names []string) string {
 }
 
 // Review is one review that a workflow names: by a drone of another vendor
-// than the one whose work it reviews, or by a drone on a harness, at a size
-// of model and an effort, or at those of a request where none is named. An
-// optional one is the drone's to leave out.
+// than the one whose work it reviews, or by a drone on a subscription or a
+// harness, at a size of model and an effort, or at those of a request where
+// none is named. An optional one is the drone's to leave out.
 type Review struct {
 	Name     string // as the workflow names it, without ReviewOptional
 	Optional bool
-	Other    bool
-	Harness  string
+	By       string // ReviewOther, or the name of a subscription or a harness
 	Size     string
 	Effort   string
 }
+
+// Other reports whether the review is by a drone of another vendor.
+func (r Review) Other() bool { return r.By == ReviewOther }
 
 // ReviewOther is the review by a drone of another vendor.
 const ReviewOther = "other"
@@ -227,21 +231,17 @@ const ReviewOther = "other"
 // ReviewOptional marks an optional review, after who reviews.
 const ReviewOptional = "?"
 
-// ParseReview reads a review as a workflow names it: "other" or a harness,
-// with ReviewOptional after it for an optional one, and with ":SIZE",
-// ":EFFORT" or both in that order after that, as in "claude:l",
-// "codex?:xhigh" or "other:xl:max".
+// ParseReview reads a review as a workflow names it: "other", or the name
+// of a subscription or a harness, with ReviewOptional after it for an
+// optional one, and with ":SIZE", ":EFFORT" or both in that order after
+// that, as in "claude:l", "codex?:xhigh" or "other:xl:max". Whether a name
+// is that of a subscription or a harness, Subscriptions.Reviewer says.
 func ParseReview(name string) (Review, error) {
 	parts := strings.Split(name, ":")
 	by, optional := strings.CutSuffix(parts[0], ReviewOptional)
-	r := Review{Optional: optional}
-	switch {
-	case by == ReviewOther:
-		r.Other = true
-	case slices.Contains(harness.Names, by):
-		r.Harness = by
-	default:
-		return r, fmt.Errorf("the review %q is by neither %s nor a harness, one of %s", name, ReviewOther, strings.Join(harness.Names, ", "))
+	r := Review{Optional: optional, By: by}
+	if by == "" || Slug(by) != by {
+		return r, fmt.Errorf("the review %q is by neither %s, a subscription nor a harness", name, ReviewOther)
 	}
 	rest := parts[1:]
 	if len(rest) > 0 && slices.Contains(Sizes, rest[0]) {
@@ -279,8 +279,8 @@ func (w Workflow) ParsedReviews() []Review {
 // String says who reviews, for a sentence.
 func (r Review) String() string {
 	who := "a drone of another vendor"
-	if !r.Other {
-		who = "a drone on " + r.Harness
+	if !r.Other() {
+		who = "a drone on " + r.By
 	}
 	if r.Size != "" {
 		who += " of the size " + r.Size

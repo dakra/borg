@@ -3,6 +3,7 @@ package vinculum
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -37,10 +38,11 @@ type run struct {
 // model of the size and quota left, or none of a harness that was named
 // has.
 type noBody struct {
-	Size    string   // empty where the model was named outright
-	Harness string   // the harness that was named
-	Avoid   string   // the vendor the body was not to come from
-	Why     []string // of each subscription that was looked at, why not that one
+	Size         string   // empty where the model was named outright
+	Harness      string   // the harness that was named
+	Subscription string   // the one subscription the body was to come from
+	Avoid        string   // the vendor the body was not to come from
+	Why          []string // of each subscription that was looked at, why not that one
 }
 
 func (e *noBody) Error() string {
@@ -57,6 +59,10 @@ func (e *noBody) Error() string {
 // where says what a body was looked for at.
 func (e *noBody) where() string {
 	switch {
+	case e.Subscription != "" && e.Size != "":
+		return "on the subscription " + e.Subscription + " at the size " + e.Size
+	case e.Subscription != "":
+		return "on the subscription " + e.Subscription
 	case e.Size == "":
 		return "on " + e.Harness
 	case e.Harness != "":
@@ -199,14 +205,43 @@ func (s *Server) runFor(d home.Directive) (run, error) {
 	if !slices.Contains(harness.Efforts, effort) {
 		return run{}, efforts.not(effort)
 	}
+	if d.Subscription != "" {
+		size := cmp.Or(d.Size, subs.Size)
+		if d.Model != "" {
+			size = ""
+		}
+		none := &noBody{Size: size, Subscription: d.Subscription}
+		switch i := slices.IndexFunc(subs.List, func(sub home.Subscription) bool { return sub.Name == d.Subscription }); {
+		case i < 0:
+			none.Why = []string{d.Subscription + " is not one this cube uses"}
+			return run{}, none
+		case size != "" && subs.List[i].Models[size] == "":
+			none.Why = []string{d.Subscription + " has no model of the size " + size}
+			return run{}, none
+		default:
+			subs.List = subs.List[i : i+1]
+		}
+	}
 	var runs run
 	if d.Model != "" {
 		runs, err = s.named(subs, cmp.Or(d.Harness, subs.Harness()), d.Model)
 	} else {
 		runs, err = s.pick(subs, d.Harness, cmp.Or(d.Size, subs.Size), d.Avoid)
 	}
+	if none := (*noBody)(nil); d.Subscription != "" && errors.As(err, &none) {
+		none.Subscription = d.Subscription
+	}
 	runs.Effort = effort
 	return runs, err
+}
+
+// lastsWithout reports whether a subscription that a directive's drones
+// alone run on cannot give it a body however much quota it has: the cube
+// does not use it, or it has no model of the directive's size.
+func lastsWithout(subs home.Subscriptions, d home.Directive) bool {
+	return d.Subscription != "" && d.Model == "" && !slices.ContainsFunc(subs.List, func(sub home.Subscription) bool {
+		return sub.Name == d.Subscription && sub.Models[cmp.Or(d.Size, subs.Size)] != ""
+	})
 }
 
 // runForArea returns what a body of an area runs on that is started for a
@@ -219,6 +254,9 @@ func (s *Server) runFor(d home.Directive) (run, error) {
 func (s *Server) runForArea(area home.Area, asker store.Drone, d home.Directive) (run, error) {
 	if area.Harness != "" || area.Model != "" {
 		d.Harness, d.Model = runsOn(area, asker.Harness, asker.Model)
+	}
+	if d.Review != "" {
+		d.Subscription = ""
 	}
 	if d.Model == "" && d.Size == "" || d.Review != "" {
 		subs, err := s.subscriptions()
@@ -381,6 +419,10 @@ func (s *Server) bodiesBack(subscription string) []string {
 	}
 	var waiting []store.Item
 	for _, i := range open {
+		// A body on one subscription comes back with that one alone.
+		if _, on, pinned := strings.Cut(i.Title, " on the subscription "); pinned && !strings.HasPrefix(on, subscription+" ") && on != subscription {
+			continue
+		}
 		if i.Kind == store.ItemQuestion && strings.HasPrefix(i.Title, noBodyTitle) &&
 			s.closeItem(i, store.VerdictMoot, subscription+" is available again") {
 			waiting = append(waiting, i)
@@ -521,14 +563,29 @@ func (s *Server) exhaustedText(name string, until time.Time) string {
 		return b.String()
 	}
 	var directives []string
+	movable, pinned := false, false
 	for _, d := range live {
-		if d.Subscription == name && d.Question == 0 && !slices.Contains(directives, d.Directive) {
-			directives = append(directives, d.Directive)
-			fmt.Fprintf(&b, "  %s runs on it, for %s\n", d.Designation, d.Directive)
+		if d.Subscription != name || d.Question != 0 || slices.Contains(directives, d.Directive) {
+			continue
 		}
+		directives = append(directives, d.Directive)
+		if of, err := s.Home.Directive(d.Directive); err == nil && of.Subscription == name {
+			pinned = true
+			fmt.Fprintf(&b, "  %s runs on it, for %s, a review that names it\n", d.Designation, d.Directive)
+			continue
+		}
+		movable = true
+		fmt.Fprintf(&b, "  %s runs on it, for %s\n", d.Designation, d.Directive)
 	}
 	if len(directives) > 0 {
-		b.WriteString("These drones stay where they are. `borg handover DIRECTIVE --replace` gives a directive a body from another subscription.\n")
+		b.WriteString("These drones stay where they are.")
+		if movable {
+			b.WriteString(" `borg handover DIRECTIVE --replace` gives a directive a body from another subscription.")
+		}
+		if pinned {
+			b.WriteString(" A review that names this subscription gets a body from no other.")
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }

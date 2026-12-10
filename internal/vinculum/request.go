@@ -107,13 +107,13 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 		return api.Started{}, errorf(http.StatusBadRequest,
 			"give the request a name, a few words that say what the work is: --name NAME")
 	}
-	return s.startRequest(ctx, asker, area, req, text, home.Review{})
+	return s.startRequest(ctx, asker, area, req, text, aReview{})
 }
 
 // startRequest starts a directive under the asker's, with a drone of the
 // area, or of no area where it is the zero one. review is the review of a
 // workflow that it is, or the zero one.
-func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.Area, req api.RequestRequest, text string, review home.Review) (api.Started, error) {
+func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.Area, req api.RequestRequest, text string, review aReview) (api.Started, error) {
 	if _, known := s.Adapters[req.Harness]; req.Harness != "" && !known {
 		return api.Started{}, errorf(http.StatusBadRequest, "there is no harness %q: there are %s", req.Harness, strings.Join(harness.Names, ", "))
 	}
@@ -162,16 +162,17 @@ func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.
 		return api.Started{}, err
 	}
 	child := home.Directive{
-		Name:      req.Name,
-		State:     home.StateOpen,
-		Asker:     asker.Designation,
-		Parent:    parent.ID,
-		Area:      area.Name,
-		Workspace: req.Workspace,
-		Dir:       base,
-		Host:      m.host,
-		Review:    review.Name,
-		Created:   s.now(),
+		Name:         req.Name,
+		State:        home.StateOpen,
+		Asker:        asker.Designation,
+		Parent:       parent.ID,
+		Area:         area.Name,
+		Workspace:    req.Workspace,
+		Dir:          base,
+		Host:         m.host,
+		Review:       review.Name,
+		Subscription: review.by.Subscription,
+		Created:      s.now(),
 	}
 	runs, err := s.runsFor(&child, req, area, asker, top, review.Optional)
 	if err != nil {
@@ -296,6 +297,10 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 			if _, err := s.pick(subs, child.Harness, child.Size, ""); err == nil {
 				return run{}, errorf(http.StatusConflict, "%v. Where a review by %s's own model will do, ask again without --review", none, child.Avoid)
 			}
+		}
+		// A review that its subscription can never give is not waited for.
+		if lastsWithout(subs, *child) {
+			return run{}, errorf(http.StatusConflict, "%v. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s", none, child.Review, top.Workflow)
 		}
 		// A review that no subscription can ever give is not waited for.
 		if child.Avoid != "" && child.Review != "" && !slices.ContainsFunc(subs.List, func(sub home.Subscription) bool {

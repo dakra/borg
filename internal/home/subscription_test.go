@@ -1,8 +1,10 @@
 package home
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -320,4 +322,100 @@ func names(list []Subscription) string {
 		of = append(of, sub.Name)
 	}
 	return strings.Join(of, " ")
+}
+
+func TestACubeNamesTheReviewsOfAWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	h, err := Create(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(t.TempDir(), SubscriptionsFile)
+	own := filepath.Join(dir, CubeFile)
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(shared, `
+[[subscription]]
+name = "claude2"
+harness = "claude"
+
+[[subscription]]
+name = "claude"
+harness = "claude"
+
+[[subscription]]
+name = "codex"
+harness = "codex"
+`)
+	write(own, "use = [\"claude2\", \"claude\"]\n[reviews]\ntalk = [\"claude2?\", \"agy\"]\nauto = []\n")
+	s, err := h.Subscriptions(shared)
+	if err != nil || !slices.Equal(s.Reviews["talk"], []string{"claude2?", "agy"}) || s.Reviews["auto"] == nil {
+		t.Fatalf("the cube's reviews are %v, %v", s.Reviews, err)
+	}
+
+	// A name is the subscription of that name where the cube uses it, else
+	// the harness.
+	for name, want := range map[string]Reviewer{
+		"other":   {Other: true},
+		"claude":  {Subscription: "claude", Harness: "claude"},
+		"claude2": {Subscription: "claude2", Harness: "claude"},
+		"agy":     {Harness: "agy"},
+		"codex":   {Harness: "codex"},
+	} {
+		r, _ := ParseReview(name)
+		if by, err := s.Reviewer(r); err != nil || by != want {
+			t.Errorf("%s is %+v, %v", name, by, err)
+		}
+	}
+	write(own, "use = [\"claude2\"]\n")
+	if s, err = h.Subscriptions(shared); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]Reviewer{"claude": {Harness: "claude"}, "claude2": {Subscription: "claude2", Harness: "claude"}} {
+		r, _ := ParseReview(name)
+		if by, err := s.Reviewer(r); err != nil || by != want {
+			t.Errorf("with claude2 alone, %s is %+v, %v", name, by, err)
+		}
+	}
+	write(shared, "[[subscription]]\nname = \"claude-enbw\"\nharness = \"claude\"\n\n[[subscription]]\nname = \"claude2\"\nharness = \"claude\"\n")
+	write(own, "use = [\"claude2\"]\n")
+	s, _ = h.Subscriptions(shared)
+	for name, want := range map[string]string{
+		"claude-enbw": "", "friend": "the review friend is by neither other, a harness, one of claude, codex, agy, pi, nor a subscription that is defined",
+	} {
+		r, _ := ParseReview(name)
+		by, err := s.Reviewer(r)
+		if got := fmt.Sprint(err); want == "" && (err != nil || !by.Unused) || want != "" && got != want {
+			t.Errorf("%s is %+v, %v", name, by, err)
+		}
+	}
+
+	// What is wrong with the reviews in cube.toml is an error.
+	for content, want := range map[string]string{
+		"[reviews]\ntalk = [\"friend\"]\n":              "[reviews] talk: the review friend is by neither other, a harness, one of claude, codex, agy, pi, nor a subscription that is defined",
+		"[reviews]\ntalk = [\"claude-enbw\"]\n":         "[reviews] talk: the review claude-enbw is by the subscription claude-enbw, which the cube does not use",
+		"[reviews]\ntalk = [\"claude\", \"claude?\"]\n": `[reviews] talk: the review "claude" is named twice`,
+		"[reviews]\ntalk = [\"claude:huge\"]\n":         `[reviews] talk: the review "claude:huge" names "huge", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
+	} {
+		write(own, "use = [\"claude2\"]\n"+content)
+		if _, err := h.Subscriptions(shared); err == nil || err.Error() != own+": "+want {
+			t.Errorf("%q: %v", content, err)
+		}
+	}
+	// In a cube's file, a harness may not have the name of a subscription
+	// that the cube does not use.
+	write(shared, "[[subscription]]\nname = \"claude2\"\nharness = \"claude\"\n\n[[subscription]]\nname = \"claude\"\nharness = \"claude\"\n")
+	write(own, "use = [\"claude2\"]\n[reviews]\ntalk = [\"claude\"]\n")
+	if _, err := h.Subscriptions(shared); err == nil || err.Error() != own+": [reviews] talk: the review claude names the subscription claude, which the cube does not use, as well as the harness of that name: name the subscription in use, or give it another name" {
+		t.Errorf("a review by a harness with the name of an unused subscription: %v", err)
+	}
+	// Only a cube's file names reviews.
+	write(shared, "[reviews]\ntalk = [\"claude\"]\n")
+	if _, err := h.Subscriptions(shared); err == nil || err.Error() != shared+": [reviews] belongs in a cube's cube.toml: the reviews of a workflow for every cube are in its file" {
+		t.Errorf("reviews in the shared file: %v", err)
+	}
 }

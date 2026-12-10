@@ -135,9 +135,19 @@ Talk the work through with me before you build.
 
 The text below the header is told to the drone as it stands, and is read again for each brief, so a change reaches a drone that runs with its next `borg brief`. Whether a directive waits for its plan is set when it starts.
 
-`reviews` names the reviews the work has before it lasts: `other` for a drone of another vendor than the one that built it, or a harness such as `claude` or `codex`. Each can have `:SIZE` for a size of model, `:EFFORT` for an effort, or both in that order, as in `claude:xl:max`. The drone asks for them with `borg review`, each reviewer reports to it, and it fixes what they find. A commit, a landing, a push or a pull request is refused until each review has reported since you accepted the plan, or since the directive started where it has no plan. The size and effort a review names are not bounded by the budget.
+`reviews` names the reviews the work has before it lasts: `other` for a drone of another vendor than the one that built it, one of your subscriptions such as `claude2`, or a harness such as `claude` or `codex`. A name is the subscription where the cube uses one of that name, else the harness, and a subscription gives the review from that account alone, so the reviews can spend another account's quota than the build. Each can have `:SIZE` for a size of model, `:EFFORT` for an effort, or both in that order, as in `claude:xl:max`. The drone asks for them with `borg review`, each reviewer reports to it, and it fixes what they find. A commit, a landing, a push or a pull request is refused until each review has reported since you accepted the plan, or since the directive started where it has no plan. The size and effort a review names are not bounded by the budget.
 
 A `?` after who reviews makes a review optional, as in `claude?:xl`. The drone is told to have it by default and to leave it out only for a small change or in a later round, such as after fixing what a first review found, and to say so in its report. Nothing waits for it, and where it cannot be had, such as when the other vendor is out of quota, the drone leaves it out instead of asking you. Both built-in workflows name `reviews = ["other?"]`, which is left out where the cube uses no subscription of another vendor than the drone's. `reviews = []` means no review: the drone is not told to have one.
+
+Which accounts review differs from cube to cube, so a cube's `cube.toml` can name the reviews of a workflow in its place, one list for each workflow:
+
+```toml
+[reviews]
+talk = ["claude-work"]
+auto = ["claude-work?"]
+```
+
+A workflow the table does not name keeps the reviews of its file, and a review there may name only a subscription that the cube's `use` names. `borg setup` checks that each workflow the table names is there. A review in a workflow's file on a subscription the cube does not use is left out where it is optional, and otherwise the drone asks you to change it.
 
 The wait for your accept holds for what goes through borg and for those tools. Writes from the shell, commits in a worktree of the drone's own, and the tools of Codex and agy are only told to wait.
 

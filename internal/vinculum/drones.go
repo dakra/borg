@@ -95,6 +95,9 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, errorf(http.StatusBadRequest, "%s%v", named, err)
 	}
+	if _, err := reviewsIn(flow, subs); err != nil {
+		return api.Started{}, errorf(http.StatusBadRequest, "the workflow %s: %v", flow.Name, err)
+	}
 	plan := ""
 	if flow.Plan {
 		plan = home.PlanWaits

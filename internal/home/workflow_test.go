@@ -86,7 +86,7 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 		"+++\nquestions = \"aloud\"\n+++\n":           `questions is "aloud", and not reply or inbox`,
 		"+++\ngate = \"ask\"\n+++\n":                  `"gate" is not a setting of a workflow`,
 		"+++\nplan = \"ask\"\n+++\n":                  "toml:",
-		"+++\nreviews = [\"friend\"]\n+++\n":          `the review "friend" is by neither other nor a harness, one of claude, codex, agy, pi`,
+		"+++\nreviews = [\"Friend\"]\n+++\n":          `the review "Friend" is by neither other, a subscription nor a harness`,
 		"+++\nreviews = [\"codex:huge\"]\n+++\n":      `the review "codex:huge" names "huge", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
 		"+++\nreviews = [\"codex:xl:lots\"]\n+++\n":   `the review "codex:xl:lots" names "lots", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
 		"+++\nreviews = [\"codex:\"]\n+++\n":          `the review "codex:" names "", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`,
@@ -95,7 +95,7 @@ func TestAWorkflowIsItsFileOrTheOneBuiltIn(t *testing.T) {
 		"+++\nreviews = [\"pi\", \"pi\"]\n+++\n":      `the review "pi" is named twice`,
 		"+++\nreviews = [\"pi:l\", \"pi?:l\"]\n+++\n": `the review "pi:l" is named twice`,
 		"+++\nreviews = [\"claude:xl?\"]\n+++\n":      `the review "claude:xl?" has its ? out of place: it goes after who reviews, as in claude?:xl`,
-		"+++\nreviews = [\"?\"]\n+++\n":               `the review "?" is by neither other nor a harness, one of claude, codex, agy, pi`,
+		"+++\nreviews = [\"?\"]\n+++\n":               `the review "?" is by neither other, a subscription nor a harness`,
 		"+++\nquestions = \"reply\"\nTalk.\n":         "the +++ header is not closed",
 		"+++\nquestions = reply\n+++\nTalk.\n":        "toml:",
 	} {
@@ -143,13 +143,14 @@ func TestTheWorkflowIsTheOneTheFirstFileNames(t *testing.T) {
 
 func TestAReviewNamesWhoReviewsAtWhatSizeAndEffort(t *testing.T) {
 	for name, want := range map[string]Review{
-		"other":          {Name: "other", Other: true},
-		"claude:l":       {Name: "claude:l", Harness: "claude", Size: "l"},
-		"codex:xhigh":    {Name: "codex:xhigh", Harness: "codex", Effort: "xhigh"},
-		"other:xl:max":   {Name: "other:xl:max", Other: true, Size: "xl", Effort: "max"},
-		"pi:s:low":       {Name: "pi:s:low", Harness: "pi", Size: "s", Effort: "low"},
-		"other?":         {Name: "other", Optional: true, Other: true},
-		"claude?:xl:max": {Name: "claude:xl:max", Optional: true, Harness: "claude", Size: "xl", Effort: "max"},
+		"other":          {Name: "other", By: "other"},
+		"claude:l":       {Name: "claude:l", By: "claude", Size: "l"},
+		"codex:xhigh":    {Name: "codex:xhigh", By: "codex", Effort: "xhigh"},
+		"other:xl:max":   {Name: "other:xl:max", By: "other", Size: "xl", Effort: "max"},
+		"pi:s:low":       {Name: "pi:s:low", By: "pi", Size: "s", Effort: "low"},
+		"other?":         {Name: "other", Optional: true, By: "other"},
+		"claude?:xl:max": {Name: "claude:xl:max", Optional: true, By: "claude", Size: "xl", Effort: "max"},
+		"claude-enbw":    {Name: "claude-enbw", By: "claude-enbw"},
 	} {
 		if r, err := ParseReview(name); err != nil || r != want {
 			t.Errorf("%s reads as %+v, %v", name, r, err)
