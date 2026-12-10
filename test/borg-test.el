@@ -457,7 +457,8 @@ In full each carries a draft and a seal that name its ID."
         (should-not (oref (magit-current-section) hidden))
         (should-not (borg-test--calls "answer"))
         (should (equal (asks #'borg-accept) '("Accept these 2 steps? ")))
-        (borg-test--until (= (length (borg-test--calls "answer")) 2))
+        ;; Once the answers are taken, what the steps would do is read again.
+        (borg-test--until (not (borg-test--calling)))
         (should (equal (sort (borg-test--calls "answer") #'string<)
                        '("answer 12 accept --seen=seal-12 --cube work"
                          "answer 14 accept --seen=seal-14 --cube work")))
