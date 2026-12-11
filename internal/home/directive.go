@@ -71,14 +71,19 @@ type Directive struct {
 	// Subscription is the one subscription a directive's drones run on,
 	// where its review names one.
 	Subscription string `toml:"subscription,omitempty"`
-	// Review names the review of a workflow that a requested directive is,
-	// as the workflow names it; empty for work of other kinds. Reviewed is
-	// when its drone reported.
+	// Review names the review that a requested directive is, as the
+	// workflow or the top directive names it without the mark of an
+	// optional one; empty for work of other kinds. Reviewed is when its
+	// drone reported.
 	Review   string    `toml:"review,omitempty"`
 	Reviewed time.Time `toml:"reviewed,omitempty"`
 	// Workflow names the workflow of a directive the Queen started; empty
 	// for none.
 	Workflow string `toml:"workflow,omitempty"`
+	// Reviews names the reviews of a directive the Queen started, where she
+	// named them for it: they take the place of those of its workflow. Each
+	// is as a workflow names one, or ReviewsNone stands alone for none.
+	Reviews []string `toml:"reviews,omitempty"`
 	// Plan says where the plan of a directive the Queen started stands,
 	// where its workflow has her accept the plan: PlanWaits until she
 	// accepts it, PlanAccepted after. Empty where nothing waits for a

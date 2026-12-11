@@ -265,9 +265,8 @@ func lastsWithout(subs home.Subscriptions, d home.Directive) bool {
 // drone's directive without holding one of its own: what the area names,
 // else what the directive's own body would. Where the area's harness takes
 // the place of a model that the directive names, the body is of the size of
-// a request that names none. For a review, whose size and effort the
-// workflow named for its own drone, it is of the size and effort of such a
-// request.
+// a request that names none. For a review, whose size and effort were
+// named for its own drone, it is of the size and effort of such a request.
 func (s *Server) runForArea(area home.Area, asker store.Drone, d home.Directive) (run, error) {
 	if area.Harness != "" || area.Model != "" {
 		d.Harness, d.Model = runsOn(area, asker.Harness, asker.Model)

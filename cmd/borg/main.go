@@ -22,7 +22,8 @@ For the Queen:
                                cube yet, it asks whether to make one
   borg new [--name NAME] [--area AREA] [--dir DIR | --cube-dir] [--host HOST]
            [--size SIZE | --model MODEL] [--effort EFFORT] [--harness HARNESS]
-           [--worktree] [--grant GRANT]… [--workflow NAME] [--dry-run] [WORDS]
+           [--worktree] [--grant GRANT]… [--workflow NAME] [--reviews LIST]
+           [--dry-run] [WORDS]
                                start a directive with a drone, in DIR as it is or
                                in a worktree of its own taken from DIR. Without
                                DIR it starts in the area's first project; else in
@@ -45,9 +46,13 @@ For the Queen:
                                talk or auto, or a file NAME.md of yours in the
                                workflows directory of borg's config directory;
                                without it, the one its area names, else the
-                               cube's. --dry-run says what it would start with
-                               and what its drone would run on, and starts
-                               nothing
+                               cube's. --reviews names the reviews of its work
+                               in place of its workflow's, as a workflow names
+                               them and with commas between them, as in
+                               'other?,claude:xl:max'; none is for no reviews.
+                               --dry-run says what it would start with, what
+                               its drone would run on and how its work would be
+                               reviewed, and starts nothing
   borg ls [--all]              directives that are not closed, their drones, and
                                the areas
   borg inbox [N] [--all]       what needs you in all your cubes, or one item in
@@ -130,9 +135,10 @@ For a drone:
   borg plan TEXT               put up the plan for the Queen to accept, where
                                the directive's workflow has her accept it
   borg review [--only NAME]… TEXT
-                               have the work reviewed as the workflow names:
-                               a drone for each review, or each that --only
-                               names, which reports as mail
+                               have the work reviewed as the directive the
+                               Queen started names, else its workflow: a drone
+                               for each review, or each that --only names,
+                               which reports as mail
   borg mail                    fetch waiting mail
   borg handover [--size SIZE] [--effort EFFORT] [TEXT]
                                hand the directive to a fresh body, of another

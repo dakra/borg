@@ -218,15 +218,7 @@ func (s Subscriptions) checkReviews() error {
 		for _, name := range s.Reviews[flow] {
 			r, err := ParseReview(name)
 			if err == nil {
-				var by Reviewer
-				switch by, err = s.Reviewer(r); {
-				case err != nil:
-				case by.Unused:
-					err = fmt.Errorf("the review %s is by the subscription %s, which the cube does not use", r.Name, r.By)
-				case by.Subscription == "" && slices.ContainsFunc(s.Catalogue, func(sub Subscription) bool { return sub.Name == r.By }):
-					err = fmt.Errorf("the review %s names the subscription %s, which the cube does not use, as well as the harness of that name: "+
-						"name the subscription in use, or give it another name", r.Name, r.By)
-				}
+				_, err = s.CubeReviewer(r)
 			}
 			if err == nil && named[r.Name] {
 				err = fmt.Errorf("the review %q is named twice", r.Name)
@@ -274,6 +266,24 @@ func (s Subscriptions) Reviewer(r Review) (Reviewer, error) {
 	}
 	return Reviewer{}, fmt.Errorf("the review %s is by neither %s, a harness, one of %s, nor a subscription that is defined",
 		r.Name, ReviewOther, strings.Join(harness.Names, ", "))
+}
+
+// CubeReviewer returns who does a review that is named for this cube alone:
+// in its cube.toml, or for a directive of it. Beyond what Reviewer refuses,
+// it is an error where the review is by a subscription that the cube does
+// not use, or by a harness whose name is that of such a subscription.
+func (s Subscriptions) CubeReviewer(r Review) (Reviewer, error) {
+	by, err := s.Reviewer(r)
+	switch {
+	case err != nil:
+		return by, err
+	case by.Unused:
+		return by, fmt.Errorf("the review %s is by the subscription %s, which the cube does not use", r.Name, r.By)
+	case by.Subscription == "" && slices.ContainsFunc(s.Catalogue, func(sub Subscription) bool { return sub.Name == r.By }):
+		return by, fmt.Errorf("the review %s names the subscription %s, which the cube does not use, as well as the harness of that name: "+
+			"name the subscription in use, or give it another name", r.Name, r.By)
+	}
+	return by, nil
 }
 
 // ReadSubscriptionsFile reads one file as it is written: what it leaves

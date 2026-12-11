@@ -132,16 +132,8 @@ func parseWorkflow(content string) (Workflow, error) {
 	if len(w.Reviews) == 0 {
 		w.Reviews = nil
 	}
-	named := map[string]bool{}
-	for _, name := range w.Reviews {
-		r, err := ParseReview(name)
-		if err != nil {
-			return w, err
-		}
-		if named[r.Name] {
-			return w, fmt.Errorf("the review %q is named twice", r.Name)
-		}
-		named[r.Name] = true
+	if _, err := ParseReviews(w.Reviews); err != nil {
+		return w, err
 	}
 	w.Body = strings.TrimSpace(body)
 	return w, nil
@@ -231,6 +223,10 @@ const ReviewOther = "other"
 // ReviewOptional marks an optional review, after who reviews.
 const ReviewOptional = "?"
 
+// ReviewsNone stands alone in the reviews the Queen names for a directive,
+// for none.
+const ReviewsNone = "none"
+
 // ParseReview reads a review as a workflow names it: "other", or the name
 // of a subscription or a harness, with ReviewOptional after it for an
 // optional one, and with ":SIZE", ":EFFORT" or both in that order after
@@ -262,6 +258,25 @@ func ParseReview(name string) (Review, error) {
 		return r, fmt.Errorf("the review %q names %q, which is neither a size, one of %s, nor an effort, one of %s",
 			name, rest[0], strings.Join(Sizes, ", "), strings.Join(harness.Efforts, ", "))
 	}
+}
+
+// ParseReviews reads the reviews that a list names, as ParseReview reads
+// each. One name named twice is an error.
+func ParseReviews(names []string) ([]Review, error) {
+	out := make([]Review, 0, len(names))
+	named := map[string]bool{}
+	for _, name := range names {
+		r, err := ParseReview(name)
+		if err != nil {
+			return nil, err
+		}
+		if named[r.Name] {
+			return nil, fmt.Errorf("the review %q is named twice", r.Name)
+		}
+		named[r.Name] = true
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // ParsedReviews returns the reviews the workflow names, as ParseReview

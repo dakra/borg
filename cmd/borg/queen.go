@@ -44,6 +44,7 @@ func cmdNew(e *env, args []string) error {
 	worktree := o.flag("worktree", "w")
 	grants := o.list("grant", "g")
 	workflow := o.str("workflow")
+	reviews := o.str("reviews")
 	dryRun := o.flag("dry-run")
 	asJSON := o.flag("json")
 	rest, err := o.parse(args)
@@ -83,6 +84,11 @@ func cmdNew(e *env, args []string) error {
 		Harness: *harness, Model: *model, Size: *size, Effort: *effort, Area: *area, Grants: *grants, Workflow: *workflow,
 		DryRun: *dryRun,
 	}
+	for _, name := range strings.Split(*reviews, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			req.Reviews = append(req.Reviews, name)
+		}
+	}
 	if *worktree {
 		req.Workspace = home.WorkspaceWorktree
 	}
@@ -118,9 +124,45 @@ func printStarting(e *env, s api.Started) {
 		flow += ", which has you accept its plan before its drone builds"
 	}
 	fmt.Fprintln(e.stdout, flow+".")
+	var must, may []string
+	for _, r := range s.Reviews {
+		if r.Optional {
+			may = append(may, reviewedBy(r))
+		} else {
+			must = append(must, reviewedBy(r))
+		}
+	}
+	switch {
+	case len(s.Reviews) == 0:
+		fmt.Fprintln(e.stdout, "Its work would have no reviews.")
+	case len(must) == 0:
+		fmt.Fprintf(e.stdout, "Its work would be reviewed by default by %s.\n", strings.Join(may, " and "))
+	case len(may) == 0:
+		fmt.Fprintf(e.stdout, "Its work would be reviewed by %s.\n", strings.Join(must, " and "))
+	default:
+		fmt.Fprintf(e.stdout, "Its work would be reviewed by %s, and by default also by %s.\n", strings.Join(must, " and "), strings.Join(may, " and "))
+	}
 	if len(s.Grants) > 0 {
 		fmt.Fprintf(e.stdout, "It would be granted %s.\n", strings.Join(s.Grants, ", "))
 	}
+}
+
+// reviewedBy says who does a review, and what its drone is picked by.
+func reviewedBy(r api.Review) string {
+	who := "a drone of another vendor"
+	if r.By != home.ReviewOther {
+		who = "a drone on " + r.By
+	}
+	switch {
+	case r.Model != "":
+		who += " of the model " + r.Model
+	case r.Size != "":
+		who += " of the size " + r.Size
+	}
+	if r.Effort != "" {
+		who += " at the effort " + r.Effort
+	}
+	return who
 }
 
 // runsOn says what a drone runs on: its harness and model, its effort, and

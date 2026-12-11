@@ -33,6 +33,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'crm)
 (require 'diff-mode)
 (require 'iso8601)
 (require 'magit-section)
@@ -1451,13 +1452,18 @@ they went, and signals an error for words that it does not send.")
 (defvar-local borg--sending nil
   "Non-nil while the words written in this buffer are being sent.")
 
+(defvar-local borg--words-options nil
+  "The function that shows the options of what this buffer's words start.
+It is nil where they have none.")
+
 (defun borg--write-words (name header does send)
   "Show the buffer NAME to write words for a drone in.
-HEADER says what they are for, and DOES what sending them does.  SEND
-sends them, as `borg--words-send' says.  The words are written in
-`markdown-ts-mode' where Emacs has that mode and its grammars, and else
-in `text-mode'.  A buffer that is there already keeps its words and its
-modes, and takes HEADER, DOES and SEND in place of its own."
+HEADER says what they are for, and DOES what sending them does; with DOES
+nil the header names no keys.  SEND sends them, as `borg--words-send'
+says.  The words are written in `markdown-ts-mode' where Emacs has that
+mode and its grammars, and else in `text-mode'.  A buffer that is there
+already keeps its words and its modes, and takes HEADER, DOES and SEND in
+place of its own."
   (pop-to-buffer (get-buffer-create name))
   (unless borg-words-mode
     (if (borg--markdown-p 'markdown-ts-mode)
@@ -1468,17 +1474,21 @@ modes, and takes HEADER, DOES and SEND in place of its own."
   (borg--words-header does header))
 
 (defun borg--words-header (does header)
-  "Have the header of this buffer say what sending its words DOES, and HEADER."
+  "Have the header of this buffer say what sending its words DOES, and HEADER.
+With DOES nil, it says HEADER alone."
   (setq header-line-format
         (concat " "
-                (substitute-command-keys
-                 (concat "\\<borg-words-mode-map>\\[borg-words-send] " does
-                         ", \\[borg-words-cancel] cancels."))
-                "  " (string-replace "%" "%%" header))))
+                (and does
+                     (concat (substitute-command-keys
+                              (concat "\\<borg-words-mode-map>\\[borg-words-send] " does
+                                      ", \\[borg-words-cancel] cancels."))
+                             "  "))
+                (string-replace "%" "%%" header))))
 
 (defvar-keymap borg-words-mode-map
   "C-c C-c" #'borg-words-send
-  "C-c C-k" #'borg-words-cancel)
+  "C-c C-k" #'borg-words-cancel
+  "C-c C-o" #'borg-words-options)
 
 (define-minor-mode borg-words-mode
   "Minor mode for writing words for a drone.
@@ -1520,6 +1530,17 @@ While they are being sent, the buffer is read-only."
     (unless ended
       (setq borg--sending t
             buffer-read-only t))))
+
+(defun borg-words-options ()
+  "Change the options of what the words in this buffer start.
+The words of a directive have them: the menu of `borg-new' is shown with
+the options that were chosen for it."
+  (interactive nil borg-words-mode)
+  (unless borg--words-options
+    (user-error "These words have no options"))
+  (when borg--sending
+    (user-error "These words are being sent"))
+  (funcall borg--words-options))
 
 (defun borg-words-cancel ()
   "Drop the words in this buffer, unless they are being sent."
@@ -1621,6 +1642,19 @@ A space is typed as such: a command that is granted has them."
       (push grant grants))
     (nreverse grants)))
 
+(defun borg--read-reviews (prompt initial-input history)
+  "Read the reviews of a directive with PROMPT, INITIAL-INPUT and HISTORY.
+They are written as a workflow names them, with commas between them, as in
+\"other?,claude:xl:max\"; \"none\" alone is for no reviews.  A question
+mark is typed as such."
+  (let ((crm-local-completion-map
+         (define-keymap :parent crm-local-completion-map
+           "?" #'self-insert-command)))
+    (string-join (completing-read-multiple
+                  prompt '("other" "other?" "claude" "codex" "pi" "agy" "none")
+                  nil nil initial-input history)
+                 ",")))
+
 (defun borg--new-runs-on ()
   "Return the heading of what a drone runs on, in the menu of `borg-new'.
 It names what the cube picks where the menu names nothing."
@@ -1659,6 +1693,7 @@ argument the menu asks for the cube's directory, wherever you are."
     :multi-value repeat :reader borg--read-grants)
    ("-W" "Workflow, when not its area's or the cube's" "--workflow="
     :reader borg--read-workflow)
+   ("-r" "Reviews, when not its workflow's" "--reviews=" :reader borg--read-reviews)
    ("-c" "Cube, when not the default one" "--cube=" :reader borg--read-cube)]
   [:description borg--new-runs-on
    ("-s" "Size of model" "--size=" :choices ("s" "m" "l" "xl"))
@@ -1675,13 +1710,20 @@ argument the menu asks for the cube's directory, wherever you are."
 (defun borg-new-words (args)
   "Write the words of a directive that `borg new' starts with ARGS.
 The header of their buffer says what the directive would start with, as
-`borg new --dry-run' says, or why it would not start."
+`borg new --dry-run' says, or why it would not start.  In the buffer,
+\\<borg-words-mode-map>\\[borg-words-send] starts the directive, \\[borg-words-cancel] drops the words, and
+\\[borg-words-options] shows the menu of `borg-new' again, to change ARGS."
   (interactive (list (transient-args 'borg-new)))
-  (let* ((args (borg--new-args args))
-         (does "starts the directive")
+  (let* ((menu args)
+         (args (borg--new-args args))
          (send (lambda (words done)
                  (borg--new args words done))))
-    (borg--write-words "*borg-directive*" "Your words for the drone." does send)
+    (borg--write-words "*borg-directive*" "Your words for the drone." nil send)
+    (setq borg--words-options
+          (lambda ()
+            ;; The menu holds MENU also where a value was saved or set for it.
+            (transient-setup 'borg-new nil nil
+                             :init-value (lambda (prefix) (oset prefix value menu)))))
     (let ((buffer (current-buffer)))
       (borg--call-json
        `("new" "--dry-run" ,@args "--json")
@@ -1690,7 +1732,7 @@ The header of their buffer says what the directive would start with, as
          (when (and (buffer-live-p buffer)
                     (eq (buffer-local-value 'borg--words-send buffer) send))
            (with-current-buffer buffer
-             (borg--words-header does
+             (borg--words-header nil
                                  (if ok
                                      (borg--starts-with answer)
                                    (propertize (concat "It would not start: " answer)
@@ -1708,17 +1750,34 @@ A directory on another machine stays as it was named."
             args)))
 
 (defun borg--starts-with (answer)
-  "Say what a directive would start with, as borg printed it in ANSWER."
+  "Say in one line what a directive would start with, as borg printed it in ANSWER.
+What its drone runs on comes first, then its reviews, its workflow, where
+it starts, and its grants."
   (let-alist answer
-    (concat "Your words for a drone on " .runs.harness " " .runs.model " at " .runs.effort
-            (and (or .runs.size .runs.subscription)
-                 (concat " (" (string-join (delq nil (list .runs.size .runs.subscription)) ", ") ")"))
-            (if (equal .workspace "worktree") ", in a worktree of " ", in ")
-            (if .host (concat .dir " on " .host) (abbreviate-file-name .dir))
-            (and .area (concat ", for the area " .area))
-            ", with the workflow " .workflow
-            (and .plan ", which has you accept its plan first")
-            ".")))
+    (string-join
+     (delq nil
+           (list (concat .runs.harness "/" (or .runs.model "default") " " .runs.effort
+                         (and (or .runs.size .runs.subscription)
+                              (concat " (" (string-join (delq nil (list .runs.size .runs.subscription))
+                                                        ", ")
+                                      ")")))
+                 (if .reviews
+                     (concat "reviews " (mapconcat #'borg--review .reviews " "))
+                   "no reviews")
+                 (concat .workflow (and .plan ", plan first"))
+                 (concat (and (equal .workspace "worktree") "worktree of ")
+                         (if .host (concat .dir " on " .host) (abbreviate-file-name .dir))
+                         (and .area (concat ", area " .area)))
+                 (and .grants (concat "grants " (string-join .grants ", ")))))
+     " · ")))
+
+(defun borg--review (review)
+  "Return REVIEW of a directive's work in the way a workflow names one.
+After who reviews come the size, or the model that takes its place, and
+the effort that the drone of the review is picked by."
+  (let-alist review
+    (string-join (delq nil (list (concat .by (and .optional "?")) (or .size .model) .effort))
+                 ":")))
 
 (defun borg--new (args words done)
   "Start a directive with ARGS of `borg new' and WORDS.

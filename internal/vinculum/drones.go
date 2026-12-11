@@ -95,7 +95,18 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, errorf(http.StatusBadRequest, "%s%v", named, err)
 	}
-	if _, err := reviewsIn(flow, subs); err != nil {
+	// Its reviews are those she names for it, else its workflow's.
+	var reviews []aReview
+	if len(req.Reviews) > 0 {
+		if reviews, err = reviewsOwn(req.Reviews, subs); err != nil {
+			return api.Started{}, errorf(http.StatusBadRequest, "%v", err)
+		}
+		for _, r := range reviews {
+			if _, err := subs.CubeReviewer(r.Review); err != nil {
+				return api.Started{}, errorf(http.StatusBadRequest, "%v", err)
+			}
+		}
+	} else if reviews, err = reviewsIn(flow, subs); err != nil {
 		return api.Started{}, errorf(http.StatusBadRequest, "the workflow %s: %v", flow.Name, err)
 	}
 	plan := ""
@@ -142,15 +153,34 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 		Size:     req.Size,
 		Effort:   req.Effort,
 		Workflow: req.Workflow,
+		Reviews:  req.Reviews,
 		Plan:     plan,
 		Grants:   granted,
+	}
+	// Its own drone is the one that is told the reviews.
+	asker := store.Drone{Harness: runs.Harness, Model: runs.Model, Subscription: runs.Subscription}
+	if len(req.Reviews) > 0 {
+		// One of hers that its subscription can never give is refused.
+		for _, r := range reviews {
+			child, err := s.reviewPicked(header, asker, r, subs)
+			if err != nil {
+				return api.Started{}, err
+			}
+			if lastsWithout(subs, child) {
+				return api.Started{}, errorf(http.StatusBadRequest, "the review %s is by the subscription %s, which has no model of the size %s", r.Name, r.By, child.Size)
+			}
+		}
+	}
+	told, err := s.reviewsStarting(header, asker, reviews, subs)
+	if err != nil {
+		return api.Started{}, err
 	}
 	if req.DryRun {
 		header.Workspace = req.Workspace
 		// The body would be recorded at the effort its harness runs the
 		// model at.
 		runs.Effort = harness.EffortOn(s.Adapters[runs.Harness], runs.Model, runs.Effort)
-		return startsWith(header, runs), nil
+		return startsWith(header, runs, told), nil
 	}
 	// The namer is asked last of what happens before the directive is
 	// made, and with no lock held: its answer can take a while.
@@ -189,18 +219,19 @@ func (s *Server) newDirective(ctx context.Context, c caller, req api.NewRequest)
 	if err != nil {
 		return api.Started{}, fmt.Errorf("directive %s is created, but its drone did not start (`borg handover %s` tries again): %w", d.ID, d.ID, err)
 	}
-	started := startsWith(d, runOf(drone))
+	started := startsWith(d, runOf(drone), told)
 	started.Directive, started.Drone, started.RexSession, started.RexBlock = d.ID, drone.Designation, drone.RexSession, drone.RexBlock
 	started.Text = unnamed
 	return started, nil
 }
 
-// startsWith returns what the Queen's directive d starts with, and its
-// drone runs on.
-func startsWith(d home.Directive, runs run) api.Started {
+// startsWith returns what the Queen's directive d starts with, what its
+// drone runs on, and the reviews the drone is told to have.
+func startsWith(d home.Directive, runs run, reviews []api.Review) api.Started {
 	return api.Started{
 		Dir: d.Dir, Host: d.Host, Area: d.Area, Workspace: d.Workspace, Workflow: d.Workflow, Plan: d.Plan != "", Grants: d.Grants,
-		Runs: &api.Runs{Size: runs.Size, Effort: runs.Effort, Harness: runs.Harness, Model: runs.Model, Subscription: runs.Subscription},
+		Runs:    &api.Runs{Size: runs.Size, Effort: runs.Effort, Harness: runs.Harness, Model: runs.Model, Subscription: runs.Subscription},
+		Reviews: reviews,
 	}
 }
 

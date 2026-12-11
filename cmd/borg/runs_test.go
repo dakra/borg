@@ -68,9 +68,26 @@ models = { s = "" }
 
 	// A dry run says what borg new would start with, and starts nothing.
 	want := "The directive would start in " + repo + ".\nIts drone would run on claude/sonnet high (m, max).\n" +
-		"It would follow the workflow talk, which has you accept its plan before its drone builds.\nIt would be granted commit.\n"
+		"It would follow the workflow talk, which has you accept its plan before its drone builds.\n" +
+		"Its work would be reviewed by default by a drone of another vendor of the size m at the effort medium.\nIt would be granted commit.\n"
 	if out := w.must(w.queen("new", "--dir", repo, "--grant", "commit", "--dry-run")); out != want {
 		t.Errorf("borg new --dry-run printed:\n%s", out)
+	}
+	// The reviews she names take the place of the workflow's.
+	for reviews, want := range map[string]string{
+		"codex:xl:max, other?": "Its work would be reviewed by a drone on codex of the size xl at the effort max, and by default also by a drone of another vendor of the size m at the effort medium.\n",
+		"claude?,codex?:l":     "Its work would be reviewed by default by a drone on claude of the size m at the effort medium and a drone on codex of the size l at the effort medium.\n",
+		"none":                 "Its work would have no reviews.\n",
+		"none, ":               "Its work would have no reviews.\n",
+		"":                     "Its work would be reviewed by default by a drone of another vendor of the size m at the effort medium.\n",
+	} {
+		if out := w.must(w.queen("new", "--dir", repo, "--reviews", reviews, "--dry-run")); !strings.Contains(out, "\n"+want) {
+			t.Errorf("borg new --reviews %q --dry-run lacks %q:\n%s", reviews, want, out)
+		}
+	}
+	if out, err := w.queen("new", "--dir", repo, "--reviews", "nobody", "--dry-run").CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "the review nobody is by neither other, a harness") {
+		t.Errorf("borg new --reviews nobody --dry-run printed %q, %v", out, err)
 	}
 	var dry api.Started
 	if err := json.Unmarshal([]byte(w.must(w.queen("new", "--dir", repo, "--size", "l", "--harness", "codex", "--dry-run", "--json"))), &dry); err != nil ||

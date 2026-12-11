@@ -517,3 +517,126 @@ config = "/accounts/work"
 		t.Errorf("a workflow with a review by nobody: %d %s", code, why)
 	}
 }
+
+func TestTheQueenNamesTheReviewsOfADirective(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	c.subscriptions(threeSubscriptions)
+	// Her reviews take the place of the workflow's, also of those the cube
+	// names for it, and a dry run says what the drone of each would be
+	// picked by.
+	c.workflow("strict", "+++\nreviews = [\"codex\"]\n+++\nBuild.\n")
+	c.uses("[reviews]\nstrict = [\"plus\"]\n")
+	req := api.NewRequest{Dir: c.work, Workflow: "strict", Reviews: []string{"claude:xl", "other?"}, DryRun: true}
+	var dry api.Started
+	c.must("block:queen", "POST", "/v1/new", req, &dry)
+	if want := []api.Review{
+		{Name: "claude:xl", By: "claude", Size: "xl", Effort: "high"},
+		{Name: "other", Optional: true, By: "other", Size: "l", Effort: "high"},
+	}; !slices.Equal(dry.Reviews, want) {
+		t.Errorf("a dry run answered the reviews %+v", dry.Reviews)
+	}
+	req.DryRun = false
+	top := c.new(req)
+	block, id := top.RexBlock, top.Directive
+	if !slices.Equal(top.Reviews, dry.Reviews) || !slices.Equal(c.directive(id).Reviews, req.Reviews) {
+		t.Errorf("the directive started with the reviews %+v, and its header names %q", top.Reviews, c.directive(id).Reviews)
+	}
+	brief := c.brief(block)
+	for _, want := range []string{
+		"## Reviews\n\nThe directive " + id + " has the work reviewed before it lasts, by a drone on claude of the size xl (claude:xl), and by default also by a drone of another vendor (other). ",
+		"It asks for each review the directive names; ",
+		"The vinculum refuses those steps until claude:xl has reported since " + id + " started. ",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the brief lacks %q:\n%s", want, brief)
+		}
+	}
+	push := api.ActRequest{Action: "push"}
+	if code, why := c.refused(block, "/v1/act", push); code != http.StatusConflict ||
+		!strings.HasPrefix(why, "this step waits for the reviews that the directive "+id+" names: claude:xl did not report since "+id+" started.") {
+		t.Errorf("a push before her reviews: %d %s", code, why)
+	}
+	if code, why := c.refused(block, "/v1/review", api.ReviewRequest{Text: "Look.", Only: []string{"codex"}}); code != http.StatusBadRequest ||
+		why != "the directive "+id+" has you ask for no review codex: it has you ask for claude:xl, other" {
+		t.Errorf("borg review --only codex: %d %s", code, why)
+	}
+	// An optional one of hers that cannot be had is left out.
+	c.mark("plus", "exhausted", "")
+	var said api.Text
+	c.must(block, "POST", "/v1/review", api.ReviewRequest{Text: "Look."}, &said)
+	if !strings.Contains(said.Text, "reviews as claude:xl") ||
+		!strings.Contains(said.Text, ". The directive lets you leave this review out: say in your report that it could not be had.") {
+		t.Errorf("borg review with only anthropic left said %q", said.Text)
+	}
+	c.mark("plus", "available", "")
+	// The review is picked by what the dry run said.
+	asked := c.reviews(id)[0]
+	if asked.Review != "claude:xl" || asked.Size != dry.Reviews[0].Size || asked.Effort != dry.Reviews[0].Effort || asked.Model != dry.Reviews[0].Model {
+		t.Errorf("the review %s is picked by %q %q %q, and the dry run said %+v", asked.Review, asked.Size, asked.Model, asked.Effort, dry.Reviews[0])
+	}
+	holder, err := c.srv.Store.Holder(asked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.must(holder.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Nothing is wrong."}, nil)
+	if _, why := c.refused(block, "/v1/act", push); strings.Contains(why, "waits for the reviews") {
+		t.Errorf("a push with her required review reported: %s", why)
+	}
+
+	// A review that names no size runs on the model she named.
+	var named api.Started
+	c.must("block:queen", "POST", "/v1/new", api.NewRequest{Dir: c.work, Harness: "claude", Model: "sonnet", Reviews: []string{"claude"}, DryRun: true}, &named)
+	if want := []api.Review{{Name: "claude", By: "claude", Model: "sonnet", Effort: "high"}}; !slices.Equal(named.Reviews, want) {
+		t.Errorf("a dry run under a named model answered the reviews %+v", named.Reviews)
+	}
+
+	// One of hers that cannot be had is told to her: she has no way to
+	// change it.
+	never := c.new(api.NewRequest{Workflow: "strict", Reviews: []string{"other:s"}})
+	if code, why := c.refused(never.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusConflict ||
+		!strings.HasSuffix(why, "No subscription of another vendor has a model of the size s. Tell the Queen with `borg ask queen` that the review other:s of the directive "+never.Directive+" cannot be had.") {
+		t.Errorf("a review of hers that no other vendor has the size for: %d %s", code, why)
+	}
+
+	// With none, nothing waits for a review, whatever the workflow names.
+	bare := c.new(api.NewRequest{Workflow: "strict", Reviews: []string{"none"}})
+	if len(bare.Reviews) != 0 || !slices.Equal(c.directive(bare.Directive).Reviews, []string{"none"}) {
+		t.Errorf("a directive with no reviews started with %+v, and its header names %q", bare.Reviews, c.directive(bare.Directive).Reviews)
+	}
+	if brief := c.brief(bare.RexBlock); strings.Contains(brief, "## Reviews") || strings.Contains(brief, "borg review") {
+		t.Errorf("the brief of a directive with no reviews speaks of them:\n%s", brief)
+	}
+	if _, why := c.refused(bare.RexBlock, "/v1/act", push); strings.Contains(why, "waits for the reviews") {
+		t.Errorf("a push with no reviews: %s", why)
+	}
+	if code, why := c.refused(bare.RexBlock, "/v1/review", api.ReviewRequest{Text: "Look."}); code != http.StatusBadRequest ||
+		why != "the directive "+bare.Directive+" names no reviews: for one of your own, ask an area with `borg request AREA --workspace none --review`, or with `--harness NAME`" {
+		t.Errorf("borg review with no reviews: %d %s", code, why)
+	}
+
+	// What she names is checked before the directive starts.
+	before, err := c.srv.Home.Directives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, Words: "work", Reviews: []string{"copilot?:l"}}); code != http.StatusBadRequest ||
+		why != "the review copilot:l is by the subscription copilot, which has no model of the size l" {
+		t.Errorf("a review of hers on a subscription without the size answered %d %q", code, why)
+	}
+	c.uses("use = [\"max\", \"plus\"]\n")
+	for want, reviews := range map[string][]string{
+		"the review nobody is by neither other, a harness, one of claude, codex, agy, pi, nor a subscription that is defined": {"nobody"},
+		`the review "other" is named twice`:                                              {"other", "other?"},
+		"name the reviews, or none alone":                                                {"none", "other"},
+		"the review copilot is by the subscription copilot, which the cube does not use": {"copilot"},
+		`the review "other:huge" names "huge", which is neither a size, one of s, m, l, xl, nor an effort, one of low, medium, high, xhigh, max`: {"other:huge"},
+	} {
+		if code, why := c.refused("block:queen", "/v1/new", api.NewRequest{Dir: c.work, Words: "work", Reviews: reviews}); code != http.StatusBadRequest || why != want {
+			t.Errorf("the reviews %q answered %d %q", reviews, code, why)
+		}
+	}
+	if after, err := c.srv.Home.Directives(); err != nil || len(after) != len(before) {
+		t.Errorf("reviews that were refused left %d directives where %d were, %v", len(after), len(before), err)
+	}
+}

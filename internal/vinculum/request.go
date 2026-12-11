@@ -111,8 +111,8 @@ func (s *Server) request(ctx context.Context, c caller, req api.RequestRequest) 
 }
 
 // startRequest starts a directive under the asker's, with a drone of the
-// area, or of no area where it is the zero one. review is the review of a
-// workflow that it is, or the zero one.
+// area, or of no area where it is the zero one. review is the review of
+// the top directive that it is, or the zero one.
 func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.Area, req api.RequestRequest, text string, review aReview) (api.Started, error) {
 	if _, known := s.Adapters[req.Harness]; req.Harness != "" && !known {
 		return api.Started{}, errorf(http.StatusBadRequest, "there is no harness %q: there are %s", req.Harness, strings.Join(harness.Names, ", "))
@@ -223,47 +223,18 @@ func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.
 }
 
 // runsFor decides what the drone of a requested directive runs on, sets it
-// in the directive's header and returns the body that was picked. That is
-// the model the area names. Else, for a request that names no size, asks
-// for no review, names no harness but the top directive's and goes to an
-// area that names no harness, it is the model the Queen named for the top
-// directive. Else it is a model of the size the request names, on the
-// harness the request names, else the area's, else the one the top
-// directive is held to; a review is held to the first two alone. It
-// answers with an error when no body can be had for it now: for an
-// optional review, one that tells the drone to leave it out.
+// in the directive's header as pickedBy says, and returns the body that was
+// picked. It answers with an error when no body can be had for it now: for
+// an optional review, one that tells the drone to leave it out.
 func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, top home.Directive, optional bool) (run, error) {
 	subs, err := s.subscriptions()
 	if err != nil {
 		return run{}, err
 	}
-	// The size and effort of a review that a workflow names are the
-	// Queen's standing word, as an area's model is.
-	if child.Review != "" && req.Effort != "" {
-		child.Effort = req.Effort
-	} else if child.Effort, err = s.effortUnder(subs, top, req.Effort); err != nil {
+	if err := s.pickedBy(child, req, area, asker, top, subs); err != nil {
 		return run{}, err
 	}
-	switch {
-	case area.Model != "":
-		if req.Size != "" || req.Harness != "" {
-			return run{}, errorf(http.StatusBadRequest, "the area %s names the model its drones run on: ask without --size and --harness", area.Name)
-		}
-		child.Harness, child.Model = runsOn(area, asker.Harness, asker.Model)
-	case area.Harness != "" && req.Harness != "" && req.Harness != area.Harness:
-		return run{}, errorf(http.StatusBadRequest, "the drones of the area %s run on %s: ask without --harness", area.Name, area.Harness)
-	case req.Size == "" && !req.Review && cmp.Or(req.Harness, top.Harness) == top.Harness && area.Harness == "" && top.Model != "":
-		child.Harness, child.Model = top.Harness, top.Model
-	default:
-		if child.Harness = cmp.Or(req.Harness, area.Harness); !req.Review {
-			child.Harness = cmp.Or(req.Harness, area.Harness, top.Harness)
-		}
-		if child.Review != "" && req.Size != "" {
-			child.Size = req.Size
-		} else if child.Size, err = s.sizeUnder(subs, top, req.Size); err != nil {
-			return run{}, err
-		}
-	}
+	by := reviewsNamedBy(top)
 	if req.Review {
 		switch own := vendorOf(subs, asker); {
 		case own != "" && req.Harness != "" && home.VendorOf(req.Harness) == own:
@@ -275,11 +246,11 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 				area.Name, child.Harness, own)
 		case child.Model != "":
 		case own == "" && optional:
-			return run{}, leaveOut(fmt.Sprintf("who makes the model you run on is not known for %s, so no other vendor can be picked", asker.Harness))
+			return run{}, leaveOut(by, fmt.Sprintf("who makes the model you run on is not known for %s, so no other vendor can be picked", asker.Harness))
 		case own == "" && child.Review != "":
 			return run{}, errorf(http.StatusConflict,
-				"who makes the model you run on is not known for %s, so no other vendor can be picked. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s",
-				asker.Harness, child.Review, top.Workflow)
+				"who makes the model you run on is not known for %s, so no other vendor can be picked. %s",
+				asker.Harness, by.change(child.Review))
 		case own == "":
 			return run{}, errorf(http.StatusConflict,
 				"who makes the model you run on is not known for %s, so no other vendor can be picked: ask without --review", asker.Harness)
@@ -289,7 +260,7 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 	}
 	runs, err := s.runFor(*child)
 	if none := (*noBody)(nil); errors.As(err, &none) && optional {
-		return run{}, leaveOut(none.Error())
+		return run{}, leaveOut(by, none.Error())
 	} else if errors.As(err, &none) {
 		// With only the vendor in the way the drone decides; the Queen
 		// is asked when the size has nothing left at all.
@@ -300,19 +271,19 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 		}
 		// A review that its subscription can never give is not waited for.
 		if lastsWithout(subs, *child) {
-			return run{}, errorf(http.StatusConflict, "%v. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s", none, child.Review, top.Workflow)
+			return run{}, errorf(http.StatusConflict, "%v. %s", none, by.change(child.Review))
 		}
 		// A review that no subscription can ever give is not waited for.
 		if child.Avoid != "" && child.Review != "" && !slices.ContainsFunc(subs.List, func(sub home.Subscription) bool {
 			return sub.Vendor != child.Avoid && sub.Models[child.Size] != "" && (child.Harness == "" || sub.Harness == child.Harness)
 		}) {
 			return run{}, errorf(http.StatusConflict,
-				"%v. No subscription of another vendor has a model of the size %s. Ask the Queen with `borg ask queen` to change the review %s of the workflow %s",
-				none, child.Size, child.Review, top.Workflow)
+				"%v. No subscription of another vendor has a model of the size %s. %s",
+				none, child.Size, by.change(child.Review))
 		}
 		who := "a drone of the area " + area.Name
 		if child.Review != "" {
-			who = "a drone for the review " + child.Review + " of the workflow"
+			who = "a drone for the review " + child.Review + " of the " + by.noun
 		}
 		return run{}, s.outOfBodies(asker, none, who+" "+none.where())
 	} else if err != nil {
@@ -324,9 +295,48 @@ func (s *Server) runsFor(child *home.Directive, req api.RequestRequest, area hom
 	return runs, nil
 }
 
+// pickedBy sets in the header of a requested directive what its body is
+// picked by. That is the model the area names. Else, for a request that
+// names no size, asks for no review, names no harness but the top
+// directive's and goes to an area that names no harness, it is the model
+// the Queen named for the top directive. Else it is a model of the size the
+// request names, on the harness the request names, else the area's, else
+// the one the top directive is held to; a review is held to the first two
+// alone.
+func (s *Server) pickedBy(child *home.Directive, req api.RequestRequest, area home.Area, asker store.Drone, top home.Directive, subs home.Subscriptions) (err error) {
+	// The size and effort that a review names are the Queen's standing
+	// word, as an area's model is.
+	if child.Review != "" && req.Effort != "" {
+		child.Effort = req.Effort
+	} else if child.Effort, err = s.effortUnder(subs, top, req.Effort); err != nil {
+		return err
+	}
+	switch {
+	case area.Model != "":
+		if req.Size != "" || req.Harness != "" {
+			return errorf(http.StatusBadRequest, "the area %s names the model its drones run on: ask without --size and --harness", area.Name)
+		}
+		child.Harness, child.Model = runsOn(area, asker.Harness, asker.Model)
+	case area.Harness != "" && req.Harness != "" && req.Harness != area.Harness:
+		return errorf(http.StatusBadRequest, "the drones of the area %s run on %s: ask without --harness", area.Name, area.Harness)
+	case req.Size == "" && !req.Review && cmp.Or(req.Harness, top.Harness) == top.Harness && area.Harness == "" && top.Model != "":
+		child.Harness, child.Model = top.Harness, top.Model
+	default:
+		if child.Harness = cmp.Or(req.Harness, area.Harness); !req.Review {
+			child.Harness = cmp.Or(req.Harness, area.Harness, top.Harness)
+		}
+		if child.Review != "" && req.Size != "" {
+			child.Size = req.Size
+		} else if child.Size, err = s.sizeUnder(subs, top, req.Size); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // leaveOut answers for an optional review that cannot be had now, and why.
-func leaveOut(why string) error {
-	return errorf(http.StatusConflict, "%s. The workflow lets you leave this review out: say in your report that it could not be had", why)
+func leaveOut(by reviewsBy, why string) error {
+	return errorf(http.StatusConflict, "%s. The %s lets you leave this review out: say in your report that it could not be had", why, by.noun)
 }
 
 // runsOn returns the harness and model an area's drones run on: the area's

@@ -66,6 +66,10 @@ type NewRequest struct {
 	// Workflow names the workflow the directive follows. Without it that
 	// is its area's, else the cube's.
 	Workflow string `json:"workflow,omitempty"`
+	// Reviews names the reviews of the directive's work, in place of those
+	// of its workflow: each as a workflow names one, or "none" alone for
+	// none.
+	Reviews []string `json:"reviews,omitempty"`
 	// DryRun asks for what the directive would start with, and starts
 	// nothing. It needs no words.
 	DryRun bool `json:"dry_run,omitempty"`
@@ -89,13 +93,33 @@ type Started struct {
 	Text string `json:"text,omitempty"`
 	// Area, Workspace, Workflow and Grants are those of a new directive,
 	// and Runs what its drone runs on. Plan is set where the workflow has
-	// the Queen accept a plan before the drone builds.
+	// the Queen accept a plan before the drone builds. Reviews are the
+	// reviews its drone is told to have.
 	Area      string   `json:"area,omitempty"`
 	Workspace string   `json:"workspace,omitempty"`
 	Workflow  string   `json:"workflow,omitempty"`
 	Plan      bool     `json:"plan,omitempty"`
 	Grants    []string `json:"grants,omitempty"`
 	Runs      *Runs    `json:"runs,omitempty"`
+	Reviews   []Review `json:"reviews,omitempty"`
+}
+
+// Review is one review of the work under a new directive, and what its
+// drone would be picked by.
+type Review struct {
+	Name     string `json:"name"` // as it is named, without the mark of an optional one
+	Optional bool   `json:"optional,omitempty"`
+	// By is "other" for a drone of another vendor than the one whose work
+	// it is, else the subscription or the harness the review runs on.
+	By string `json:"by"`
+	// Size is the size of its model. Under a directive whose model the
+	// Queen named, a review on that directive's harness that names no size
+	// has Model, that model, in its place.
+	Size  string `json:"size,omitempty"`
+	Model string `json:"model,omitempty"`
+	// Effort is the effort its drone is asked for. The harness may run
+	// the model it gets at a lower one.
+	Effort string `json:"effort,omitempty"`
 }
 
 // Text is a response that is prose for the caller to read.
@@ -144,8 +168,8 @@ type RequestRequest struct {
 	Harness string `json:"harness,omitempty"`
 }
 
-// ReviewRequest asks for the reviews that the workflow names, or those of
-// them that Only names, of the work that Text says.
+// ReviewRequest asks for the reviews of the caller's top directive, or
+// those of them that Only names, of the work that Text says.
 type ReviewRequest struct {
 	Text string   `json:"text"`
 	Only []string `json:"only,omitempty"`

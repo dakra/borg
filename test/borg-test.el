@@ -1170,8 +1170,8 @@ In full each carries a draft and a seal that name its ID."
     (save-window-excursion
       (borg-new-words '("--dir=~/src/app" "--worktree" "--grant=commit" "--grant=run:make test"))
       (should borg-words-mode)
-      (should (string-match-p "C-c C-c starts the directive, C-c C-k cancels"
-                              header-line-format))
+      ;; Its header names no keys.
+      (should (equal header-line-format " Your words for the drone."))
       (should-error (borg-words-send) :type 'user-error)
       (insert "Fix the login.\n\nIt fails for names with a space.\n")
       (ert-with-message-capture said
@@ -1219,16 +1219,21 @@ In full each carries a draft and a seal that name its ID."
 
 (ert-deftest borg-test-the-words-of-a-directive-say-what-it-starts-with ()
   (borg-test--with-borg
-    (borg-test--write "dry-run.out" '((dir . "/src/app") (area . "alpha") (workspace . "worktree")
-                                      (workflow . "talk") (plan . t)
-                                      (runs . ((size . "l") (effort . "xhigh") (harness . "claude")
-                                               (model . "opus") (subscription . "max")))))
+    (borg-test--write "dry-run.out"
+                      '((dir . "/src/app") (area . "alpha") (workspace . "worktree")
+                        (workflow . "talk") (plan . t) (grants . ["commit" "run:make test"])
+                        (runs . ((size . "l") (effort . "xhigh") (harness . "claude")
+                                 (model . "opus") (subscription . "max")))
+                        (reviews . [((name . "claude:xl") (by . "claude") (size . "xl") (effort . "max"))
+                                    ((name . "other") (optional . t) (by . "other")
+                                     (size . "l") (effort . "high"))])))
     (save-window-excursion
       (borg-new-words '("--dir=~/src/app" "--worktree" "--effort=xhigh"))
       (borg-test--until
-       (string-match-p (regexp-quote "Your words for a drone on claude opus at xhigh (l, max), in a worktree of /src/app, for the area alpha, with the workflow talk, which has you accept its plan first.")
-                       header-line-format))
-      (should (string-match-p "C-c C-c starts the directive, C-c C-k cancels" header-line-format))
+       (equal header-line-format
+              (concat " claude/opus xhigh (l, max) · reviews claude:xl:max other?:l:high"
+                      " · talk, plan first · worktree of /src/app, area alpha"
+                      " · grants commit, run:make test")))
       (should (equal (borg-test--calls "new --dry-run")
                      (list (concat "new --dry-run --dir=" (expand-file-name "~/src/app")
                                    " --worktree --effort=xhigh --json"))))
@@ -1239,6 +1244,65 @@ In full each carries a draft and a seal that name its ID."
        (string-match-p "It would not start: no body at the size xl is left: max is exhausted"
                        header-line-format))
       (should-not (borg-test--calls "new --dir")))))
+
+(ert-deftest borg-test-what-a-directive-starts-with-is-said-in-one-line ()
+  ;; A review under a model that was named has that model in place of a size.
+  (should (equal (borg--starts-with
+                  '((dir . "/srv/app") (host . "far") (workflow . "auto")
+                    (runs . ((effort . "high") (harness . "codex") (model . "gpt")))
+                    (reviews . (((name . "codex") (by . "codex") (model . "gpt") (effort . "high"))))))
+                 "codex/gpt high · reviews codex:gpt:high · auto · /srv/app on far"))
+  (should (equal (borg--starts-with
+                  '((dir . "/src/app") (workflow . "auto")
+                    (runs . ((size . "m") (effort . "low") (harness . "claude") (model . "sonnet")))))
+                 "claude/sonnet low (m) · no reviews · auto · /src/app")))
+
+(ert-deftest borg-test-the-options-of-a-directive-are-changed-from-its-words ()
+  (borg-test--with-borg
+    (borg-test--write "new.out" '((directive . "d9") (drone . "drone-9") (dir . "/src/app")
+                                  (rex_session . "session:9") (rex_block . "block:9")))
+    (save-window-excursion
+      (let ((transient-values '((borg-new "--worktree")))
+            menus)
+        ;; The menu is set up as far as its value.
+        (cl-letf (((symbol-function 'transient-setup)
+                   (lambda (name _layout _edit &rest params)
+                     (push (cons name (oref (transient--init-prefix name params) value))
+                           menus))))
+          (borg-new-words '("--dir=~/src/app" "--effort=xhigh"))
+          (insert "Fix the login.")
+          (should (eq (key-binding (kbd "C-c C-o")) #'borg-words-options))
+          ;; The menu is shown with what she chose, as she chose it, also
+          ;; where she saved another value for it.
+          (borg-words-options)
+          (should (equal menus '((borg-new "--dir=~/src/app" "--effort=xhigh"))))
+          ;; Her words stay for what she chooses there.
+          (borg-new-words '("--dir=~/src/app" "--reviews=other?,claude:xl:max"))
+          (should (equal (buffer-string) "Fix the login."))
+          (borg-words-options)
+          (should (equal (car menus)
+                         '(borg-new "--dir=~/src/app" "--reviews=other?,claude:xl:max")))
+          (borg-words-send)
+          (should-error (borg-words-options) :type 'user-error)
+          (borg-test--until shown)
+          (should (equal (borg-test--calls "new --dir")
+                         (list (concat "new --dir=" (expand-file-name "~/src/app")
+                                       " --reviews=other?,claude:xl:max --json -"))))))
+      ;; Other words have no options.
+      (borg--write-words "*borg-test-words*" "Your answer" "answers" #'ignore)
+      (unwind-protect
+          (should-error (borg-words-options) :type 'user-error)
+        (kill-buffer "*borg-test-words*")))))
+
+(ert-deftest borg-test-reviews-are-read-with-commas-between-them ()
+  (cl-letf (((symbol-function 'completing-read-multiple)
+             (lambda (_prompt collection &rest _)
+               (should (member "other?" collection))
+               (should (member "none" collection))
+               (should (eq (keymap-lookup crm-local-completion-map "?") #'self-insert-command))
+               '("other?" "claude:xl:max"))))
+    (should (equal (borg--read-reviews "--reviews=" nil nil) "other?,claude:xl:max")))
+  (should (member "--reviews=" (flatten-tree (transient-get-suffix 'borg-new "-r")))))
 
 (ert-deftest borg-test-a-directive-is-written-in-markdown ()
   (skip-unless (borg--markdown-p 'markdown-ts-mode))
