@@ -117,7 +117,8 @@ func TestTheCubesAsJSON(t *testing.T) {
 	other := filepath.Join(filepath.Dir(w.home), "other")
 	w.must(w.queen("cube", "add", "other", other))
 	var got struct {
-		Cubes []struct {
+		Config string
+		Cubes  []struct {
 			Name, Home string
 			Default    bool
 		}
@@ -128,6 +129,9 @@ func TestTheCubesAsJSON(t *testing.T) {
 	if len(got.Cubes) != 2 || got.Cubes[0].Name != "other" || got.Cubes[0].Home != other || got.Cubes[0].Default ||
 		got.Cubes[1].Name != "t" || !got.Cubes[1].Default {
 		t.Errorf("the cubes are %+v", got.Cubes)
+	}
+	if want := filepath.Join(filepath.Dir(w.home), "config"); got.Config != want {
+		t.Errorf("borg's config directory is listed as %q, and is %s", got.Config, want)
 	}
 }
 

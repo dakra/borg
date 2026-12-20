@@ -22,7 +22,10 @@ import (
 // its drones run on.
 const CubeFile = "cube.toml"
 
-const gitignore = "state.db*\nvinculum.*\n.tmp-*\n"
+// gitignore is what a home keeps out of its commits: the vinculum's own
+// files, and what an editor leaves beside a file while the Queen changes
+// it. A line that begins with # would be a comment.
+const gitignore = "state.db*\nvinculum.*\n.tmp-*\n*~\n\\#*#\n.#*\n.*.sw?\n"
 
 // Home is one cube's directory.
 type Home struct {
@@ -123,8 +126,14 @@ func Open(dir string) (*Home, error) {
 // Cube reads cube.toml.
 func (h *Home) Cube() (Cube, error) {
 	var c Cube
-	_, err := toml.DecodeFile(filepath.Join(h.Dir, CubeFile), &c)
-	return c, err
+	content, err := h.read(CubeFile)
+	if err != nil {
+		return c, err
+	}
+	if _, err := toml.Decode(content, &c); err != nil {
+		return c, fmt.Errorf("%s: %w", h.Path(CubeFile), err)
+	}
+	return c, nil
 }
 
 // StartDir returns the cube's directory as an absolute path, "" when it

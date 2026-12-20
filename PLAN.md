@@ -73,6 +73,7 @@ Nothing is shared between cubes.
 
 ```
 <cube home>/
+  .gitignore             what the home's commits leave out
   cube.toml              name, the cube's directory, default budget, the size and effort of a drone that names none, the workflow of a directive that names none, the reviews of a workflow in the cube, the subscriptions its drones use, and its namer
   areas/
     infrastructure/
@@ -88,7 +89,7 @@ Nothing is shared between cubes.
   state.db               SQLite, not in git
 ```
 
-The vinculum commits the home after each change and never pushes it.
+The vinculum commits the home after each change and never pushes it. The commits leave out `state.db`, the vinculum's own files, and what an editor leaves beside a file that the Queen changes: its backup, its auto-save file, its lock and its swap file.
 
 ## Records
 
@@ -144,7 +145,7 @@ Work is addressed to the size of a model and to the effort it reasons at. The si
 | `m` | `sonnet` | `gpt-6.1-terra` | `gemini-4-neon` | `claude-sonnet-5.5`, and the two to the left |
 | `s` | `haiku` | `gpt-6-luna` | `gemini-4-hydrogen` | `claude-haiku-5.5`, and the two to the left |
 
-`subscriptions.toml` in the Queen's config directory defines her subscriptions, and says what a drone runs on that names nothing and which subscriptions it runs on. A cube's `cube.toml` says the same for that cube, with the same keys, and defines none. `borg setup` writes `subscriptions.toml`, once, and `borg cube init` the `use` of a cube's `cube.toml`. She changes both by hand:
+`subscriptions.toml` in the Queen's config directory defines her subscriptions, and says what a drone runs on that names nothing and which subscriptions it runs on. A cube's `cube.toml` says the same for that cube, with the same keys, and defines none. `borg setup` writes `subscriptions.toml`, once, and `borg cube init` the `use` of a cube's `cube.toml`. She changes both by hand; `borg cube edit` opens a cube's `cube.toml` in her editor:
 
 ```toml
 size = "xl"                  # of a directive she starts; "l" where no file says
@@ -481,7 +482,7 @@ Names are provisional.
 | `borg watch` | The stream of changes |
 | `borg area add [DIR]` | Start a drone in a directory that proposes an area for it |
 | `borg setup` | What the machine has for drones, and whether the harnesses are signed in. It writes `subscriptions.toml` in her config directory where there is none, and the workflows that are built in where there is no `workflows` directory, and checks the file, the workflows and the subscriptions her cubes use. With no cube yet, it asks whether to make one |
-| `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube init` makes a cube for the current directory, with the subscriptions it uses, and starts a drone that helps set it up. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away |
+| `borg vinculum`, `borg cube` | The daemon and the cubes. `borg cube init` makes a cube for the current directory, with the subscriptions it uses, and starts a drone that helps set it up. `borg cube set-dir NAME DIR` sets a cube's directory, and `--none` takes it away. `borg cube edit [NAME]` opens a cube's `cube.toml`, the default cube's without a name, in her editor, `$VISUAL` or else `$EDITOR`, which holds a command line. When the editor has ended, it says what a directive that she starts from where she is would start with, as `borg new --dry-run` does, or why none would. Without an editor it is refused, and the refusal names the file |
 | `borg link` | The far end of a link. The vinculum starts it on another machine |
 
 Commands for the Queen are refused when they come from a drone's terminal.
@@ -547,6 +548,7 @@ Two limits can be made real without isolation, each optional: a read-only accoun
   - With a prefix argument it asks for the cube's directory, wherever she is.
   - The menu's heading over size, effort, harness and model says what a directive runs on that names none of them, from the `start` of the cube's listing. Sizes, efforts, harnesses and workflows are completed.
 - **An area for a directory:** `borg-area-add` reads a directory, the current project unless she names another, and calls `borg area add` for it. With a prefix argument it reads the cube as well.
+- **Settings:** `borg-config` visits the `cube.toml` of the default cube. With a prefix argument it reads which settings to visit, of the files there are, each shown with its place: the `cube.toml` of a cube, `subscriptions.toml`, a workflow, or the `area.md` of an area. It takes the homes of the cubes and her config directory from `borg cube ls --json`. Each time such a buffer is saved, the echo area says in one line what `borg new --dry-run` says, or why no directive would start: for the cube of a `cube.toml`, for the workflow of a workflow's file, for the area of an `area.md`, and for the default cube where the file names none.
 - **Presence:** `borg-presence-mode` tells the vinculum which drone's terminal is selected: on each change of window, buffer or focus, and every 30 seconds while it stays the same. After five minutes without input she counts as away.
 - A draft is approved or refused with a comment, never edited in place.
 

@@ -209,6 +209,52 @@ models = { s = "" }
 	}
 }
 
+func TestACubesSettingsAreChangedInTheQueensEditor(t *testing.T) {
+	w := newWorld(t)
+	file := filepath.Join(w.home, "cube.toml")
+	// An editor that adds its first argument to the file as a line.
+	add := filepath.Join(t.TempDir(), "add")
+	w.write(add, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$2\"\n")
+	edit := func(visual, editor string, args ...string) (string, error) {
+		cmd := w.queen(append([]string{"cube", "edit"}, args...)...)
+		cmd.Env = append(cmd.Env, "VISUAL="+visual, "EDITOR="+editor)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	// The editor is a command line, and VISUAL comes before EDITOR. Then
+	// it says what a directive would start with, as a dry run does.
+	out, err := edit(add+` 'size = "s"'`, "false")
+	if err != nil || !strings.HasPrefix(out, "A directive that you start here in the cube t, as its settings are now:\nThe directive would start in ") ||
+		!strings.Contains(out, "\nIts drone would run on claude/haiku high (s, claude).\n") {
+		t.Errorf("borg cube edit printed %q, %v", out, err)
+	}
+	if out, err := edit("", add+` 'effort = "low"'`, "t"); err != nil || !strings.Contains(out, "\nIts drone would run on claude/haiku low (s, claude).\n") {
+		t.Errorf("borg cube edit t printed %q, %v", out, err)
+	}
+
+	// Settings that start no directive are said as such.
+	if out, err := edit("", add+` 'workflow = "none"'`); err == nil || !strings.Contains(out, "there is no workflow none") {
+		t.Errorf("with a workflow that is not there, borg cube edit printed %q, %v", out, err)
+	}
+	if out, err := edit("", add+" 'size ='"); err == nil || !strings.Contains(out, file) {
+		t.Errorf("with a file that cannot be read, borg cube edit printed %q, %v", out, err)
+	}
+
+	if out, err := edit("", ""); err == nil || !strings.Contains(out, "neither VISUAL nor EDITOR names an editor: the settings of the cube t are in "+file) {
+		t.Errorf("without an editor, borg cube edit printed %q, %v", out, err)
+	}
+	if out, err := edit("", "false"); err == nil || !strings.Contains(out, "the editor false: exit status 1") {
+		t.Errorf("with an editor that fails, borg cube edit printed %q, %v", out, err)
+	}
+	if out, err := edit("", add, "t", "u"); err == nil || !strings.Contains(out, "usage: borg cube edit [NAME]") {
+		t.Errorf("with two cubes named, borg cube edit printed %q, %v", out, err)
+	}
+	if out, err := w.drone("cube", "edit").CombinedOutput(); err == nil || !strings.Contains(string(out), "this command is the Queen's") {
+		t.Errorf("borg cube edit from a drone: %v\n%s", err, out)
+	}
+}
+
 func TestANewDirectiveIsNamedByTheNamer(t *testing.T) {
 	w := newWorld(t)
 	repo := w.project()

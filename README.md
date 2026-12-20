@@ -240,7 +240,11 @@ use = ["work", "max"]         # the accounts of this cube, in the order they are
 effort = "high"
 ```
 
-These settings stand above the file's first `[...]` line: below `[budget]`, `effort` would be read as the budget's. Both files are read anew for each drone. An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
+These settings stand above the file's first `[...]` line: below `[budget]`, `effort` would be read as the budget's. Both files are read anew for each drone.
+
+`borg cube edit` opens the default cube's `cube.toml` in your editor, `$VISUAL` or else `$EDITOR`, and `borg cube edit NAME` that of another cube. When the editor has ended, it says what a directive that you start from where you are would start with, as `borg new --dry-run` does, or why none would.
+
+An account on Amazon Bedrock is a config directory whose `settings.json` sets Claude Code's Bedrock variables.
 
 ### Names
 
@@ -319,6 +323,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 - `k` in either buffer closes the directive at point after a question, as `borg close` does, and `C-u k` as `borg close --no-teardown` does.
 - `borg-new` starts a directive; `c` in either buffer calls it. Inside a project of an area its menu starts with that project and area. Elsewhere the directive starts in the cube's directory. With `C-u` it asks for the cube's directory wherever you are. The menu says what the drone runs on when you name nothing, and offers the sizes, the efforts, the harnesses and the workflows; `-r` reads the reviews. `c` in the menu opens a buffer for the words of the directive, whose header says in one line what its drone would run on, its reviews with the size and effort of each, its workflow, where it would start, and its area and grants, or why it would not start. They are written in `markdown-ts-mode` where Emacs has that mode and the grammars of Markdown, and else in `text-mode`; `C-c C-c` starts the directive, `C-c C-k` cancels, and `C-c C-o` shows the menu again with what you chose, where `c` comes back to your words.
 - `borg-area-add` starts a drone that proposes an area for a directory, the current project unless you name another.
+- `borg-config` visits the default cube's `cube.toml`. With `C-u` it asks which settings to visit, of the files there are: a cube's `cube.toml`, `subscriptions.toml`, a workflow, or the `area.md` of an area. Each time you save the file, the echo area says in one line what a directive would start with, or why none would.
 - `borg-presence-mode` tells borg which drone's terminal you are in, so that it types nothing there.
 - `borg-accept-plan` accepts, after one question, the plan that the drone of the terminal you are in put up. It knows the plans that `borg-mode` or the inbox has read. With `borg-presence-mode` on, borg types nothing into that terminal, so the drone hears of it with your next prompt there. Bind it to a key of your own.
 

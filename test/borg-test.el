@@ -1342,6 +1342,81 @@ In full each carries a draft and a seal that name its ID."
                    '("area add /src/app/ --json" "area add /src/web --json --cube play")))
     (should-error (borg-area-add "/ssh:far:/srv/app") :type 'user-error)))
 
+(ert-deftest borg-test-settings-are-visited-and-say-what-a-directive-starts-with ()
+  (borg-test--with-borg
+    (let* ((file (lambda (name) (expand-file-name name borg-test--dir)))
+           (visits (lambda (name)
+                     (equal (buffer-file-name (window-buffer)) (funcall file name))))
+           (save (lambda ()
+                   (with-current-buffer (window-buffer)
+                     (insert "\n")
+                     (save-buffer))))
+           offered)
+      (dolist (dir '("config/workflows" "work/areas/alpha" "play"))
+        (make-directory (funcall file dir) t))
+      (dolist (name '("config/subscriptions.toml" "config/workflows/talk.md"
+                      "work/cube.toml" "work/areas/alpha/area.md" "play/cube.toml"))
+        (borg-test--write name ""))
+      (borg-test--write "cubes.json"
+                        `((config . ,(funcall file "config"))
+                          (cubes . [((name . "play") (home . ,(funcall file "play")))
+                                    ((name . "work") (home . ,(funcall file "work"))
+                                     (default . t))])))
+      (borg-test--write "dry-run.out"
+                        '((dir . "/src") (workflow . "talk") (plan . t)
+                          (runs . ((size . "l") (effort . "high") (harness . "claude")
+                                   (model . "opus") (subscription . "max")))))
+      (unwind-protect
+          (save-window-excursion
+            ;; The default cube's own settings, without a question.
+            (borg-config)
+            (borg-test--until (funcall visits "work/cube.toml"))
+            (ert-with-message-capture said
+              (funcall save)
+              (borg-test--until
+               (string-match-p (concat "borg: a directive would start with claude/opus high"
+                                       " (l, max) · no reviews · talk, plan first · /src")
+                               said)))
+            (should (equal (borg-test--calls "new") '("new --dry-run --cube work --json")))
+            ;; Settings that start no directive.
+            (borg-test--write "fail-dry-run" "borg: there is no workflow none\n")
+            (ert-with-message-capture said
+              (funcall save)
+              (borg-test--until
+               (string-match-p "borg: a directive would not start: there is no workflow none"
+                               said)))
+            (delete-file (funcall file "fail-dry-run"))
+            ;; With a prefix argument, every file there is, each with its place.
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (prompt collection &rest args)
+                         (setq offered
+                               (list prompt (mapcar #'car collection) (nth 4 args)
+                                     (funcall (plist-get completion-extra-properties
+                                                         :annotation-function)
+                                              "subscriptions.toml")))
+                         "area alpha of work")))
+              (borg-config t)
+              (borg-test--until (funcall visits "work/areas/alpha/area.md")))
+            (should (equal offered
+                           (list "Settings (default cube.toml of work): "
+                                 '("cube.toml of work" "cube.toml of play" "subscriptions.toml"
+                                   "workflow talk" "area alpha of work")
+                                 "cube.toml of work"
+                                 (concat "  " (abbreviate-file-name
+                                               (funcall file "config/subscriptions.toml"))))))
+            (funcall save)
+            (borg-test--until
+             (member "new --dry-run --cube work --area alpha --json" (borg-test--calls "new")))
+            ;; Without a cube there is nothing to visit.
+            (borg-test--write "cubes.json" `((config . ,(funcall file "config")) (cubes . [])))
+            (ert-with-message-capture said
+              (borg-config)
+              (borg-test--until (string-match-p "borg: you have no cube yet" said))))
+        (dolist (buffer (buffer-list))
+          (when-let* ((visited (buffer-file-name buffer))
+                      ((file-in-directory-p visited borg-test--dir)))
+            (kill-buffer buffer)))))))
+
 (ert-deftest borg-test-the-menu-starts-where-the-directive-belongs ()
   (borg-test--with-borg
     (let* ((root (file-name-as-directory (file-truename (make-temp-file "borg-test-app" t))))

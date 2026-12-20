@@ -17,6 +17,8 @@
 ;; directive with `borg-record', and close a directive, and `borg-new'
 ;; starts a directive.
 ;; `borg-area-add' starts a drone that proposes an area for a directory.
+;; `borg-config' visits a cube's settings, and says what a directive would
+;; start with each time you save them.
 ;;
 ;; `borg-mode' keeps these buffers current, shows in the mode line how
 ;; many items wait for you, and notifies you when a directive is parked on
@@ -1827,6 +1829,80 @@ cube.  What the drone proposes waits in the inbox."
                      (if ok
                          (borg--started answer)
                        (message "borg: %s" answer)))))
+
+;;; Settings
+
+(defvar-local borg--config-starts nil
+  "Arguments of `borg new' for a directive this buffer's settings hold for.")
+
+(defun borg--config-files (listed)
+  "Return the files there are that hold settings, from how borg LISTED the cubes.
+Each is a list of what the file is called, the file, and the arguments
+that have `borg new' start a directive its settings hold for.  The
+cube.toml of the default cube comes first."
+  (let* ((config (alist-get 'config listed))
+         (cubes (alist-get 'cubes listed))
+         (default (seq-find (lambda (cube) (alist-get 'default cube)) cubes))
+         (shared (expand-file-name "subscriptions.toml" config))
+         files)
+    (dolist (cube (delq nil (cons default (remq default cubes))))
+      (let-alist cube
+        (push (list (concat "cube.toml of " .name) (expand-file-name "cube.toml" .home)
+                    "--cube" .name)
+              files)))
+    (when (file-exists-p shared)
+      (push (list "subscriptions.toml" shared) files))
+    (dolist (file (file-expand-wildcards (expand-file-name "workflows/*.md" config)))
+      (let ((name (file-name-base file)))
+        (push (list (concat "workflow " name) file "--workflow" name) files)))
+    (dolist (cube cubes)
+      (let-alist cube
+        (dolist (file (file-expand-wildcards (expand-file-name "areas/*/area.md" .home)))
+          (let ((area (file-name-nondirectory (directory-file-name (file-name-directory file)))))
+            (push (list (format "area %s of %s" area .name) file "--cube" .name "--area" area)
+                  files)))))
+    (nreverse files)))
+
+(defun borg--config-saved ()
+  "Say what a directive would start with that this buffer's settings hold for."
+  (borg--call-json
+   `("new" "--dry-run" ,@borg--config-starts "--json")
+   (lambda (ok answer)
+     (if ok
+         (message "borg: a directive would start with %s" (borg--starts-with answer))
+       (message "borg: a directive would not start: %s" answer)))))
+
+;;;###autoload
+(defun borg-config (&optional ask)
+  "Visit the settings of the default cube, its cube.toml.
+With a prefix argument ASK, read which settings to visit, of the files
+there are: the cube.toml of a cube, subscriptions.toml in borg's config
+directory, which says what a cube.toml leaves open, a workflow, or the
+area.md of an area.
+Each time you save the file, the echo area says what a directive would
+start with that its settings hold for, as `borg new --dry-run' says, or
+why none would start."
+  (interactive "P")
+  (borg--call-json
+   '("cube" "ls" "--json")
+   (lambda (ok answer)
+     (if (not ok)
+         (message "borg: %s" answer)
+       (let* ((files (borg--config-files answer))
+              (completion-extra-properties
+               (list :annotation-function
+                     (lambda (name)
+                       (concat "  " (abbreviate-file-name (cadr (assoc name files)))))))
+              (chosen (cond ((and ask files)
+                             (assoc (completing-read (format-prompt "Settings" (caar files))
+                                                     files nil t nil nil (caar files))
+                                    files))
+                            ((alist-get 'cubes answer) (car files)))))
+         (if (not chosen)
+             (message "borg: you have no cube yet")
+           (find-file (cadr chosen))
+           (setq borg--config-starts (cddr chosen))
+           (add-hook 'after-save-hook #'borg--config-saved nil t)))))))
 
 ;;; Presence
 

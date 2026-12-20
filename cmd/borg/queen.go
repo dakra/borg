@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -890,7 +892,11 @@ func cmdCube(e *env, args []string) error {
 			for _, name := range reg.Names() {
 				list = append(list, cube{Name: name, Home: reg.Cubes[name].Home, Dir: startDirOf(reg.Cubes[name].Home), Default: name == reg.Default})
 			}
-			return printJSON(e, map[string]any{"cubes": list})
+			config, err := cubes.Dir()
+			if err != nil {
+				return err
+			}
+			return printJSON(e, map[string]any{"config": config, "cubes": list})
 		}
 		for _, name := range reg.Names() {
 			mark := " "
@@ -953,6 +959,8 @@ func cmdCube(e *env, args []string) error {
 			fmt.Fprintf(e.stdout, "cube %s: directives start in %s\n", cube.Name, cube.Dir)
 		}
 		return nil
+	case "edit":
+		return cubeEdit(e, args[1:])
 	case "default":
 		if len(args) != 2 {
 			return errors.New("usage: borg cube default NAME")
@@ -965,6 +973,45 @@ func cmdCube(e *env, args []string) error {
 		return reg.Save()
 	}
 	return fmt.Errorf("unknown cube command %q", args[0])
+}
+
+// cubeEdit opens a cube's cube.toml in the Queen's editor. When the editor
+// has ended, it says what a directive that she starts from where she is
+// would start with, as a dry run of `borg new` does, or why none would.
+func cubeEdit(e *env, args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: borg cube edit [NAME]")
+	}
+	name, entry, err := resolveCube(strings.Join(args, ""))
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(entry.Home, home.CubeFile)
+	editor := cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"))
+	if editor == "" {
+		return fmt.Errorf("neither VISUAL nor EDITOR names an editor: the settings of the cube %s are in %s", name, file)
+	}
+	// The variable holds a command line, as in "emacsclient -t".
+	cmd := exec.Command("sh", "-c", editor+` "$@"`, editor, file)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = e.stdin, e.stdout, e.stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("the editor %s: %w", editor, err)
+	}
+	cwd, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	c, err := connect(name, queenWait)
+	if err != nil {
+		return err
+	}
+	var starts api.Started
+	if err := c.call(context.Background(), "POST", "/v1/new", api.NewRequest{Cwd: cwd, DryRun: true}, &starts); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "A directive that you start here in the cube %s, as its settings are now:\n", name)
+	printStarting(e, starts)
+	return nil
 }
 
 // addCube puts a cube in the Queen's list: one whose home exists, or a new

@@ -116,6 +116,25 @@ func TestTheCubesDirectory(t *testing.T) {
 	}
 }
 
+func TestAHomeKeepsWhatAnEditorLeavesOutOfItsCommits(t *testing.T) {
+	h := newHome(t)
+	if err := os.MkdirAll(h.Path("areas", "alpha"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cube.toml~", "#cube.toml#", ".#cube.toml", ".cube.toml.swp", "areas/alpha/area.md~"} {
+		if err := os.WriteFile(h.Path(name), []byte("left behind"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.SetDir("~/work"); err != nil {
+		t.Fatal(err)
+	}
+	tracked, err := h.git("ls-files")
+	if err != nil || tracked != ".gitignore\ncube.toml" {
+		t.Errorf("the home's commits hold %q, %v", tracked, err)
+	}
+}
+
 func TestDirectiveKeepsTheQueensWordsVerbatim(t *testing.T) {
 	h := newHome(t)
 	first := "Fix the login.\n\n+++\n# not a heading of ours\n  indented, with `code` and \"quotes\""

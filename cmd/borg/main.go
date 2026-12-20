@@ -113,6 +113,9 @@ For the Queen:
   borg cube set-dir NAME DIR | --none
                                set the cube's directory, where a directive
                                starts that names no other place
+  borg cube edit [NAME]        change a cube's settings: open its cube.toml in
+                               your editor, $VISUAL or else $EDITOR, and say
+                               then what a directive would start with
   borg cube ls                 the cubes
   borg cube default NAME       choose the default cube
   borg vinculum [stop|status]  run, stop or look at a cube's vinculum
