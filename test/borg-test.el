@@ -604,6 +604,11 @@ In full each carries a draft and a seal that name its ID."
         (should (equal (borg-test--input) "Not on a Friday."))
         (says "  " "12 approval" #'borg-refuse)
         (borg-test--until (member "answer 12 refuse --cube work" (borg-test--calls)))
+        ;; Words alone answer a step in place of an accept or a refusal.
+        (says "The state lives in staging." "12 approval" #'borg-answer)
+        (borg-test--until (member "answer 12 - --cube work" (borg-test--calls)))
+        (should (equal (borg-test--input) "The state lives in staging."))
+        (should-error (says "" "12 approval" #'borg-answer) :type 'user-error)
 
         (says "The tests are missing." "14 result" #'borg-refuse)
         (borg-test--until (member "answer 14 - --cube work" (borg-test--calls)))
@@ -621,9 +626,8 @@ In full each carries a draft and a seal that name its ID."
           (borg-test--goto words)
           (should-error (borg-accept) :type 'user-error)
           (should-error (borg-refuse) :type 'user-error))
-        (borg-test--goto "12 approval")
-        (should-error (borg-answer) :type 'user-error)
         (borg-test--goto "15 stuck")
+        (should-error (borg-answer) :type 'user-error)
         (should-error (borg-refuse) :type 'user-error)
         (borg-accept)
         (borg-test--until (member "answer 15 --cube work" (borg-test--calls)))

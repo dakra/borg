@@ -114,7 +114,7 @@ func (s *Server) closable(d home.Directive) ([]home.Directive, error) {
 		for _, i := range open {
 			if i.Kind == store.ItemApproval {
 				return nil, errorf(http.StatusConflict,
-					"item %d of %s waits for the Queen's answer (%s): it is accepted or refused first", i.ID, x.ID, i.Title)
+					"item %d of %s waits for the Queen's answer (%s): it is answered first", i.ID, x.ID, i.Title)
 			}
 		}
 		s.setupMu.Lock()

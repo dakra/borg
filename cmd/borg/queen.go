@@ -522,7 +522,7 @@ func printItem(e *env, i api.Item, ref string) {
 	case i.Kind == "question" || i.Kind == "turn":
 		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s TEXT`, or in the drone's terminal.\n", ref)
 	case i.Kind == "approval":
-		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, or `borg answer %s refuse WHY`.\n", ref, ref)
+		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept [TEXT]`, `borg answer %s refuse [WHY]`, or `borg answer %s TEXT`, which leaves it undone.\n", ref, ref, ref)
 	case i.Kind == "result":
 		fmt.Fprintf(e.stdout, "\nAnswer with `borg answer %s accept`, which closes the directive, or `borg answer %s WHAT IS MISSING`.\n", ref, ref)
 	case i.Kind == "plan":
@@ -532,10 +532,10 @@ func printItem(e *env, i api.Item, ref string) {
 	}
 }
 
-// cmdAnswer is the Queen's answer to an inbox item: `accept` or `refuse` for
-// an approval, a result or a plan, words for a question or for a drone that
-// waits for them. Several items named before `accept` or `refuse` get that answer
-// each.
+// cmdAnswer is the Queen's answer to an inbox item: `accept`, `refuse` or
+// words for an approval, `accept` or words for a result or a plan, words for a
+// question or for a drone that waits for them. Several items named before
+// `accept` or `refuse` get that answer each.
 func cmdAnswer(e *env, args []string) error {
 	o := newOpts()
 	cube := o.str("cube")

@@ -87,7 +87,7 @@ Where it starts:
 borg ls                 # the directives, their drones, and the areas
 borg inbox              # what needs you, in all your cubes
 borg inbox 1            # one item in full, with its diff or draft
-borg answer 1 accept    # or refuse, or words for a question or a drone that waits for them
+borg answer 1 accept    # or refuse, or your words
 borg answer 2 3 accept  # several at once
 borg close DIRECTIVE    # end its drones and remove its worktrees
 borg record DIRECTIVE   # what happened in it, oldest first
@@ -101,7 +101,7 @@ Claude Code asks whether it trusts a repository it has not seen. Such a drone sh
 
 A drone whose harness reports an error, such as on a model that your account does not offer, waits in your inbox as well. When another drone asked for its work, that drone is told instead.
 
-Accepting a drone's report closes its directive, and with it the questions that the drone asked you and that are still open: a question that the report settles needs no answer. A step that waits for your approval is answered first. When you speak to the drone after its report, in its terminal or by answering one of its questions, the report leaves your inbox, and the drone is told to report again when it is done. When no drone works any more on an open directive that you started, such as after the terminal of its drone was closed, your inbox says so: `borg close DIRECTIVE` closes the directive, and `borg handover DIRECTIVE` gives it a fresh drone.
+Accepting a drone's report closes its directive, and with it the questions that the drone asked you and that are still open: a question that the report settles needs no answer. A step that waits for your approval is answered first. When you speak to the drone after its report, in its terminal or by answering one of its questions or steps in words, the report leaves your inbox, and the drone is told to report again when it is done. When no drone works any more on an open directive that you started, such as after the terminal of its drone was closed, your inbox says so: `borg close DIRECTIVE` closes the directive, and `borg handover DIRECTIVE` gives it a fresh drone.
 
 ## Workflows
 
@@ -292,7 +292,7 @@ borg subscription max available                           # all of it is back
 
 A drone runs as your user account, without permission prompts. Nothing isolates it.
 
-In a worktree of its own it commits freely. A push is refused. For a lasting step it asks with `borg act`: a commit in a tree it shares with you, landing its branch, a push, a pull request, or one command line. The step waits in your inbox with the exact diff or draft, and the vinculum does it when you accept. A grant lets a kind of step through without asking:
+In a worktree of its own it commits freely. A push is refused. For a lasting step it asks with `borg act`: a commit in a tree it shares with you, landing its branch, a push, a pull request, or one command line. The step waits in your inbox with the exact diff or draft, and the vinculum does it when you accept. Words after `accept` or `refuse` go to the drone with your answer, and your words alone go to it in place of either: `borg answer N TEXT` leaves the step undone, and the drone asks again where it still stands. A grant lets a kind of step through without asking:
 
 ```sh
 borg grant DIRECTIVE commit land
@@ -317,7 +317,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 (require 'borg)
 ```
 
-- `borg-inbox` shows what waits for you. `a` accepts, also a plan, `C-u a` accepts with a comment, `r` refuses with a comment, `w` answers in words, also a drone that waits for yours, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
+- `borg-inbox` shows what waits for you. `a` accepts, also a plan, `C-u a` accepts with a comment, `r` refuses with a comment, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. `w` answers in words, also a drone that waits for yours; on a step, the words go to its drone in place of an accept or a refusal, and the step is left undone. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
 - `borg-overview` shows the directives with their drones, and the areas.
 - `i` in either buffer shows the inbox, `o` the overview, and `l` the record of the directive at point, as `borg record` does. `RET` shows the record too where the directive has no drone left.
 - `k` in either buffer closes the directive at point after a question, as `borg close` does, and `C-u k` as `borg close --no-teardown` does.

@@ -613,7 +613,9 @@ func (s *Server) prompted(drone store.Drone, prompt string, automatic bool) stri
 // terminal, or answered from her inbox. When the drone holds its directive,
 // a delivered directive is open again until its drone reports again, which
 // it is told, and the asker of a requested directive is told what she said.
-func (s *Server) herWords(directive, designation, words string, holds bool) {
+// It reports whether it opened the directive again, and whether it took its
+// result out of her inbox.
+func (s *Server) herWords(directive, designation, words string, holds bool) (reopened, dropped bool) {
 	if err := s.Home.AppendWords(directive, designation, words, s.now()); err != nil {
 		s.logf("record the Queen's words for %s: %v", designation, err)
 		return
@@ -629,10 +631,13 @@ func (s *Server) herWords(directive, designation, words string, holds bool) {
 	if d.State == home.StateDelivered {
 		if _, err := s.Home.UpdateDirective(d.ID, "open again", func(d *home.Directive) { d.State = home.StateOpen }); err != nil {
 			s.logf("reopen %s: %v", d.ID, err)
+		} else {
+			reopened = true
 		}
 		why := fmt.Sprintf("The Queen's words to %s came after the report, so the directive is open again until its drone reports again.", designation)
 		if d.Parent == "" {
 			s.drop(d.ID, "", "the Queen spoke to its drone", store.ItemResult)
+			dropped = true
 			why += " Its result is out of her inbox."
 		}
 		if err := s.Home.AppendRecord(d.ID, "vinculum", "open again", why, s.now()); err != nil {
@@ -656,6 +661,7 @@ func (s *Server) herWords(directive, designation, words string, holds bool) {
 			s.logf("pass the Queen's words on from %s: %v", designation, err)
 		}
 	}
+	return reopened, dropped
 }
 
 // turnEnded handles the end of a drone's turn, and returns what keeps the

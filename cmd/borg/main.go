@@ -59,12 +59,14 @@ For the Queen:
                                full. An item of another cube than the default
                                one is named CUBE:N
   borg answer N… [accept|refuse] [TEXT]
-                               answer an item: words for a question or for a
-                               drone that waits for them, accept or refuse
-                               for an approval or a result, also for
-                               several items at once. With --seen SEAL an
-                               approval is accepted only while it shows the
-                               draft that borg inbox N --json gave that seal
+                               answer an item: words for its drone, or accept
+                               or refuse for an approval and accept for a
+                               result or a plan; accept or words close a
+                               notice. Words alone leave an approval undone.
+                               accept and refuse also answer several items at
+                               once. With --seen SEAL an approval is accepted
+                               only while it shows the draft that
+                               borg inbox N --json gave that seal
   borg close DIRECTIVE         close a directive: its drones end and its
                                worktrees are removed, each after the teardown
                                command of its area; --no-teardown removes them

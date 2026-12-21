@@ -193,9 +193,6 @@ func TestACommitWaitsForTheQueen(t *testing.T) {
 	if code := c.call(top.RexBlock, "POST", "/v1/settle", api.SettleRequest{ID: acted.Item}, nil); code != http.StatusForbidden {
 		t.Errorf("a drone settling its own approval answered %d", code)
 	}
-	if _, code := c.answer(acted.Item, "", "fine"); code != http.StatusBadRequest {
-		t.Errorf("words alone for an approval answered %d", code)
-	}
 
 	if text := c.accept(acted.Item); !strings.Contains(text, "Accepted and done. Committed:") {
 		t.Errorf("accept answered %q", text)
@@ -371,6 +368,57 @@ func TestARefusedActionIsNotDone(t *testing.T) {
 	}
 	if record := c.file("directives", top.Directive, "record.md"); !strings.Contains(record, fmt.Sprintf("drone-1 asked: run: touch ran. The Queen refused it (item %d).", acted.Item)) {
 		t.Errorf("the record lacks the refusal:\n%s", record)
+	}
+}
+
+func TestHerWordsInPlaceOfAVerdictLeaveAnActionUndone(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	top := c.new(api.NewRequest{})
+	acted := c.act(top.RexBlock, api.ActRequest{Action: "run", Command: "touch ran"})
+	if text, code := c.answer(acted.Item, "", " "); code != http.StatusBadRequest {
+		t.Fatalf("an answer without words answered %d %q", code, text)
+	}
+	said := "The state lives in the bucket of staging."
+	if text, code := c.answer(acted.Item, "", said); code != http.StatusOK || text != "Nothing was done, and drone-1 gets your words." {
+		t.Fatalf("her words answered %d %q", code, text)
+	}
+	if _, err := os.Stat(filepath.Join(c.work, "ran")); err == nil {
+		t.Error("the command ran on her words")
+	}
+	if mail := c.endTurn(top.RexBlock); !strings.Contains(mail, "The Queen answered your request in words: run: touch ran. Nothing was done.") ||
+		!strings.Contains(mail, said) || strings.Contains(mail, "The Queen refused") {
+		t.Errorf("the drone was told %q", mail)
+	}
+	if words := c.file("directives", top.Directive, "directive.md"); !strings.Contains(words, said) {
+		t.Errorf("her answer is not among her words:\n%s", words)
+	}
+	if item := c.item(acted.Item); item.Verdict != store.VerdictAnswered || item.Answer != said {
+		t.Errorf("the item is %+v", item)
+	}
+	if record := c.file("directives", top.Directive, "record.md"); !strings.Contains(record, fmt.Sprintf("drone-1 asked: run: touch ran. The Queen answered it in words (item %d).", acted.Item)) {
+		t.Errorf("the record lacks her answer:\n%s", record)
+	}
+
+	// After its report, her words open the directive again.
+	acted = c.act(top.RexBlock, api.ActRequest{Action: "run", Command: "touch ran"})
+	c.must(top.RexBlock, "POST", "/v1/report", api.ReportRequest{Text: "Applied, once it runs."}, nil)
+	items := c.items()
+	result := items[slices.IndexFunc(items, func(i api.Item) bool { return i.Kind == store.ItemResult })]
+	if text, code := c.answer(acted.Item, "", "Plan it first."); code != http.StatusOK ||
+		text != fmt.Sprintf("Nothing was done, and drone-1 gets your words. %s is open again, and its result is out of your inbox.", top.Directive) {
+		t.Fatalf("her words after the report answered %d %q", code, text)
+	}
+	if d := c.directive(top.Directive); d.State != home.StateOpen {
+		t.Errorf("the directive is %s", d.State)
+	}
+	if item := c.item(result.ID); item.Verdict != store.VerdictMoot {
+		t.Errorf("the result is %+v", item)
+	}
+	if mail := c.endTurn(top.RexBlock); !strings.Contains(mail, "Plan it first.") ||
+		!strings.Contains(mail, "your directive is open again") ||
+		strings.Index(mail, "Plan it first.") > strings.Index(mail, "open again") {
+		t.Errorf("the drone was told %q", mail)
 	}
 }
 

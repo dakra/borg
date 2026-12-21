@@ -1105,10 +1105,12 @@ The words are written in a buffer, from which the answer goes."
                      (substitute-command-keys "\\[borg-accept]"))))))
 
 (defun borg-answer ()
-  "Answer the question at point in words.
-To a drone that waits for your words, say them.  For a result, say what
-is missing, which opens its directive again.  For a plan, say what to
-change, and its drone puts it up again.
+  "Answer the item at point in words.
+For a question, give the answer.  To a drone that waits for your words,
+say them.  For a step to approve, say your words in place of an accept
+or a refusal: the drone gets them, and the step is left undone.  For a
+result, say what is missing, which opens its directive again.  For a
+plan, say what to change, and its drone puts it up again.
 The words are written in a buffer, from which the answer goes."
   (interactive)
   (pcase-let ((`(,cube . ,item) (borg--item-at-point)))
@@ -1123,6 +1125,11 @@ The words are written in a buffer, from which the answer goes."
                            (concat "Your words for " (alist-get 'drone item)) "sends them"
                            (lambda (words done)
                              (borg--answer cube item nil (borg--some-words words) nil done))))
+      ("approval"
+       (borg--write-answer cube item "words" (concat "Your words on: " (alist-get 'title item))
+                           "sends them and leaves it undone"
+                           (lambda (words done)
+                             (borg--answer cube item nil (borg--some-words words) nil done))))
       ("plan"
        (borg--write-answer cube item "change" (concat "What to change in: " (alist-get 'title item))
                            "sends it"
@@ -1134,9 +1141,8 @@ The words are written in a buffer, from which the answer goes."
                              (concat "opens " .directive " again")
                              (lambda (words done)
                                (borg--answer cube item nil (borg--some-words words) nil done)))))
-      (_ (user-error "It is accepted or refused: %s, %s"
-                     (substitute-command-keys "\\[borg-accept]")
-                     (substitute-command-keys "\\[borg-refuse]"))))))
+      (_ (user-error "A notice closes by itself, or with %s"
+                     (substitute-command-keys "\\[borg-accept]"))))))
 
 (defun borg-show-draft ()
   "Show what the step to approve at point would do, in `diff-mode'."

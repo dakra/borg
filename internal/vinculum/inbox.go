@@ -395,9 +395,9 @@ func (s *Server) listedItem(i store.Item, full bool) api.Item {
 }
 
 // answerItem is the Queen's answer to an inbox item: her words for a
-// question and for a drone that waits for them, accept or refuse for an
-// approval and for a result, accept or what to change for a plan. A notice
-// is closed by any answer.
+// question and for a drone that waits for them, accept, refuse or her words
+// for an approval, accept or her words for a result and a plan. A notice is
+// closed by any answer but refuse.
 func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest) (api.Text, error) {
 	item, err := s.item(req.ID)
 	if err != nil {
@@ -433,8 +433,8 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 		return api.Text{Text: fmt.Sprintf("Answered. %s gets it as mail.", item.Drone)}, nil
 
 	case store.ItemApproval:
-		if !accept && !refuse {
-			return api.Text{}, errorf(http.StatusBadRequest, "item %d is an approval: answer accept, or refuse with a reason", item.ID)
+		if !accept && !refuse && text == "" {
+			return api.Text{}, errorf(http.StatusBadRequest, "item %d is an approval: accept it, refuse it, or say your words, which leave it undone", item.ID)
 		}
 		if !s.claim(item.ID) {
 			return api.Text{}, errorf(http.StatusConflict, "item %d is being carried out: what comes of it closes it", item.ID)
@@ -470,6 +470,24 @@ func (s *Server) answerItem(ctx context.Context, c caller, req api.AnswerRequest
 			s.tell(item.Directive, item.ID, told)
 			s.recordAction(item.Directive, item.Drone, item.Title, fmt.Sprintf("The Queen refused it (item %d).", item.ID), strings.TrimSpace("Nothing was done. "+text), nil)
 			return api.Text{Text: fmt.Sprintf("Refused. %s is told.", item.Drone)}, nil
+		default:
+			// Her words in place of a verdict leave the step undone.
+			defer s.release(item.ID)
+			if !s.closeItem(item, store.VerdictAnswered, text) {
+				return api.Text{}, errorf(http.StatusConflict, "item %d is closed", item.ID)
+			}
+			s.tell(item.Directive, item.ID, fmt.Sprintf("The Queen answered your request in words: %s. Nothing was done. "+
+				"Where it still stands after what she says, ask for it again.\n\nShe says:\n\n%s", item.Title, text))
+			s.recordAction(item.Directive, item.Drone, item.Title, fmt.Sprintf("The Queen answered it in words (item %d).", item.ID), "Nothing was done. "+text, nil)
+			said := fmt.Sprintf("Nothing was done, and %s gets your words.", item.Drone)
+			if reopened, dropped := s.herWords(item.Directive, item.Drone, text, true); reopened {
+				said += fmt.Sprintf(" %s is open again", item.Directive)
+				if dropped {
+					said += ", and its result is out of your inbox"
+				}
+				said += "."
+			}
+			return api.Text{Text: said}, nil
 		}
 
 	case store.ItemPlan:
