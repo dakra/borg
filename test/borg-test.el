@@ -1705,5 +1705,25 @@ has the focus."
     (should (member "answer 17 - --cube work" (borg-test--calls)))
     (should (equal (borg-test--input) "Leave the printer out."))))
 
+;;; For other packages
+
+(ert-deftest borg-test-other-packages-read-what-is-known ()
+  "The hook runs when it changes, and the closed directive is left out."
+  (borg-test--with-borg
+    (borg-test--inbox (borg-test--item 12 "question" "Which port?" '(directive . "d1")))
+    (let* ((changes 0)
+           (borg-changed-hook (list (lambda () (cl-incf changes)))))
+      (borg-mode 1)
+      (borg-test--until (and (borg-items) (borg-directives)))
+      (should (> changes 0))
+      (should (equal (mapcar (lambda (pair) (alist-get 'id (cdr pair))) (borg-directives))
+                     '("d1" "d1-api" "d3")))
+      (pcase-let ((`((,cube . ,item)) (borg-items)))
+        (should (equal (borg-cube-name cube) (borg--cube-name (car borg--cubes))))
+        (should (equal (alist-get 'title item) "Which port?"))
+        (should-not (borg-errors))
+        (setf (borg--cube-error cube) "no vinculum")
+        (should (equal (borg-errors) `((,cube . "no vinculum"))))))))
+
 (provide 'borg-test)
 ;;; borg-test.el ends here

@@ -371,6 +371,10 @@ while borg is asked."
 
 ;;; The mode line
 
+(defvar borg-changed-hook nil
+  "Hook run when what is known of the cubes has changed.
+`borg-directives', `borg-items' and `borg-errors' return it.")
+
 (defvar borg-mode-line ""
   "What `borg-mode' shows in the mode line.")
 (put 'borg-mode-line 'risky-local-variable t)
@@ -396,7 +400,8 @@ while borg is asked."
   (dolist (buffer (buffer-list))
     (when (and (eq (buffer-local-value 'major-mode buffer) 'borg-record-mode)
                (get-buffer-window buffer t))
-      (borg--read-record buffer))))
+      (borg--read-record buffer)))
+  (run-hooks 'borg-changed-hook))
 
 ;;;###autoload
 (define-minor-mode borg-mode
@@ -702,7 +707,7 @@ the step would do.
                 (and .outside
                      (propertize "  read outside content" 'font-lock-face 'warning))))
       (magit-insert-section-body
-        (borg--insert-item-body cube item)))))
+        (borg-insert-item-body cube item)))))
 
 (defun borg--item-kind (kind)
   "Return KIND, the kind of an inbox item, in the face of its kind."
@@ -713,7 +718,7 @@ the step would do.
                 ("result" 'success)
                 (_ 'error))))
 
-(defun borg--insert-item-body (cube item)
+(defun borg-insert-item-body (cube item)
   "Insert what ITEM of CUBE's inbox says, and for an approval its draft."
   (let-alist item
     (when .outside
@@ -2000,6 +2005,37 @@ without input for `borg-presence-idle' seconds."
     (borg--presence-send (borg--presence-block)))
    (borg--presence-reported
     (borg--presence-send nil))))
+
+;;; For other packages
+
+(defun borg-cube-name (cube)
+  "Return the name of CUBE."
+  (borg--cube-name cube))
+
+(defun borg--of-cubes (function)
+  "Return what FUNCTION returns for each cube as pairs of the cube and that."
+  (mapcan (lambda (cube)
+            (mapcar (lambda (value) (cons cube value)) (funcall function cube)))
+          borg--cubes))
+
+(defun borg-directives ()
+  "Return the directives that are not closed, of all cubes.
+Each is a pair of its cube and what borg prints of it, as in the value
+of a `borg-directive-section'."
+  (borg--of-cubes (lambda (cube)
+                    (seq-remove (lambda (directive)
+                                  (equal (alist-get 'state directive) "closed"))
+                                (borg--cube-directives cube)))))
+
+(defun borg-items ()
+  "Return the inbox items of all cubes.
+Each is a pair of its cube and what borg prints of it, as in the value
+of a `borg-item-section'."
+  (borg--of-cubes #'borg--cube-items))
+
+(defun borg-errors ()
+  "Return why borg did not answer, as pairs of a cube and the error."
+  (borg--of-cubes (lambda (cube) (ensure-list (borg--cube-error cube)))))
 
 (provide 'borg)
 ;;; borg.el ends here
