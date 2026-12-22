@@ -538,8 +538,10 @@ without that, stay on the line."
            (goto-char (oref section start))
            (forward-line line)
            (move-to-column column)
+           ;; Past the lines the section has now, stay at its end, so that
+           ;; a region that ends here touches the same items.
            (unless (magit-section-equal section (magit-current-section))
-             (goto-char (oref section start))))
+             (goto-char (1- (oref section end)))))
           ((setq section (and item (magit-get-section item)))
            ;; At the end of the line, so that a region that ends here still
            ;; touches the item.
@@ -551,7 +553,9 @@ without that, stay on the line."
 (defun borg--render (buffer)
   "Insert the content of BUFFER again.
 Keep point where it is, in the buffer and in each window that shows it,
-keep the mark, and keep what each window shows above its point."
+keep the mark, and keep what each window shows above its point.
+A region that would touch a step to approve that it did not touch before
+is no longer active."
   (with-current-buffer buffer
     (when borg--insert
       (let* ((inhibit-read-only t)
@@ -564,7 +568,11 @@ keep the mark, and keep what each window shows above its point."
                              windows))
              (place (borg--place))
              (mark (and (mark t)
-                        (save-excursion (goto-char (mark t)) (borg--place)))))
+                        (save-excursion (goto-char (mark t)) (borg--place))))
+             (steps (lambda ()
+                      (and (use-region-p)
+                           (mapcar #'magit-section-ident (borg--approvals-in-region)))))
+             (selected (funcall steps)))
         (erase-buffer)
         (funcall borg--insert)
         ;; Sections that were closed are closed again.
@@ -574,6 +582,8 @@ keep the mark, and keep what each window shows above its point."
           (borg--goto mark)
           (set-marker (mark-marker) (point)))
         (borg--goto place)
+        (when (seq-difference (funcall steps) selected)
+          (deactivate-mark))
         (cl-mapc (lambda (window place)
                    (save-excursion
                      (borg--goto (car place))
@@ -693,11 +703,14 @@ commit or a file of a step, \\<borg-inbox-mode-map>\\[borg-visit] shows it in ma
 (defun borg--insert-inbox ()
   "Insert the inbox of every cube."
   (magit-insert-section (magit-section)
-    (let ((count (borg--waiting)))
-      (cond ((not borg--cubes) (borg--insert-unread))
-            ((zerop count) (insert "Nothing waits for you.\n"))
-            (t (insert (format "%d %s for you.\n" count (if (= count 1) "item waits" "items wait"))))))
-    (insert "\n")
+    ;; A region that starts in the text of the root section is an error in
+    ;; `magit-region-sections'.
+    (magit-insert-section (magit-section 'count)
+      (let ((count (borg--waiting)))
+        (cond ((not borg--cubes) (borg--insert-unread))
+              ((zerop count) (insert "Nothing waits for you.\n"))
+              (t (insert (format "%d %s for you.\n" count (if (= count 1) "item waits" "items wait"))))))
+      (insert "\n"))
     (dolist (cube borg--cubes)
       (when (or (borg--cube-items cube) (borg--cube-error cube))
         (magit-insert-section (borg-cube-section cube)
@@ -1050,6 +1063,14 @@ Call DONE, when given, with whether borg took the answer."
         (forward-line 1)))
     (nreverse sections)))
 
+(defun borg--step-line (draft)
+  "Return the line that names the step of DRAFT, a list of its cube and its item.
+Name the cube where there are several."
+  (let-alist (nth 1 draft)
+    (format "  %s%d %s\n"
+            (if (cdr borg--cubes) (concat (borg--cube-name (car draft)) " ") "")
+            .id .title)))
+
 (defun borg--accept-steps (sections)
   "Accept the steps to approve of SECTIONS.
 Open those that do not show what they would do, and accept none.  When
@@ -1085,9 +1106,11 @@ all of them show it, accept them after one question."
            (message (if (cdr drafts)
                         "Look at what they would do, then accept them"
                       "Look at what it would do, then accept it")))
-          ((y-or-n-p (if (cdr drafts)
-                         (format "Accept these %d steps? " (length drafts))
-                       (format "Accept: %s? " (alist-get 'title (nth 1 (car drafts))))))
+          ((let ((max-mini-window-height 1.0))
+             (y-or-n-p (if (cdr drafts)
+                           (concat (mapconcat #'borg--step-line drafts "")
+                                   (format "Accept these %d steps? " (length drafts)))
+                         (format "Accept: %s? " (alist-get 'title (nth 1 (car drafts)))))))
            (let ((changed 0))
              (pcase-dolist (`(,cube ,item ,draft ,_) drafts)
                ;; Events are handled while a prompt is open.
@@ -1116,7 +1139,8 @@ accepts them all after one question."
     (cond ((use-region-p)
            (borg--accept-steps (or (borg--approvals-in-region)
                                    (user-error "No step to approve in the region"))))
-          ((cl-typep section '(or borg-cube-section borg-directive-section))
+          ((and (cl-typep section '(or borg-cube-section borg-directive-section))
+                (magit-section-position-in-heading-p section))
            (borg--accept-steps (or (borg--approvals-in section)
                                    (user-error "No step to approve under this heading"))))
           (t (borg--accept-at-point comment)))))

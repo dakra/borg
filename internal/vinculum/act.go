@@ -668,7 +668,7 @@ func (m site) landDraft(a *action) (string, string, error) {
 			"%s does not merge into %s without conflicts. Merge %s into %s, resolve them, commit, and ask again.",
 			a.Branch, target, target, a.Branch)
 	}
-	commits, err := git(a.Dir, "log", "--format=%h %s", "HEAD.."+tip)
+	commits, err := m.commits(a.Dir, "HEAD.."+tip)
 	if err != nil {
 		return "", "", err
 	}
@@ -678,8 +678,12 @@ func (m site) landDraft(a *action) (string, string, error) {
 	}
 	a.Seal = seal(target, tip, changes)
 	title := fmt.Sprintf("land %s on %s", a.Branch, target)
-	draft := fmt.Sprintf("Merge the branch %s into %s, in %s.\n\nIts commits:\n\n%s\n\nWhat changes in %s:\n\n%s\n",
-		a.Branch, target, on(m.host, a.Dir), indent(commits), target, changes)
+	message := ""
+	if a.Message != "" {
+		message = "The message of the merge commit, where git makes one:\n\n" + indent(a.Message) + "\n\n"
+	}
+	draft := fmt.Sprintf("Merge the branch %s into %s, in %s.\n\nIts commits:\n\n%s\n\n%sWhat changes in %s:\n\n%s\n",
+		a.Branch, target, on(m.host, a.Dir), indent(commits), message, target, changes)
 	return title, draft, nil
 }
 
@@ -698,13 +702,13 @@ func (m site) pushDraft(a *action) (string, string, error) {
 	have := a.published()
 	var commits, changes string
 	if _, err := git(a.Dir, "rev-parse", "--verify", "-q", have); err == nil {
-		if commits, err = git(a.Dir, "log", "--format=%h %s", have+".."+tip); err != nil {
+		if commits, err = m.commits(a.Dir, have+".."+tip); err != nil {
 			return "", "", err
 		}
 		if changes, err = diff(a.Dir, nil, a.changes()); err != nil {
 			return "", "", err
 		}
-	} else if commits, err = git(a.Dir, "log", "--format=%h %s", tip, "--not", "--remotes="+a.Remote); err != nil {
+	} else if commits, err = m.commits(a.Dir, tip, "--not", "--remotes="+a.Remote); err != nil {
 		return "", "", err
 	}
 	if commits == "" {
@@ -768,7 +772,7 @@ func (s *Server) perform(ctx context.Context, a *action) (string, error) {
 		if _, err := git(a.Dir, append([]string{"reset", "-q", "--"}, a.Files...)...); err != nil {
 			s.logf("after the commit in %s: %v", a.Dir, err)
 		}
-		at, _ := git(a.Dir, "log", "-1", "--format=%h on %D")
+		at, _ := git(a.Dir, "log", "--no-show-signature", "-1", "--format=%h on %D")
 		return "Committed: " + at + ".", nil
 
 	case policy.Land:

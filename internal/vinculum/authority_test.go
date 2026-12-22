@@ -221,6 +221,80 @@ func TestACommitWaitsForTheQueen(t *testing.T) {
 	}
 }
 
+func TestADraftShowsASubmoduleAsAFileWhateverTheSettings(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	lib := filepath.Join(c.work, "lib")
+	gitIn(t, c.work, "init", "-q", lib)
+	gitIn(t, lib, "commit", "-q", "--allow-empty", "-m", "first")
+	gitIn(t, c.work, "add", "lib")
+	gitIn(t, c.work, "commit", "-q", "-m", "Add lib")
+	gitIn(t, lib, "commit", "-q", "--allow-empty", "-m", "second")
+	top := c.new(api.NewRequest{})
+	for setting, value := range map[string]string{"diff.submodule": "log", "diff.ignoreSubmodules": "all"} {
+		gitIn(t, c.work, "config", setting, value)
+		acted := c.act(top.RexBlock, api.ActRequest{Action: "commit", Message: "Move lib", Files: []string{lib}})
+		if draft := c.item(acted.Item).Draft; !strings.Contains(draft, "\ndiff --git a/lib b/lib\n") || !strings.Contains(draft, "\n+Subproject commit "+gitIn(t, lib, "rev-parse", "HEAD")+"\n") {
+			t.Errorf("with %s set to %s the draft is:\n%s", setting, value, draft)
+		}
+		gitIn(t, c.work, "config", "--unset", setting)
+	}
+}
+
+func TestADraftShowsEveryFileWhateverTheSettings(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	sub := filepath.Join(c.work, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(sub, "in.txt"), "one\n")
+	gitIn(t, c.work, "add", "sub")
+	gitIn(t, c.work, "commit", "-q", "-m", "Add sub")
+	top := c.new(api.NewRequest{Dir: sub, Workspace: "worktree"})
+	tree := gitIn(t, c.directive(top.Directive).Dir, "rev-parse", "--show-toplevel")
+	write(t, filepath.Join(tree, "main.txt"), "two\n")
+	write(t, filepath.Join(tree, "sub", "in.txt"), "two\n")
+	gitIn(t, tree, "commit", "-q", "-am", "Change both")
+
+	gitIn(t, c.work, "config", "diff.relative", "true")
+	gitIn(t, c.work, "config", "diff.same.textconv", "true")
+	write(t, filepath.Join(c.work, ".git", "info", "attributes"), "main.txt diff=same\n")
+	acted := c.act(top.RexBlock, api.ActRequest{Action: "land"})
+	draft := c.item(acted.Item).Draft
+	for _, want := range []string{"\ndiff --git a/main.txt b/main.txt\n", "\ndiff --git a/sub/in.txt b/sub/in.txt\n"} {
+		if !strings.Contains(draft, want) {
+			t.Errorf("the draft lacks %q:\n%s", want, draft)
+		}
+	}
+}
+
+func TestTheDraftOfALandingShowsItsCommitsAndItsMessage(t *testing.T) {
+	c := newCube(t)
+	c.work = project(t)
+	gpg := filepath.Join(t.TempDir(), "gpg")
+	script := "#!/bin/sh\ncase \"$*\" in\n*--verify*) echo 'gpg: Good signature' >&2 ;;\n*) cat > /dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; echo '-----BEGIN PGP SIGNATURE-----' ;;\nesac\n"
+	if err := os.WriteFile(gpg, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, c.work, "config", "gpg.program", gpg)
+	gitIn(t, c.work, "config", "log.showSignature", "true")
+	top := c.new(api.NewRequest{Workspace: "worktree"})
+	tree := c.directive(top.Directive).Dir
+	write(t, filepath.Join(tree, "main.txt"), "two\n")
+	gitIn(t, tree, "commit", "-q", "-a", "-S", "-m", "Change main")
+	if log := gitIn(t, tree, "log", "-1", "--format=%s"); !strings.Contains(log, "gpg: Good signature") {
+		t.Fatalf("git shows no signature:\n%s", log)
+	}
+
+	acted := c.act(top.RexBlock, api.ActRequest{Action: "land", Message: "Words of the drone\n\nand more"})
+	want := "\nIts commits:\n\n    " + gitIn(t, tree, "rev-parse", "--short", "HEAD") + " Change main\n\n" +
+		"The message of the merge commit, where git makes one:\n\n    Words of the drone\n    \n    and more\n\nWhat changes in main:\n"
+	if draft := c.item(acted.Item).Draft; !strings.Contains(draft, want) {
+		t.Errorf("the draft lacks %q:\n%s", want, draft)
+	}
+}
+
 func TestWhatACommitNeeds(t *testing.T) {
 	c := newCube(t)
 	c.work = project(t)

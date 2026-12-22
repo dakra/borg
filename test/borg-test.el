@@ -722,7 +722,7 @@ In full each carries a draft and a seal that name its ID."
         (let (asked)
           (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) t)))
             (borg-accept))
-          (should (equal asked '("Accept these 2 steps? "))))
+          (should (equal asked '("  12 area alpha: The API\n  14 area beta: The client\nAccept these 2 steps? "))))
         (borg-test--until (= (length (borg-test--calls "answer")) 2))
         (should (equal (sort (borg-test--calls "answer") #'string<)
                        '("answer 12 accept --seen=seal-12 --cube work"
@@ -734,6 +734,142 @@ In full each carries a draft and a seal that name its ID."
         (forward-line 1)
         (activate-mark)
         (should-error (borg-accept) :type 'user-error)))))
+
+(ert-deftest borg-test-a-region-keeps-its-steps-when-they-open ()
+  (borg-test--with-borg
+    (borg-test--steps
+     (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1"))
+     (borg-test--item 13 "approval" "area beta: The client" '(directive . "d1"))
+     (borg-test--item 16 "approval" "area gamma: The docs" '(directive . "d3"))
+     (borg-test--item 17 "approval" "area delta: The tests" '(directive . "d3")))
+    (borg-test--write "answer.out" "Done.")
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 4))
+    (with-current-buffer "*borg-inbox*"
+      (dolist (item '("12 approval" "13 approval"))
+        (borg-test--goto item)
+        (magit-section-show (magit-current-section)))
+      (borg-test--until (not (borg-test--calling)))
+      (let ((transient-mark-mode t)
+            asked)
+        ;; From the first item of d3 to the empty line under its last one.
+        (borg-test--goto "16 approval")
+        (push-mark (point) t t)
+        (borg-test--goto "17 approval")
+        (forward-line 1)
+        (should (looking-at-p "$"))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) t)))
+          (borg-accept)
+          (borg-test--until (not (borg-test--calling)))
+          (should-not asked)
+          (borg-accept))
+        (borg-test--until (= (length (borg-test--calls "answer")) 2))
+        (should (equal asked '("  16 area gamma: The docs\n  17 area delta: The tests\nAccept these 2 steps? ")))
+        (should (equal (sort (borg-test--calls "answer") #'string<)
+                       '("answer 16 accept --seen=seal-16 --cube work"
+                         "answer 17 accept --seen=seal-17 --cube work")))))))
+
+(ert-deftest borg-test-a-region-does-not-come-to-touch-other-steps ()
+  (borg-test--with-borg
+    (borg-test--steps
+     (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1"))
+     (borg-test--item 13 "approval" "area beta: The client" '(directive . "d1"))
+     (borg-test--item 14 "approval" "area gamma: The docs" '(directive . "d1")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 3))
+    (with-current-buffer "*borg-inbox*"
+      (let ((transient-mark-mode t)
+            (cube (car borg--cubes)))
+        (dolist (item '("12 approval" "13 approval" "14 approval"))
+          (borg-test--goto item)
+          (magit-section-show (magit-current-section)))
+        (borg-test--until (not (borg-test--calling)))
+
+        ;; From the error of the cube, which goes away.
+        (setf (borg--cube-error cube) "borg did not answer")
+        (borg--render (current-buffer))
+        (borg-test--goto "      borg did not answer")
+        (push-mark (point) t t)
+        (borg-test--goto "12 approval")
+        (end-of-line)
+        (borg--render (current-buffer))
+        (should (use-region-p))
+        (should (= 1 (length (borg--approvals-in-region))))
+        (setf (borg--cube-error cube) nil)
+        (borg--render (current-buffer))
+        (should-not (use-region-p))
+
+        ;; Into an item that is answered.
+        (borg-test--goto "12 approval")
+        (push-mark (point) t t)
+        (borg-test--goto "13 approval")
+        (forward-line 2)
+        (borg--render (current-buffer))
+        (should (= 2 (length (borg--approvals-in-region))))
+        (setf (borg--cube-items cube)
+              (seq-remove (lambda (item) (= (alist-get 'id item) 13)) (borg--cube-items cube)))
+        (borg--render (current-buffer))
+        (should-not (use-region-p))))))
+
+(ert-deftest borg-test-the-empty-line-under-a-cube-accepts-nothing ()
+  (borg-test--with-borg
+    (borg-test--steps
+     (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1"))
+     (borg-test--item 13 "approval" "area beta: The client" '(directive . "d1")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 2))
+    (with-current-buffer "*borg-inbox*"
+      (borg-test--goto "13 approval")
+      (forward-line 1)
+      (should (looking-at-p "$"))
+      (should (cl-typep (magit-current-section) 'borg-cube-section))
+      (should-error (borg-accept) :type 'user-error)
+      (should-not (borg-test--calls "inbox 12")))))
+
+(ert-deftest borg-test-the-question-names-the-cube-of-a-step ()
+  (borg-test--with-borg
+    (borg-test--write "cubes.json" '((cubes . [((name . "work") (home . "/cubes/work"))
+                                                    ((name . "play") (home . "/cubes/play"))])))
+    (borg-test--write "ls-play.json" '((cube . "play") (directives . []) (areas . [])))
+    (borg-test--write "events-play" "")
+    (borg-test--steps (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1")))
+    (borg-test--write "inbox-play.json"
+                      `((cube . "play")
+                        (items . [,(borg-test--item 12 "approval" "area beta: The client"
+                                                    '(directive . "d2"))])))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 2))
+    (with-current-buffer "*borg-inbox*"
+      (borg-accept-all)
+      (borg-test--until (not (borg-test--calling)))
+      (let (asked)
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (prompt)
+                     (push prompt asked)
+                     ;; All of a long list shows.
+                     (should (equal max-mini-window-height 1.0))
+                     nil)))
+          (borg-accept-all))
+        (should (equal asked '("  work 12 area alpha: The API\n  play 12 area beta: The client\nAccept these 2 steps? ")))))))
+
+(ert-deftest borg-test-a-region-may-start-in-the-first-lines ()
+  (borg-test--with-borg
+    (borg-test--steps
+     (borg-test--item 12 "approval" "area alpha: The API" '(directive . "d1")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (with-current-buffer "*borg-inbox*"
+      (let ((transient-mark-mode t))
+        (dolist (line '(1 2))
+          (goto-char (point-min))
+          (forward-line (1- line))
+          (push-mark (point) t t)
+          (borg-test--goto "12 approval")
+          (end-of-line)
+          (magit-section-update-highlight t)
+          (borg--render (current-buffer))
+          (should (use-region-p))
+          (should (= 1 (length (borg--approvals-in-region)))))))))
 
 (ert-deftest borg-test-the-steps-under-a-heading-are-accepted-together ()
   (borg-test--with-borg
@@ -771,7 +907,8 @@ In full each carries a draft and a seal that name its ID."
         (opens #'borg-accept)
         (should-not (oref (magit-current-section) hidden))
         (should-not (borg-test--calls "answer"))
-        (should (equal (asks #'borg-accept) '("Accept these 2 steps? ")))
+        (should (equal (asks #'borg-accept)
+                       '("  12 area alpha: The API\n  14 area beta: The client\nAccept these 2 steps? ")))
         ;; Once the answers are taken, what the steps would do is read again.
         (borg-test--until (not (borg-test--calling)))
         (should (equal (sort (borg-test--calls "answer") #'string<)
@@ -786,7 +923,8 @@ In full each carries a draft and a seal that name its ID."
         (borg-test--until (string-match-p "Create the area 16" (buffer-string)))
         (borg-test--until (string-match-p "Create the area 17" (buffer-string)))
         (should (looking-at-p "  d0$"))
-        (should (equal (asks #'borg-accept-all) '("Accept these 4 steps? ")))
+        (should (string-suffix-p "\n  17 area epsilon: The site\nAccept these 4 steps? "
+                                 (car (asks #'borg-accept-all))))
         (borg-test--until (= (length (borg-test--calls "answer")) 6))
         (should (member "answer 17 accept --seen=seal-17 --cube work"
                         (borg-test--calls "answer")))))))

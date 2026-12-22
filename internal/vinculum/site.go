@@ -148,7 +148,14 @@ func (m site) gitOK(dir string, args ...string) (bool, error) {
 // diff runs git diff so that it prints the same whatever the settings for it
 // are.
 func (m site) diff(dir string, env []string, args ...string) (string, error) {
-	return m.gitEnv(dir, env, append([]string{"diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"}, args...)...)
+	return m.gitEnv(dir, env, append([]string{"diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+		"--no-relative", "--no-textconv", "--submodule=short", "--ignore-submodules=none"}, args...)...)
+}
+
+// commits lists commits, a line for each with its hash and its subject,
+// whatever the settings for git log are.
+func (m site) commits(dir string, args ...string) (string, error) {
+	return m.git(dir, append([]string{"log", "--no-show-signature", "--format=%h %s"}, args...)...)
 }
 
 // uncommitted lists what is not committed in a worktree, as git prints it,
