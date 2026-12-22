@@ -1,7 +1,7 @@
 ;;; borg.el --- The Queen's side of borg  -*- lexical-binding: t; -*-
 
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1") (magit-section "4.0") (transient "0.7") (alert "1.2"))
+;; Package-Requires: ((emacs "29.1") (magit-section "4.3.7") (transient "0.7") (alert "1.2"))
 ;; Keywords: tools, processes
 
 ;;; Commentary:
@@ -54,6 +54,10 @@
 (declare-function rexel--with-session "ext:rexel" (conn sid callback))
 (declare-function rexel--pop-to-block "ext:rexel" (conn bid &optional action))
 (declare-function ghostel-ensure-module "ext:ghostel")
+(declare-function magit-diff-arguments "ext:magit-diff" (&optional mode))
+(declare-function magit-diff-range "ext:magit-diff" (rev-or-range &optional args files))
+(declare-function magit-show-commit "ext:magit-diff" (rev &optional args files module))
+(declare-function magit-status-setup-buffer "ext:magit-status" (&optional directory))
 (declare-function project-root "project" (project))
 (declare-function markdown-ts-mode "markdown-ts-mode" ())
 (declare-function markdown-ts-view-mode "markdown-ts-mode" ())
@@ -344,9 +348,9 @@ events were followed."
 
 (defun borg--draft (cube id)
   "Return what is read of what the approval ID of CUBE would do.
-That is nil, or a list: (draft TEXT SEAL) with the draft and what borg
-takes for a proof that it was looked at, (failed WHY), or (reading)
-while borg is asked."
+That is nil, or a list: (draft TEXT SEAL ITEM) with the draft, what borg
+takes for a proof that it was looked at, and the item as borg shows it in
+full, (failed WHY), or (reading) while borg is asked."
   (alist-get id (borg--cube-drafts cube)))
 
 (defun borg--drop-draft (cube id)
@@ -437,9 +441,16 @@ the cube's vinculum when it does not run, also one that was stopped."
 (defclass borg-item-section (magit-section)
   ((heading-highlight-face :initform 'magit-section-highlight)))
 (defclass borg-drone-section (magit-section) ())
+;; What the draft of a step to approve holds.
+(defclass borg-draft-section (magit-section) () :abstract t)
+(defclass borg-commit-section (borg-draft-section) ())
+(defclass borg-file-section (borg-draft-section) ())
+(defclass borg-hunk-section (borg-draft-section) ())
 
-;; The value of a cube's section is the cube.  The others have a pair of
-;; their cube and what borg printed of them.
+;; The value of a cube's section is the cube.  A directive, an item and a
+;; drone have a pair of their cube and what borg printed of them.  The value
+;; of a commit is its hash, that of a file its name, and that of a hunk the
+;; line of its ranges.
 
 (cl-defmethod magit-section-ident-value ((section borg-cube-section))
   "Return the name of the cube of SECTION."
@@ -463,7 +474,20 @@ the cube's vinculum when it does not run, also one that was stopped."
   "Highlight the heading of SECTION, and put a bar in the fringe beside its body.
 What the item says keeps its own faces."
   (with-slots (start content end) section
-    (magit-section-highlight-range start (or content end))
+    (magit-section-highlight-range start (or content end)))
+  (borg--show-bar section))
+
+(cl-defmethod magit-section-highlight ((section borg-draft-section))
+  "Highlight the first line of SECTION, and show the bar of its item.
+The lines of a diff keep their own faces."
+  (with-slots (start content end) section
+    (magit-section-highlight-range start (or content end)))
+  (when-let* ((item (borg--section-at 'borg-item-section section)))
+    (borg--show-bar item)))
+
+(defun borg--show-bar (section)
+  "Put a bar in the fringe beside what SECTION, an inbox item, says."
+  (with-slots (content end) section
     (when content
       ;; While the body is hidden, the line after the heading starts at
       ;; the body's first character, and shows no bar.  The zero width
@@ -479,9 +503,9 @@ What the item says keeps its own faces."
         (overlay-put overlay 'evaporate t)
         (push overlay magit-section-highlight-overlays)))))
 
-(defun borg--section-at (class)
-  "Return the section of CLASS that point is in, or nil."
-  (let ((section (magit-current-section)))
+(defun borg--section-at (class &optional section)
+  "Return the section of CLASS that point is in, or that holds SECTION, or nil."
+  (let ((section (or section (magit-current-section))))
     (while (and section (not (cl-typep section class)))
       (setq section (oref section parent)))
     section))
@@ -505,17 +529,24 @@ Return nil in a buffer without sections."
 
 (defun borg--goto (place)
   "Move point to PLACE, as `borg--place' returned it before the buffer changed.
-Without its section, stay on the line."
-  (pcase-let ((`(,ident ,line ,column ,number) place))
-    (if-let* ((section (and ident (magit-get-section ident))))
-        (progn
-          (goto-char (oref section start))
-          (forward-line line)
-          (move-to-column column)
-          (unless (magit-section-equal section (magit-current-section))
-            (goto-char (oref section start))))
-      (goto-char (point-min))
-      (forward-line (1- (or number 1))))))
+Without its section, go to the heading of the inbox item it was in, and
+without that, stay on the line."
+  (pcase-let* ((`(,ident ,line ,column ,number) place)
+               (section (and ident (magit-get-section ident)))
+               (item (cl-member 'borg-item-section ident :key #'car)))
+    (cond (section
+           (goto-char (oref section start))
+           (forward-line line)
+           (move-to-column column)
+           (unless (magit-section-equal section (magit-current-section))
+             (goto-char (oref section start))))
+          ((setq section (and item (magit-get-section item)))
+           ;; At the end of the line, so that a region that ends here still
+           ;; touches the item.
+           (goto-char (1- (oref section content))))
+          (t
+           (goto-char (point-min))
+           (forward-line (1- (or number 1)))))))
 
 (defun borg--render (buffer)
   "Insert the content of BUFFER again.
@@ -639,7 +670,8 @@ keep the mark, and keep what each window shows above its point."
 (define-derived-mode borg-inbox-mode borg-section-mode "Borg-Inbox"
   "Mode of the buffer that shows what waits for you in your cubes.
 An item opens to what it asks, and for a step to approve to exactly what
-the step would do.
+the step would do.  The files of a diff open to their changes.  On a
+commit or a file of a step, \\<borg-inbox-mode-map>\\[borg-visit] shows it in magit.
 
 \\{borg-inbox-mode-map}"
   :interactive nil
@@ -719,7 +751,9 @@ the step would do.
                 (_ 'error))))
 
 (defun borg-insert-item-body (cube item)
-  "Insert what ITEM of CUBE's inbox says, and for an approval its draft."
+  "Insert what ITEM of CUBE's inbox says, and for an approval its draft.
+Call it while a section is inserted.  A draft holds sections of its own,
+which use the keymap of that section."
   (let-alist item
     (when .outside
       (borg--insert-text
@@ -731,7 +765,10 @@ the step would do.
       (borg--insert-text (concat "\n" (borg--fontify-markdown .body))))
     (when (equal .kind "approval")
       (pcase (borg--draft cube .id)
-        (`(draft ,text . ,_) (borg--insert-text (concat "\n" (borg--fontify-draft text))))
+        (`(draft ,text ,_ ,full)
+         (if (alist-get 'repo full)
+             (borg--insert-changes text)
+           (borg--insert-text (concat "\n" text))))
         (`(failed ,why) (borg--insert-text (concat "\n" why) 'error))
         (draft (unless draft
                  (borg--read-draft cube .id))
@@ -757,7 +794,8 @@ the step would do.
                  "."))))))
 
 (defun borg--read-draft (cube id &optional then)
-  "Read what the approval ID of CUBE would do, and call THEN with its text."
+  "Read what the approval ID of CUBE would do, and call THEN with it.
+THEN takes it as `borg--draft' returns it."
   (let ((reading (list 'reading)))
     (setf (alist-get id (borg--cube-drafts cube)) reading)
     (borg--call-json
@@ -771,10 +809,10 @@ the step would do.
                  (cond ((not ok) (list 'failed answer))
                        ((member text '(nil ""))
                         (list 'failed "borg did not say what this would do"))
-                       (t (list 'draft text (alist-get 'seal item)))))
+                       (t (list 'draft text (alist-get 'seal item) item))))
            (borg--changed)
            (when (and then ok (not (member text '(nil ""))))
-             (funcall then text))))))))
+             (funcall then (borg--draft cube id)))))))))
 
 (defun borg--markdown-p (mode)
   "Return non-nil where Emacs has MODE and the grammars of Markdown."
@@ -825,22 +863,129 @@ With NATIVELY, a code block is in the colours of its language."
       (remove-list-of-text-properties 0 end '(face) string)
       string)))
 
-(defun borg--fontify-draft (draft)
-  "Return DRAFT with the faces of a diff on the lines of its diff."
-  (with-temp-buffer
-    (insert draft)
-    (goto-char (point-min))
-    (when (re-search-forward "^diff --git " nil t)
-      (beginning-of-line)
-      (while (not (eobp))
-        (when-let* ((face (cond ((looking-at-p "@@") 'diff-hunk-header)
-                                ((looking-at-p "diff \\|index \\|--- \\|\\+\\+\\+ \\|new file \\|deleted file ")
-                                 'diff-file-header)
-                                ((looking-at-p "\\+") 'diff-added)
-                                ((looking-at-p "-") 'diff-removed))))
-          (put-text-property (pos-bol) (pos-eol) 'font-lock-face face))
-        (forward-line 1)))
-    (buffer-string)))
+(defconst borg--small-diff 100
+  "The most lines of a diff whose files are open from the start.")
+
+(defun borg--insert-changes (draft)
+  "Insert DRAFT, what a step to approve would do in a git repository.
+Each of its commits is a section, and so is each file of its diff."
+  (pcase-let ((`(,words . ,files) (borg--split-before "^diff --git " draft)))
+    (if (not (string-match "^Its commits.*:\n\n\\(\\(?:    .*\n\\)+\\)" words))
+        (borg--insert-text (concat "\n" words))
+      (let ((commits (match-string 1 words))
+            (rest (substring words (match-end 1))))
+        (borg--insert-text (concat "\n" (substring words 0 (match-beginning 1))))
+        (dolist (commit (split-string commits "\n" t))
+          (magit-insert-section section (borg-commit-section (car (split-string commit)))
+            (borg--take-keymap section)
+            (borg--insert-text commit)))
+        (borg--insert-text rest)))
+    (when files
+      (borg--insert-files files))))
+
+(defun borg--take-keymap (section)
+  "Give SECTION the keymap of the section that holds it."
+  (oset section keymap (oref (oref section parent) keymap)))
+
+(defun borg--split-before (regexp text)
+  "Return the parts of TEXT, split before each match of REGEXP.
+The first is what comes before all of them, and may be empty."
+  (let ((start 0) (from 0) parts)
+    (while (string-match regexp text from)
+      (push (substring text start (match-beginning 0)) parts)
+      (setq start (match-beginning 0)
+            from (match-end 0)))
+    (nreverse (cons (substring text start) parts))))
+
+(defun borg--insert-files (files)
+  "Insert FILES, the parts of a diff that are about one file each.
+They are closed, unless the diff is small."
+  (let ((closed (> (apply #'+ (mapcar (lambda (file) (cl-count ?\n file)) files))
+                   borg--small-diff))
+        (files (mapcar (lambda (file) (borg--split-before "^@@ " file)) files)))
+    (borg--insert-text (concat (if (cdr files) (format "%d files" (length files)) "1 file")
+                               (borg--count-changes (mapcan (lambda (file)
+                                                              (copy-sequence (cdr file)))
+                                                            files))))
+    (pcase-dolist (`(,header . ,hunks) files)
+      (magit-insert-section section (borg-file-section (borg--diff-path header) closed)
+        (borg--take-keymap section)
+        (borg--insert-text (concat (propertize (borg--diff-heading header)
+                                               'font-lock-face 'bold)
+                                   (borg--count-changes hunks)))
+        (magit-insert-heading)
+        (magit-insert-section-body
+          ;; The heading says what these lines do.
+          (borg--insert-text (replace-regexp-in-string
+                              "^\\(?:diff --git\\|index\\|---\\|\\+\\+\\+\\) .*\n?" "" header)
+                             'shadow)
+          (mapc #'borg--insert-hunk hunks))))))
+
+(defun borg--insert-hunk (hunk)
+  "Insert HUNK, a part of a diff that starts with the line of its ranges."
+  (let ((heading (substring hunk 0 (string-match "\n" hunk))))
+    (magit-insert-section section (borg-hunk-section heading)
+      (borg--take-keymap section)
+      (borg--insert-text (propertize heading 'font-lock-face 'diff-hunk-header))
+      (magit-insert-heading)
+      (borg--insert-text
+       (replace-regexp-in-string
+        "^[-+].*"
+        (lambda (line)
+          (propertize line 'font-lock-face
+                      (if (eq (aref line 0) ?+) 'diff-added 'diff-removed)))
+        (substring hunk (min (length hunk) (1+ (length heading)))) t t)))))
+
+(defun borg--count-changes (hunks)
+  "Return how many lines HUNKS add and remove, as \"  +3 -1\"."
+  (let ((added 0) (removed 0))
+    (dolist (hunk hunks)
+      (dolist (line (split-string hunk "\n" t))
+        (pcase (aref line 0)
+          (?+ (cl-incf added))
+          (?- (cl-incf removed)))))
+    (concat (and (< 0 (+ added removed)) " ")
+            (and (< 0 added)
+                 (concat " " (propertize (format "+%d" added)
+                                         'font-lock-face 'diff-indicator-added)))
+            (and (< 0 removed)
+                 (concat " " (propertize (format "-%d" removed)
+                                         'font-lock-face 'diff-indicator-removed))))))
+
+(defun borg--diff-heading (header)
+  "Return a line for the file that HEADER, the start of its diff, is about.
+It names the mode of the file where that changes, and that of a new file
+unless it is the one of a plain file."
+  (let ((path (borg--diff-path header)))
+    (concat
+     (cond ((string-match "^\\(rename\\|copy\\) from \\(.*\\)$" header)
+            (format "%-10s %s -> %s"
+                    (if (equal (match-string 1 header) "copy") "copied" "renamed")
+                    (borg--unquote-path (match-string 2 header)) path))
+           ((string-match-p "^new file mode " header) (format "%-10s %s" "new file" path))
+           ((string-match-p "^deleted file mode " header) (format "%-10s %s" "deleted" path))
+           (t (format "%-10s %s" "modified" path)))
+     (cond ((string-match "^old mode \\(.*\\)\nnew mode \\(.*\\)$" header)
+            (format "  mode %s -> %s" (match-string 1 header) (match-string 2 header)))
+           ((and (string-match "^new file mode \\(.*\\)$" header)
+                 (not (equal (match-string 1 header) "100644")))
+            (format "  mode %s" (match-string 1 header)))))))
+
+(defun borg--diff-path (header)
+  "Return the name of the file that HEADER, the start of its diff, is about.
+Of a file that was renamed, that is the new one."
+  (cond ((string-match "^\\(?:rename\\|copy\\) to \\(.*\\)$" header)
+         (borg--unquote-path (match-string 1 header)))
+        ;; Both names are the same, and git quotes both or none.
+        ((string-match "\\`diff --git \\(\"?\\)a/\\(.*\\)\\1 \\1b/\\2\\1$" header)
+         (let ((quote (match-string 1 header)))
+           (borg--unquote-path (concat quote (match-string 2 header) quote))))))
+
+(defun borg--unquote-path (path)
+  "Return PATH as the file is named, where git printed it in quotes."
+  (if (string-prefix-p "\"" path)
+      (decode-coding-string (read path) 'utf-8)
+    path))
 
 (defun borg--item-at-point ()
   "Return the inbox item at point as a pair of its cube and the item."
@@ -1150,26 +1295,98 @@ The words are written in a buffer, from which the answer goes."
                      (substitute-command-keys "\\[borg-accept]"))))))
 
 (defun borg-show-draft ()
-  "Show what the step to approve at point would do, in `diff-mode'."
+  "Show the changes that the step to approve at point would make.
+Those of commits are shown as magit shows their range, and those of files
+that are not committed yet in the magit status of their tree.  A step
+without changes in a repository of this machine is shown in `diff-mode',
+as borg printed it, and so is each one where Emacs has no magit.
+With point in a file of the diff, go to that file."
   (interactive)
   (pcase-let* ((`(,cube . ,item) (borg--item-at-point))
                (id (alist-get 'id item))
                (dir (alist-get 'dir (borg--directive cube (alist-get 'directive item))))
-               (show (lambda (draft)
-                       (pop-to-buffer (get-buffer-create "*borg-draft*"))
-                       (let ((inhibit-read-only t))
-                         (erase-buffer)
-                         (insert draft)
-                         (goto-char (point-min)))
-                       (diff-mode)
-                       (setq buffer-read-only t)
-                       (when (and dir (file-directory-p dir))
-                         (setq default-directory (file-name-as-directory dir)))))
+               (file (borg--at 'borg-file-section))
                (draft (borg--draft cube id)))
     (cond ((not (equal (alist-get 'kind item) "approval"))
            (user-error "Only a step to approve has a draft"))
-          ((eq (car draft) 'draft) (funcall show (nth 1 draft)))
-          (t (borg--read-draft cube id show)))))
+          ((eq (car draft) 'draft) (borg--show-draft draft dir file))
+          (t (borg--read-draft cube id (lambda (draft)
+                                         (borg--show-draft draft dir file)))))))
+
+(defun borg--show-draft (draft dir file)
+  "Show DRAFT, as `borg--draft' returns it, and in it FILE unless that is nil.
+DIR is the directory of its directive."
+  (pcase-let* ((`(draft ,text ,_ ,item) draft)
+               (range (alist-get 'range item)))
+    (if-let* (((string-match-p "^diff --git " text))
+              (repo (borg--magit-repo item)))
+        (with-current-buffer
+            (let ((default-directory repo))
+              (if range
+                  (magit-diff-range range (car (magit-diff-arguments)))
+                (magit-status-setup-buffer)))
+          (when file
+            (borg--goto-file file)))
+      (pop-to-buffer (get-buffer-create "*borg-draft*"))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert text)
+        (goto-char (point-min)))
+      (diff-mode)
+      (setq buffer-read-only t)
+      (when (and dir (file-directory-p dir))
+        (setq default-directory (file-name-as-directory dir)))
+      (when file
+        (if (let ((case-fold-search nil))
+              (re-search-forward (format "^diff --git .* b/%s$" (regexp-quote file)) nil t))
+            (beginning-of-line)
+          (message "borg: %s is not found in this diff" file))))))
+
+(defun borg--magit-repo (item)
+  "Return the directory in which magit shows what ITEM, a step, is about.
+Return nil where that is in no repository of this machine, and where
+Emacs has no magit.  ITEM is as borg shows it in full."
+  (let-alist item
+    (and .repo (not .host) (file-directory-p .repo)
+         (require 'magit nil t)
+         (file-name-as-directory .repo))))
+
+(defun borg--goto-file (file)
+  "Open the changes of FILE in the current buffer, which is magit's, and go there.
+Say so where magit does not list the file."
+  (if-let* ((section
+             (or (borg--magit-file file)
+                 ;; The status lists the files git does not track once
+                 ;; that list is opened.
+                 (when-let* ((untracked (magit-get-section '((untracked) (status)))))
+                   (magit-section-show untracked)
+                   (borg--magit-file file)))))
+      (progn
+        (dolist (closed (magit-section-lineage section t))
+          (when (oref closed hidden)
+            (magit-section-show closed)))
+        (goto-char (oref section start)))
+    (message "borg: magit does not list %s here" file)))
+
+(defun borg--magit-file (file)
+  "Return the section of FILE in the current buffer, which is magit's, or nil."
+  (let (found)
+    (magit-map-sections
+     (lambda (section)
+       (when (and (magit-section-match 'file section)
+                  (not (magit-section-match [file diffstat] section))
+                  (equal (oref section value) file))
+         (setq found section))))
+    found))
+
+(defun borg--show-commit ()
+  "Show the commit at point, of a step to approve, in magit."
+  (pcase-let* ((`(,cube . ,item) (borg--item-at-point))
+               (`(draft ,_ ,_ ,full) (borg--draft cube (alist-get 'id item)))
+               (default-directory (or (borg--magit-repo full)
+                                      (user-error "Magit does not reach the repository of this commit"))))
+    (magit-show-commit (borg--at 'borg-commit-section)
+                       (car (magit-diff-arguments 'magit-revision-mode)))))
 
 ;;; The overview
 
@@ -1323,8 +1540,16 @@ name Rex has for the machine of the session, nil for this one."
   "Show the terminal of the drone at point.
 On an inbox item that is the drone that raised it, and on a directive
 the drone that holds it.  Where that drone has ended, show the record of
-the directive, as `borg-record' does."
+the directive, as `borg-record' does.
+On a commit of a step to approve, show the commit in magit, and on a
+file of its diff, show the file's changes as `borg-show-draft' does."
   (interactive)
+  (cond ((borg--at 'borg-file-section) (borg-show-draft))
+        ((borg--at 'borg-commit-section) (borg--show-commit))
+        (t (borg--visit-drone))))
+
+(defun borg--visit-drone ()
+  "Show the terminal of the drone at point, or the record of its directive."
   (pcase-let* ((`(,_ . ,drone)
                 (or (borg--at 'borg-drone-section)
                     (pcase (borg--at 'borg-item-section)

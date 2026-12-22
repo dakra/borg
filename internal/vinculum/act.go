@@ -88,6 +88,28 @@ func (a action) area() home.Area {
 	return area
 }
 
+// published names the ref that says what the remote has of what a push or a
+// pull request publishes, as far as this repository knows: for a pull request
+// the branch it goes into, for a push the branch itself.
+func (a action) published() string {
+	if a.Kind == policy.PR {
+		return "refs/remotes/" + a.Remote + "/" + a.Base
+	}
+	return "refs/remotes/" + a.Remote + "/" + a.Branch
+}
+
+// changes names the range of commits whose changes an action lands or
+// publishes, as git reads it in Dir; "" for one that does neither.
+func (a action) changes() string {
+	switch a.Kind {
+	case policy.Land:
+		return "HEAD..." + a.Tip
+	case policy.Push, policy.PR:
+		return a.published() + "..." + a.Tip
+	}
+	return ""
+}
+
 // staleError says that what an action would do is no longer what its draft
 // showed, and carries the action and its draft as they are now.
 type staleError struct {
@@ -327,6 +349,9 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 			if a.Title == "" {
 				return a, errorf(http.StatusBadRequest, "give the pull request its title: --title TITLE")
 			}
+			if strings.Contains(a.Title, "\n") {
+				return a, errorf(http.StatusBadRequest, "the title of a pull request is one line: put the rest into --body TEXT")
+			}
 			if a.Base == "" {
 				// The branch the remote has checked out, as far as this
 				// repository knows.
@@ -334,6 +359,9 @@ func (s *Server) planAction(drone store.Drone, d home.Directive, req api.ActRequ
 				if _, a.Base, _ = strings.Cut(head, "/"); a.Base == "" {
 					a.Base = "main"
 				}
+			}
+			if strings.Contains(a.Base, "\n") {
+				return a, errorf(http.StatusBadRequest, "%q is not the name of a branch", a.Base)
 			}
 			if a.Base == a.Branch {
 				return a, errorf(http.StatusConflict, "%s is the branch the pull request would go into: work on a branch of its own", a.Branch)
@@ -430,6 +458,10 @@ func (s *Server) tookFrom(requested, asker home.Directive) bool {
 func (m site) below(root, file string) (string, error) {
 	if !filepath.IsAbs(file) {
 		return "", errorf(http.StatusBadRequest, "the file %q is not an absolute path", file)
+	}
+	// A draft lists the files, one to a line.
+	if strings.Contains(file, "\n") {
+		return "", errorf(http.StatusBadRequest, "the name of the file %q holds a line break: rename it", file)
 	}
 	// The file may be gone, when its removal is what is committed; its
 	// directory is not.
@@ -663,18 +695,13 @@ func (m site) pushDraft(a *action) (string, string, error) {
 	if err != nil {
 		return "", "", errorf(http.StatusConflict, "the repository of %s has no remote %q", a.Dir, a.Remote)
 	}
-	// What the other side has, as far as this repository knows: for a pull
-	// request the branch it goes into, for a push the branch itself.
-	have := "refs/remotes/" + a.Remote + "/" + a.Branch
-	if a.Kind == policy.PR {
-		have = "refs/remotes/" + a.Remote + "/" + a.Base
-	}
+	have := a.published()
 	var commits, changes string
 	if _, err := git(a.Dir, "rev-parse", "--verify", "-q", have); err == nil {
 		if commits, err = git(a.Dir, "log", "--format=%h %s", have+".."+tip); err != nil {
 			return "", "", err
 		}
-		if changes, err = diff(a.Dir, nil, have+"..."+tip); err != nil {
+		if changes, err = diff(a.Dir, nil, a.changes()); err != nil {
 			return "", "", err
 		}
 	} else if commits, err = git(a.Dir, "log", "--format=%h %s", tip, "--not", "--remotes="+a.Remote); err != nil {

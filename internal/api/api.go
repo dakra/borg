@@ -272,6 +272,14 @@ type Item struct {
 	// item still shows that draft. A list leaves both out.
 	Draft string `json:"draft,omitempty"`
 	Seal  string `json:"seal,omitempty"`
+	// Repo is a directory in the repository of an approval that commits,
+	// lands or publishes, on the machine Host, or on this one when Host is
+	// empty. Range names the commits that are landed or published, as git
+	// reads it there; it is empty for a commit of files, and where Draft
+	// shows no changes. A list leaves them out.
+	Repo  string `json:"repo,omitempty"`
+	Host  string `json:"host,omitempty"`
+	Range string `json:"range,omitempty"`
 	// Outside is what content from outside the machine the session had
 	// read when it raised the item.
 	Outside string    `json:"outside,omitempty"`

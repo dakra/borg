@@ -389,9 +389,27 @@ func (s *Server) listedItem(i store.Item, full bool) api.Item {
 		out.Draft = i.Draft
 		if i.Kind == store.ItemApproval {
 			out.Seal = seal(i.Draft)
+			inRepo(i, &out)
 		}
 	}
 	return out
+}
+
+// inRepo sets where the changes are that the approval i shows. A step
+// outside of git has none, and neither has a branch that the remote does not
+// have yet, of which the draft shows the commits alone.
+func inRepo(i store.Item, out *api.Item) {
+	var a action
+	if err := json.Unmarshal([]byte(i.Action), &a); err != nil {
+		return
+	}
+	switch a.Kind {
+	case policy.Commit, policy.Land, policy.Push, policy.PR:
+		out.Repo, out.Host = a.Dir, a.Host
+		if strings.Contains(i.Draft, "\ndiff --git ") {
+			out.Range = a.changes()
+		}
+	}
 }
 
 // answerItem is the Queen's answer to an inbox item: her words for a

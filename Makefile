@@ -11,10 +11,10 @@ cross: build
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o bin/borg-darwin-arm64 ./cmd/borg
 	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o bin/borg-darwin-amd64 ./cmd/borg
 
-# Where Emacs finds what borg.el needs: magit-section, transient, alert and
-# what those need.
+# Where Emacs finds what borg.el needs, magit-section, transient, alert and
+# what those need, and magit for its tests.
 ELISP ?= $(HOME)/.emacs.d/lib
-ELISP_PATH ?= $(addprefix -L $(ELISP)/,compat cond-let llama transient/lisp magit/lisp alert)
+ELISP_PATH ?= $(addprefix -L $(ELISP)/,compat cond-let llama transient/lisp with-editor/lisp magit/lisp alert)
 # Where Emacs finds the tree-sitter grammars markdown and markdown-inline.
 # Without them the tests of Markdown in the inbox and in the words of a
 # directive are skipped.

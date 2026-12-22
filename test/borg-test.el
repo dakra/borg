@@ -155,16 +155,18 @@ were shown, newest first."
 (defconst borg-test--draft
   "Commit these files on main, in /src/app:\n\n    main.txt\n\ndiff --git a/main.txt b/main.txt\n--- a/main.txt\n+++ b/main.txt\n@@ -1 +1 @@\n-one\n+two\n")
 
-(defun borg-test--approval (&optional draft seal)
+(defun borg-test--approval (&optional draft seal &rest full)
   "Put the approval 12 in the inbox of the cube work.
-In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
+In full it carries DRAFT, or the usual one, under SEAL, or seal-1, and
+the fields FULL, or a repository that is not there."
   (let ((item (borg-test--item 12 "approval" "commit on main: Fix it"
                                '(directive . "d1") '(drone . "drone-1"))))
     (borg-test--inbox item)
     (borg-test--write "item-12.json"
                       `((cube . "work")
                         (items . [(,@item (draft . ,(or draft borg-test--draft))
-                                          (seal . ,(or seal "seal-1")))])))))
+                                          (seal . ,(or seal "seal-1"))
+                                          ,@(or full '((repo . "/src/app"))))])))))
 
 (defun borg-test--open-approval ()
   "Show the inbox, and open the approval 12 until its draft is there."
@@ -366,6 +368,314 @@ In full it carries DRAFT, or the usual one, under SEAL, or seal-1."
         (borg-accept))
       (borg-test--until (borg-test--calls "answer"))
       (should (equal (borg-test--calls "answer") '("answer 12 accept --seen=seal-1 --cube work"))))))
+
+(defun borg-test--headings (class)
+  "Return the first lines of the sections of CLASS in the current buffer."
+  (let (lines)
+    (magit-map-sections
+     (lambda (section)
+       (when (cl-typep section class)
+         (push (save-excursion
+                 (goto-char (oref section start))
+                 (string-trim (buffer-substring-no-properties (pos-bol) (pos-eol))))
+               lines))))
+    (nreverse lines)))
+
+(defconst borg-test--large-draft
+  (concat "Merge the branch b into main, in /src/app.\n\nIts commits:\n\n"
+          "    abc1234 Add the list\n    def5678 Move a file\n\n"
+          "What changes in main:\n\n"
+          "diff --git a/list.txt b/list.txt\nnew file mode 100644\nindex 0000000..1111111\n"
+          "--- /dev/null\n+++ b/list.txt\n@@ -0,0 +1,120 @@\n"
+          (mapconcat (lambda (n) (format "+line %d\n" n)) (number-sequence 1 120))
+          "diff --git a/main.txt b/main.txt\nindex 1111111..2222222 100644\n"
+          "--- a/main.txt\n+++ b/main.txt\n@@ -1,2 +1,2 @@\n-one\n+two\n same\n"
+          "@@ -9 +9 @@ here\n--- dashes\n+++ pluses\n"
+          "diff --git a/old name.txt b/new name.txt\nsimilarity index 100%\n"
+          "rename from old name.txt\nrename to new name.txt\n"
+          "diff --git \"a/\\303\\274ber.png\" \"b/\\303\\274ber.png\"\ndeleted file mode 100644\n"
+          "index 3333333..0000000\n"
+          "Binary files \"a/\\303\\274ber.png\" and /dev/null differ\n")
+  "A draft with two commits, and a diff of more than `borg--small-diff' lines.")
+
+(ert-deftest borg-test-a-large-diff-opens-to-its-files ()
+  (borg-test--with-borg
+    (borg-test--approval borg-test--large-draft)
+    (borg-test--write "answer.out" "Done.")
+    (borg-test--open-approval)
+    (should (equal (borg-test--headings 'borg-commit-section)
+                   '("abc1234 Add the list" "def5678 Move a file")))
+    (should (string-match-p "^ +4 files  \\+122 -2$" (buffer-string)))
+    (should (equal (borg-test--headings 'borg-file-section)
+                   '("new file   list.txt  +120"
+                     "modified   main.txt  +2 -2"
+                     "renamed    old name.txt -> new name.txt"
+                     "deleted    über.png")))
+    (should-not (string-match-p "line 1\\|two" (buffer-string)))
+
+    ;; A file that is opened stays so when the buffer is drawn again, and
+    ;; point stays where it is in it.
+    (borg-test--goto "modified   main.txt")
+    (magit-section-toggle (magit-current-section))
+    (should (equal (borg-test--headings 'borg-hunk-section)
+                   '("@@ -1,2 +1,2 @@" "@@ -9 +9 @@ here")))
+    (search-forward "+++ pluses")
+    (borg--changed)
+    (should (looking-back "\\+\\+\\+ pluses" (pos-bol)))
+    (should (eq (get-text-property (1- (point)) 'font-lock-face) 'diff-added))
+    (should-not (string-match-p "line 1" (buffer-string)))
+    ;; Closed with its item, it is open when the item is opened again.
+    (borg-test--goto "12 approval")
+    (magit-section-hide (magit-current-section))
+    (borg--changed)
+    (should-not (borg-test--headings 'borg-file-section))
+    (magit-section-show (magit-current-section))
+    (should (= 2 (length (borg-test--headings 'borg-hunk-section))))
+
+    ;; A line of the diff belongs to the item, whose bar is shown there.
+    (search-forward "+two")
+    (magit-section-update-highlight t)
+    (should (equal (alist-get 'id (cdr (borg--at 'borg-item-section))) 12))
+    (should (seq-some (lambda (overlay) (overlay-get overlay 'line-prefix))
+                      (overlays-at (point))))
+    ;; Its files need not be open for a step to be accepted.
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+      (borg-accept))
+    (borg-test--until (borg-test--calls "answer"))
+    (should (equal (borg-test--calls "answer") '("answer 12 accept --seen=seal-1 --cube work")))))
+
+(ert-deftest borg-test-the-line-of-a-file-says-what-became-of-it ()
+  (pcase-dolist (`(,header . ,heading)
+                 '(("diff --git a/m.sh b/m.sh\nold mode 100644\nnew mode 100755\n"
+                    . "modified   m.sh  mode 100644 -> 100755")
+                   ("diff --git a/n.sh b/n.sh\nnew file mode 100755\nindex 0000000..1111111\n"
+                    . "new file   n.sh  mode 100755")
+                   ("diff --git a/n.txt b/n.txt\nnew file mode 100644\nindex 0000000..1111111\n"
+                    . "new file   n.txt")
+                   ("diff --git a/a b/c b/a b/c\nindex 1111111..2222222 100644\n--- a/a b/c\n+++ b/a b/c\n"
+                    . "modified   a b/c")
+                   ("diff --git a/a.sh b/b.sh\nold mode 100755\nnew mode 100644\nsimilarity index 90%\nrename from a.sh\nrename to b.sh\n"
+                    . "renamed    a.sh -> b.sh  mode 100755 -> 100644")))
+    (should (equal (borg--diff-heading header) heading))))
+
+(ert-deftest borg-test-point-stays-in-the-item-whose-draft-is-read-again ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-test--inbox
+     (borg-test--item 12 "approval" "commit on main: Fix it" '(directive . "d1") '(drone . "drone-1"))
+     (borg-test--item 13 "approval" "commit on main: Another" '(directive . "d1") '(drone . "drone-1")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 2))
+    (set-buffer "*borg-inbox*")
+    (borg-test--goto "12 approval")
+    (magit-section-show (magit-current-section))
+    (borg-test--until (eq (car (borg--draft (car borg--cubes) 12)) 'draft))
+    (goto-char (point-min))
+    (search-forward "+two")
+    (borg--drop-draft (car borg--cubes) 12)
+    (borg--render (current-buffer))
+    (should (eq (car (borg--draft (car borg--cubes) 12)) 'reading))
+    (beginning-of-line)
+    (should (looking-at-p " +12 approval"))
+    (borg-test--until (eq (car (borg--draft (car borg--cubes) 12)) 'draft))
+    (should (looking-at-p " +12 approval"))
+
+    ;; A region that ends in the draft still touches the item.
+    (search-forward "+two")
+    (set-mark (point-min))
+    (borg--drop-draft (car borg--cubes) 12)
+    (borg--render (current-buffer))
+    (should (equal (mapcar (lambda (section) (alist-get 'id (cdr (oref section value))))
+                           (borg--approvals-in-region))
+                   '(12)))))
+
+(ert-deftest borg-test-a-draft-is-shown-that-was-not-read-yet ()
+  (borg-test--with-borg
+    (borg-test--approval)
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (set-buffer "*borg-inbox*")
+    (borg-test--goto "12 approval")
+    (should-not (borg--draft (car borg--cubes) 12))
+    (save-window-excursion
+      (borg-show-draft)
+      (borg-test--until (get-buffer "*borg-draft*"))
+      (with-current-buffer "*borg-draft*"
+        (should (equal (buffer-string) borg-test--draft))))))
+
+(defvar-keymap borg-test-item-map "a" #'borg-accept)
+
+(defclass borg-test-item-section (borg-item-section)
+  ((keymap :initform 'borg-test-item-map)))
+
+(ert-deftest borg-test-the-keys-of-an-item-work-in-its-draft ()
+  (borg-test--with-borg
+    (borg-test--approval borg-test--large-draft)
+    (borg-test--open-approval)
+    (let* ((cube (car borg--cubes))
+           (item (car (borg--cube-items cube))))
+      (with-temp-buffer
+        (magit-section-mode)
+        (let ((inhibit-read-only t))
+          (magit-insert-section (magit-section)
+            (magit-insert-section (borg-test-item-section (cons cube item))
+              (magit-insert-heading "An item")
+              (borg-insert-item-body cube item))
+            (insert "Not of an item\n")))
+        (borg-test--goto "modified   main.txt")
+        (magit-section-show (magit-current-section))
+        (dolist (text '("An item" "Merge the branch" "abc1234 Add the list"
+                        "new file   list.txt" "modified   main.txt" "@@ -1,2 +1,2 @@" "+two"))
+          (goto-char (point-min))
+          (search-forward text)
+          (backward-char)
+          (ert-info (text :prefix "At: ")
+            (should (eq (key-binding "a") #'borg-accept))))
+        (borg-test--goto "Not of an item")
+        (should-not (eq (key-binding "a") #'borg-accept))))))
+
+(ert-deftest borg-test-a-step-outside-of-git-is-shown-in-full ()
+  (borg-test--with-borg
+    (borg-test--approval (concat "Run this command line as you, in /src/app:\n\n    git apply <<EOF\n"
+                                 (substring borg-test--large-draft
+                                            (string-search "diff --git" borg-test--large-draft))
+                                 "EOF\n")
+                         nil '(outside . "curl example.com"))
+    (borg-test--open-approval)
+    (should-not (borg-test--headings 'borg-file-section))
+    (should (string-match-p "^ +\\+line 120$" (buffer-string)))
+    (should (string-match-p "^ +EOF$" (buffer-string)))))
+
+(defmacro borg-test--with-repo (&rest body)
+  "Run BODY with a git repository of two commits in `repo'.
+The second changes one.txt and adds two.txt.  Its hash is in `tip'."
+  (declare (indent 0))
+  `(with-environment-variables (("GIT_CONFIG_GLOBAL" "/dev/null") ("GIT_CONFIG_SYSTEM" "/dev/null"))
+     (let* ((repo (file-name-as-directory (file-truename (make-temp-file "borg-test-repo" t))))
+            (default-directory repo)
+            tip)
+       (unwind-protect
+           (save-window-excursion
+             (cl-flet ((git (&rest args)
+                         (with-temp-buffer
+                           (let ((status (apply #'call-process "git" nil t nil
+                                                "-c" "user.name=T" "-c" "user.email=t@example.com" args)))
+                             (unless (eq status 0)
+                               (error "Git: %s" (buffer-string))))
+                           (string-trim (buffer-string)))))
+               (git "init" "-q" "-b" "main")
+               (write-region "one\n" nil "one.txt" nil 'silent)
+               (git "add" ".")
+               (git "commit" "-q" "-m" "First")
+               (git "checkout" "-q" "-b" "b")
+               (write-region "1\n" nil "one.txt" nil 'silent)
+               (write-region "2\n" nil "two.txt" nil 'silent)
+               (git "add" ".")
+               (git "commit" "-q" "-m" "Second")
+               (setq tip (git "rev-parse" "HEAD"))
+               (git "checkout" "-q" "main")
+               ,@body))
+         (dolist (buffer (buffer-list))
+           (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'magit-mode)
+             (kill-buffer buffer)))
+         (delete-directory repo t)))))
+
+(ert-deftest borg-test-magit-shows-what-would-land ()
+  (borg-test--with-repo
+    (borg-test--with-borg
+      (borg-test--approval
+       (format "Merge the branch b into main, in %s.\n\nIts commits:\n\n    %s Second\n\nWhat changes in main:\n\n%s\n"
+               repo (substring tip 0 7)
+               (git "diff" "--src-prefix=a/" "--dst-prefix=b/" (concat "HEAD..." tip)))
+       nil `(repo . ,repo) `(range . ,(concat "HEAD..." tip)))
+      (borg-test--open-approval)
+      (borg-test--goto "new file   two.txt")
+      (borg-visit)
+      (with-current-buffer (window-buffer)
+        (should (eq major-mode 'magit-diff-mode))
+        (should (equal default-directory repo))
+        (should (looking-at-p "new file +two\\.txt"))
+        (should (string-match-p "^\\+2$" (buffer-string))))
+
+      (switch-to-buffer "*borg-inbox*")
+      (borg-test--goto "Second")
+      (borg-visit)
+      (with-current-buffer (window-buffer)
+        (should (eq major-mode 'magit-revision-mode))
+        (should (string-match-p tip (buffer-string))))
+
+      ;; Elsewhere in the item it is the drone's terminal that is shown.
+      (switch-to-buffer "*borg-inbox*")
+      (borg-test--goto "Merge the branch")
+      (borg-visit)
+      (should (equal shown '(("session:1" "block:1" nil)))))))
+
+(ert-deftest borg-test-magit-shows-the-tree-of-files-to-commit ()
+  (borg-test--with-repo
+    (borg-test--with-borg
+      (write-region "new\n" nil "new.txt" nil 'silent)
+      (borg-test--approval
+       "Commit these files on main:\n\n    new.txt\n\ndiff --git a/new.txt b/new.txt\nnew file mode 100644\nindex 0000000..3e75765\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n"
+       nil `(repo . ,repo))
+      (borg-test--open-approval)
+      ;; A file that git does not track yet is in the status alone.
+      (borg-test--goto "new file   new.txt")
+      (borg-show-draft)
+      (with-current-buffer (window-buffer)
+        (should (eq major-mode 'magit-status-mode))
+        (should (looking-at-p "new\\.txt"))
+        (ert-with-message-capture said
+          (borg--goto-file "elsewhere.txt")
+          (should (string-match-p "magit does not list elsewhere\\.txt" said))
+          (should (looking-at-p "new\\.txt"))))
+
+      ;; A file that has changed is open there.
+      (write-region "changed\n" nil "one.txt" nil 'silent)
+      (borg-test--approval
+       (concat "Commit these files on main:\n\n    one.txt\n\n"
+               (git "diff" "--src-prefix=a/" "--dst-prefix=b/" "HEAD") "\n")
+       "seal-2" `(repo . ,repo))
+      (borg-test--event "inbox.changed" "12")
+      (switch-to-buffer "*borg-inbox*")
+      (borg-test--until (equal (nth 2 (borg--draft (car borg--cubes) 12)) "seal-2"))
+      (borg-test--goto "modified   one.txt")
+      (borg-visit)
+      (with-current-buffer (window-buffer)
+        (should (eq major-mode 'magit-status-mode))
+        (should (looking-at-p "modified +one\\.txt\n@@ .*\n-one\n\\+changed"))
+        (should-not (invisible-p (pos-bol 2)))
+        (magit-section-hide (magit-get-section '((unstaged) (status)))))
+      (switch-to-buffer "*borg-inbox*")
+      (borg-visit)
+      (with-current-buffer (window-buffer)
+        (should (looking-at-p "modified +one\\.txt"))
+        (should-not (invisible-p (point)))
+        (should-not (invisible-p (pos-bol 2)))))))
+
+(ert-deftest borg-test-a-step-on-another-machine-is-shown-as-borg-printed-it ()
+  (borg-test--with-repo
+    (borg-test--with-borg
+      (borg-test--approval borg-test--large-draft nil
+                           `(repo . ,repo) '(host . "far") '(range . "HEAD...def5678"))
+      (borg-test--open-approval)
+      (borg-test--goto "Move a file")
+      (should-error (borg-visit) :type 'user-error)
+      (borg-test--goto "modified   main.txt")
+      (borg-visit)
+      (with-current-buffer (window-buffer)
+        (should (equal (buffer-name) "*borg-draft*"))
+        (should (equal (buffer-string) borg-test--large-draft))
+        (should (looking-at-p "diff --git a/main\\.txt")))
+      ;; Git writes this name in another way.
+      (switch-to-buffer "*borg-inbox*")
+      (borg-test--goto "deleted    über.png")
+      (ert-with-message-capture said
+        (borg-visit)
+        (should (string-match-p "über\\.png is not found" said)))
+      (with-current-buffer (window-buffer)
+        (should (bobp))
+        (borg--show-draft (borg--draft (car borg--cubes) 12) nil "MAIN.txt")
+        (should (bobp))))))
 
 (defun borg-test--steps (&rest items)
   "Put ITEMS in the inbox of the cube work.

@@ -174,7 +174,10 @@ func TestACommitWaitsForTheQueen(t *testing.T) {
 	if strings.Contains(item.Draft, "other.txt") {
 		t.Errorf("the draft shows a file that was not named:\n%s", item.Draft)
 	}
-	if items := c.items(); len(items) != 1 || items[0].Draft != "" {
+	if item.Repo != gitIn(t, c.work, "rev-parse", "--show-toplevel") || item.Host != "" || item.Range != "" {
+		t.Errorf("the changes are said to be in %q on %q, of the commits %q", item.Repo, item.Host, item.Range)
+	}
+	if items := c.items(); len(items) != 1 || items[0].Draft != "" || items[0].Repo != "" {
 		t.Errorf("the inbox lists %+v", items)
 	}
 	var l api.Listing
@@ -225,6 +228,8 @@ func TestWhatACommitNeeds(t *testing.T) {
 	elsewhere := filepath.Join(t.TempDir(), "x.txt")
 	write(t, elsewhere, "x")
 	main := filepath.Join(c.work, "main.txt")
+	broken := filepath.Join(c.work, "x\ndiff --git a")
+	write(t, broken, "x")
 	for name, tc := range map[string]struct {
 		req  api.ActRequest
 		code int
@@ -232,6 +237,7 @@ func TestWhatACommitNeeds(t *testing.T) {
 		"no message":       {api.ActRequest{Action: "commit", Files: []string{main}}, http.StatusBadRequest},
 		"no files":         {api.ActRequest{Action: "commit", Message: "m"}, http.StatusBadRequest},
 		"a file elsewhere": {api.ActRequest{Action: "commit", Message: "m", Files: []string{elsewhere}}, http.StatusBadRequest},
+		"a line break":     {api.ActRequest{Action: "commit", Message: "m", Files: []string{broken}}, http.StatusBadRequest},
 		"no change":        {api.ActRequest{Action: "commit", Message: "m", Files: []string{main}}, http.StatusConflict},
 		"an unknown step":  {api.ActRequest{Action: "deploy"}, http.StatusBadRequest},
 		"nothing to land":  {api.ActRequest{Action: "land"}, http.StatusBadRequest},
@@ -427,7 +433,7 @@ func TestRun(t *testing.T) {
 	top := c.new(api.NewRequest{Grants: []string{"run: echo granted "}})
 
 	acted := c.act(top.RexBlock, api.ActRequest{Action: "run", Command: "echo hello; pwd; exit 3"})
-	if item := c.item(acted.Item); item.Title != "run: echo hello; pwd; exit 3" || !strings.Contains(item.Draft, "    echo hello; pwd; exit 3\n") || !strings.Contains(item.Draft, c.work) {
+	if item := c.item(acted.Item); item.Title != "run: echo hello; pwd; exit 3" || item.Repo != "" || !strings.Contains(item.Draft, "    echo hello; pwd; exit 3\n") || !strings.Contains(item.Draft, c.work) {
 		t.Errorf("the item is %+v", item)
 	}
 	if text := c.accept(acted.Item); !strings.Contains(text, "exit status 3") || !strings.Contains(text, "hello\n"+c.work) {
@@ -550,6 +556,9 @@ func TestATopDirectiveInAWorktreeLandsAndCloses(t *testing.T) {
 		if !strings.Contains(item.Draft, want) {
 			t.Errorf("the draft lacks %q:\n%s", want, item.Draft)
 		}
+	}
+	if changes := gitIn(t, item.Repo, "diff", "--src-prefix=a/", "--dst-prefix=b/", item.Range); item.Range != "HEAD..."+gitIn(t, tree, "rev-parse", "HEAD") || !strings.Contains(item.Draft, changes) {
+		t.Errorf("the range %q in %q holds:\n%s\nand the draft shows:\n%s", item.Range, item.Repo, changes, item.Draft)
 	}
 	// An approval that waits keeps the directive open.
 	if _, code := c.close("block:queen", d.ID); code != http.StatusConflict {
@@ -706,6 +715,10 @@ func TestPushAndPullRequest(t *testing.T) {
 	if item.Title != "push "+d.Branch+" to origin" || !strings.Contains(item.Draft, remote) || !strings.Contains(item.Draft, "Change main") {
 		t.Errorf("the item is %+v", item)
 	}
+	// The remote does not have the branch, so the draft shows no changes.
+	if item.Repo != d.Dir || item.Range != "" {
+		t.Errorf("the changes are said to be in %q, of the commits %q", item.Repo, item.Range)
+	}
 	// What she accepts is the commit she was shown.
 	gitIn(t, d.Dir, "commit", "-q", "--allow-empty", "-m", "One more")
 	if _, code := c.answer(acted.Item, "accept", ""); code != http.StatusConflict {
@@ -733,12 +746,21 @@ func TestPushAndPullRequest(t *testing.T) {
 	if code := c.call(top.RexBlock, "POST", "/v1/act", api.ActRequest{Action: "pr"}, nil); code != http.StatusBadRequest {
 		t.Errorf("a pull request without a title answered %d", code)
 	}
+	if code := c.call(top.RexBlock, "POST", "/v1/act", api.ActRequest{Action: "pr", Title: "Change main\ndiff --git a/x b/x"}, nil); code != http.StatusBadRequest {
+		t.Errorf("a pull request with a title of two lines answered %d", code)
+	}
+	if code := c.call(top.RexBlock, "POST", "/v1/act", api.ActRequest{Action: "pr", Title: "Change main", Base: "main.\n\ndiff --git a/x b/x"}, nil); code != http.StatusBadRequest {
+		t.Errorf("a pull request into a branch of two lines answered %d", code)
+	}
 	acted = c.act(top.RexBlock, api.ActRequest{Action: "pr", Title: "Change main", Body: "Two changes.", Draft: true})
 	item = c.item(acted.Item)
 	for _, want := range []string{"open a draft pull request into main", "Title: Change main", "Two changes.", "Change it again", "+three"} {
 		if !strings.Contains(item.Draft, want) {
 			t.Errorf("the draft lacks %q:\n%s", want, item.Draft)
 		}
+	}
+	if want := "refs/remotes/origin/main..." + gitIn(t, d.Dir, "rev-parse", "HEAD"); item.Repo != d.Dir || item.Range != want {
+		t.Errorf("the changes are said to be in %q, of the commits %q", item.Repo, item.Range)
 	}
 	if text := c.accept(acted.Item); !strings.Contains(text, "Pull request: https://example.test/pull/7") {
 		t.Errorf("accept answered %q", text)

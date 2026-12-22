@@ -475,6 +475,8 @@ func TestWorkOnAnotherMachineIsDoneThere(t *testing.T) {
 	asked := c.act(shared.RexBlock, api.ActRequest{Action: "commit", Message: "two", Files: []string{filepath.Join(repo, "main.txt")}})
 	if item := c.item(asked.Item); !strings.Contains(item.Draft, "in "+repo+" on far:") || !strings.Contains(item.Draft, "+two") {
 		t.Errorf("the draft of a commit there is:\n%s", item.Draft)
+	} else if item.Host != "far" || item.Repo != repo {
+		t.Errorf("the changes are said to be in %q on %q", item.Repo, item.Host)
 	}
 	c.accept(asked.Item)
 	if got := gitIn(t, repo, "log", "-1", "--format=%s"); got != "two" || !far.ran("git", "commit", "-q", "-m", "two") {

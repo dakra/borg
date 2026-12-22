@@ -11,7 +11,7 @@ You are the Queen. You give a directive to a drone: a Claude Code, Codex, pi or 
 - Go 1.27 to build.
 - `rex` and `git` on your `PATH`, and a Rex server.
 - One harness or more, signed in: `claude`, `codex`, `pi` or `agy`.
-- For the Emacs client: Emacs 29.1, magit-section, transient, alert and rexel.
+- For the Emacs client: Emacs 29.1, magit-section, transient, alert and rexel, and magit to look at commits and diffs in it.
 
 ## Install
 
@@ -318,6 +318,7 @@ starts the drone on a machine that Rex reaches, named as `rex -S` takes it. That
 ```
 
 - `borg-inbox` shows what waits for you. `a` accepts, also a plan, `C-u a` accepts with a comment, `r` refuses with a comment, `d` shows the diff or draft, and `RET` jumps to the drone's terminal. `w` answers in words, also a drone that waits for yours; on a step, the words go to its drone in place of an accept or a refusal, and the step is left undone. Words are written in a buffer of their own, one for each item and kind of answer, as the words of a directive are, and `C-c C-c` sends them; where borg answers with an error, the words stay in it. An accept with a comment accepts what the step showed when `C-u a` opened its buffer, and borg refuses it where that has changed since; `C-u a` on the step then opens the buffer again for what it shows now. On the heading of a directive or a cube, `a` first opens the steps to approve under it, and pressed again accepts them all. With a region it does so for the steps in it, and `A` for every step in the inbox. What an item says is shown as Markdown where Emacs has `markdown-ts-view-mode` and the tree-sitter grammars `markdown` and `markdown-inline`; on a link written as `[text](url)`, `RET` follows it.
+- A step to approve lists its commits and the files of its diff, each with the lines added and removed. `TAB` opens a file; those of a diff of up to 100 lines are open already. `d` shows the whole diff in magit, or for a commit in a tree you share, the magit status of that tree. `RET` on a file goes to that file there, and on a commit shows the commit. Without magit, and for a repository on another machine, `d` shows the diff in `diff-mode`.
 - `borg-overview` shows the directives with their drones, and the areas.
 - `i` in either buffer shows the inbox, `o` the overview, and `l` the record of the directive at point, as `borg record` does. `RET` shows the record too where the directive has no drone left.
 - `k` in either buffer closes the directive at point after a question, as `borg close` does, and `C-u k` as `borg close --no-teardown` does.
