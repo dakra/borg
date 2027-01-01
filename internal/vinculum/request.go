@@ -150,7 +150,7 @@ func (s *Server) startRequest(ctx context.Context, asker store.Drone, area home.
 			planWaits(top, parent.ID == top.ID, "Work that changes files"))
 	}
 	if review.Name != "" {
-		if err := s.reviewUnderWay(top, review.Name); err != nil {
+		if err := s.reviewUnderWay(top, parent.ID, review.Name); err != nil {
 			return api.Started{}, err
 		}
 	} else if budget := s.budgetOf(top); depth+1 > budget.Depth {

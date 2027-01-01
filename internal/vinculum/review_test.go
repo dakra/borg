@@ -222,6 +222,29 @@ func TestAReviewIsAskedForFromBelowARequest(t *testing.T) {
 	}
 }
 
+func TestTwoRequestsAtOnceEachHaveTheirOwnReviews(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	c.subscriptions(threeSubscriptions)
+	c.workflow("reviewed", "+++\nreviews = [\"codex\"]\n+++\nHave it reviewed.\n")
+	top := c.new(api.NewRequest{Workflow: "reviewed"})
+	for _, area := range []string{"alpha", "beta"} {
+		child := c.request(top.RexBlock, area, home.WorkspaceShared, "build "+area)
+		own := func() []home.Directive {
+			return slices.DeleteFunc(c.reviews(top.Directive), func(d home.Directive) bool { return d.Parent != child.Directive })
+		}
+		var said api.Text
+		c.must(child.RexBlock, "POST", "/v1/review", api.ReviewRequest{Text: "Look at " + area + "."}, &said)
+		if reviews := own(); len(reviews) != 1 || reviews[0].Asker != child.Drone || !strings.Contains(said.Text, "reviews as codex, in the directive "+reviews[0].ID+".") {
+			t.Fatalf("borg review from the request for %s said %q, and made %+v", area, said.Text, reviews)
+		}
+		c.must(child.RexBlock, "POST", "/v1/review", api.ReviewRequest{Text: "Look again."}, &said)
+		if reviews := own(); len(reviews) != 1 || !strings.Contains(said.Text, "The review codex is under way, as the directive "+reviews[0].ID+".") {
+			t.Errorf("borg review from the request for %s, with its review under way, said %q, with the reviews %+v", area, said.Text, reviews)
+		}
+	}
+}
+
 func TestTheQueenIsAskedWhereNoOtherVendorIsLeftForAReview(t *testing.T) {
 	c := newCube(t)
 	c.subscriptions(threeSubscriptions)

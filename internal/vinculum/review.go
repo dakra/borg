@@ -17,7 +17,8 @@ import (
 
 // review asks for the reviews of the caller's top directive, or those of
 // them that the request names: a request of work that changes no files, in
-// the caller's workspace, for each that has none under way.
+// the caller's workspace, for each that the caller's directive has none
+// under way of.
 func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (api.Text, error) {
 	asker := *c.drone
 	if asker.Question != 0 {
@@ -82,7 +83,7 @@ func (s *Server) review(ctx context.Context, c caller, req api.ReviewRequest) (a
 	going := 0
 	for _, r := range reviews {
 		// startRequest looks again, where no other call can start one.
-		err := s.reviewUnderWay(top, r.Name)
+		err := s.reviewUnderWay(top, d.ID, r.Name)
 		var got api.Started
 		switch {
 		case err != nil:
@@ -289,16 +290,17 @@ func (e *underWay) Error() string {
 	return fmt.Sprintf("the review %s is under way, as the directive %s", e.name, e.id)
 }
 
-// reviewUnderWay returns an *underWay where a review of the name is open
-// under the top directive and counts.
-func (s *Server) reviewUnderWay(top home.Directive, name string) error {
+// reviewUnderWay returns an *underWay where a directive under the top one
+// asked for a review of the name that is open and counts. The report of a
+// review reaches the directive that asked for it alone.
+func (s *Server) reviewUnderWay(top home.Directive, asker, name string) error {
 	under, err := s.reviewsUnder(top)
 	if err != nil {
 		return err
 	}
 	since, _ := reviewsSince(top)
 	for _, d := range under {
-		if d.Review == name && d.State == home.StateOpen && !d.Created.Before(since) {
+		if d.Parent == asker && d.Review == name && d.State == home.StateOpen && !d.Created.Before(since) {
 			return &underWay{name, d.ID}
 		}
 	}
