@@ -62,8 +62,13 @@
 (declare-function markdown-ts-mode "markdown-ts-mode" ())
 (declare-function markdown-ts-view-mode "markdown-ts-mode" ())
 (declare-function markdown-ts-add-final-newline "markdown-ts-mode" ())
+(declare-function markdown-ts-appear-mode "ext:markdown-ts-appear" (&optional arg))
+(declare-function markdown-ts-appear-table--render "ext:markdown-ts-appear-table" (&optional width))
 
 (defvar markdown-ts-view-mode-pre-init-hook)
+(defvar markdown-ts-appear-auto-start)
+(defvar markdown-ts-appear-diagram-renderers)
+(defvar markdown-ts-appear-enable-math-preview)
 (defvar treesit-auto-install-grammar)
 (defvar borg-mode)
 (defvar borg-words-mode)
@@ -496,12 +501,18 @@ The lines of a diff keep their own faces."
                              `((when (not (oref ,section hidden))
                                  left-fringe borg-item-bar borg-item-bar)
                                (space :width 0))))
-            (overlay (make-overlay content end nil t)))
-        (overlay-put overlay 'line-prefix bar)
-        ;; In place of the body's own, which indents a wrapped line.
-        (overlay-put overlay 'wrap-prefix (concat bar "      "))
-        (overlay-put overlay 'evaporate t)
-        (push overlay magit-section-highlight-overlays)))))
+            (pos (marker-position content)))
+        ;; The `wrap-prefix' of an overlay hides that of the text, so each
+        ;; run of the same one has an overlay that repeats it.
+        (while (< pos end)
+          (let* ((next (next-single-property-change pos 'wrap-prefix nil end))
+                 (overlay (make-overlay pos next nil t)))
+            (overlay-put overlay 'line-prefix bar)
+            (overlay-put overlay 'wrap-prefix
+                         (concat bar (get-text-property pos 'wrap-prefix)))
+            (overlay-put overlay 'evaporate t)
+            (push overlay magit-section-highlight-overlays)
+            (setq pos next)))))))
 
 (defun borg--section-at (class &optional section)
   "Return the section of CLASS that point is in, or that holds SECTION, or nil."
@@ -597,19 +608,32 @@ is no longer active."
   "Insert TEXT as lines of a section's body, in FACE."
   (let ((start (point)))
     (insert (replace-regexp-in-string
-             "^.+\n?"
+             "^.*\n\\|^.+"
              (lambda (line)
-               (concat (if (text-property-any 0 (length line) 'invisible nil line)
-                           "      "
-                         ;; A line that is hidden as a whole is hidden with
-                         ;; its indentation.
-                         (propertize "      " 'invisible
-                                     (get-text-property 0 'invisible line)))
-                       line))
+               (let ((border (get-text-property 0 'line-prefix line))
+                     ;; In a quote, the first line of code has it only
+                     ;; after the mark of the quote.
+                     (wrap (get-text-property (1- (length line)) 'wrap-prefix line)))
+                 (propertize
+                  (concat (cond
+                           ;; The border of a code block is beside its blank
+                           ;; lines too.
+                           (border (propertize "      " 'display (concat "      " border)))
+                           ((equal line "\n") nil)
+                           ((text-property-any 0 (length line) 'invisible nil line)
+                            "      ")
+                           ;; A line that is hidden as a whole is hidden with
+                           ;; its indentation.
+                           (t (propertize "      " 'invisible
+                                          (get-text-property 0 'invisible line))))
+                          line)
+                  ;; The same string for each line without a border, which
+                  ;; `borg--show-bar' then covers with one overlay.
+                  'wrap-prefix (if wrap (concat "      " wrap) "      "))))
              text t t))
     (unless (bolp)
-      (insert "\n"))
-    (put-text-property start (point) 'wrap-prefix "      ")
+      (insert (propertize "\n" 'wrap-prefix
+                          (get-text-property (1- (point)) 'wrap-prefix))))
     (when face
       (put-text-property start (point) 'font-lock-face face))))
 
@@ -828,18 +852,23 @@ THEN takes it as `borg--draft' returns it."
 
 (defun borg--fontify-markdown (text)
   "Return TEXT, which is Markdown, as `markdown-ts-view-mode' shows it.
+Where Emacs has `markdown-ts-appear-mode', that draws its tables, quotes
+and code blocks, and a table fits the window of the current buffer.
 Code blocks are in the colours of their languages.  Where the mode of
 one of those languages fails, no code block is.  Return TEXT as it is
 where Emacs lacks the mode or its grammars, and where the mode fails."
   (or (and (borg--markdown-p 'markdown-ts-view-mode)
-           (or (ignore-errors (borg--markdown text t))
-               (with-demoted-errors "borg: Markdown is shown as written: %S"
-                 (borg--markdown text nil))))
+           ;; `borg--insert-text' indents it by six columns.
+           (let ((width (- (window-max-chars-per-line (get-buffer-window nil t)) 6)))
+             (or (ignore-errors (borg--markdown text t width))
+                 (with-demoted-errors "borg: Markdown is shown as written: %S"
+                   (borg--markdown text nil width)))))
       text))
 
-(defun borg--markdown (text natively)
-  "Return TEXT as `markdown-ts-view-mode' shows it.
-With NATIVELY, a code block is in the colours of its language."
+(defun borg--markdown (text natively width)
+  "Return TEXT as `borg--fontify-markdown' does, or signal an error.
+With NATIVELY, a code block is in the colours of its language.  A table
+that `markdown-ts-appear-mode' draws is at most WIDTH columns wide."
   (with-temp-buffer
     (insert text)
     (let ((markdown-ts-view-mode-pre-init-hook
@@ -851,7 +880,21 @@ With NATIVELY, a code block is in the colours of its language."
       (delay-mode-hooks (markdown-ts-view-mode))
       ;; No image is read or fetched for what a drone wrote.
       (setq-local markdown-ts-inline-images nil)
+      (when (fboundp 'markdown-ts-appear-mode)
+        (with-demoted-errors "borg: Tables are shown as written: %S"
+          (borg--markdown-appear width)))
       (font-lock-ensure))
+    ;; Each row of a table is drawn by an overlay.  The last comes first: a
+    ;; row inserted before another would be in the overlay of that one.
+    (let ((inhibit-read-only t)
+          (inhibit-modification-hooks t))
+      (dolist (overlay (sort (overlays-in (point-min) (point-max))
+                             (lambda (a b) (> (overlay-start a) (overlay-start b)))))
+        (when-let* ((row (overlay-get overlay 'display))
+                    ((stringp row)))
+          (goto-char (overlay-start overlay))
+          (delete-region (point) (overlay-end overlay))
+          (insert row))))
     (let* ((string (buffer-string))
            (end (length string))
            (pos 0))
@@ -869,6 +912,18 @@ With NATIVELY, a code block is in the colours of its language."
           (setq pos next)))
       (remove-list-of-text-properties 0 end '(face) string)
       string)))
+
+(defun borg--markdown-appear (width)
+  "Turn on `markdown-ts-appear-mode', with tables at most WIDTH columns wide.
+No markup is revealed, and no program draws a diagram or a formula."
+  ;; Loaded first, so that what an init file sets then is not set in the
+  ;; bindings below.
+  (require 'markdown-ts-appear)
+  (let ((markdown-ts-appear-auto-start nil)
+        (markdown-ts-appear-diagram-renderers nil)
+        (markdown-ts-appear-enable-math-preview nil))
+    (markdown-ts-appear-mode)
+    (markdown-ts-appear-table--render width)))
 
 (defconst borg--small-diff 100
   "The most lines of a diff whose files are open from the start.")

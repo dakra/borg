@@ -218,32 +218,33 @@ the fields FULL, or a repository that is not there."
 (ert-deftest borg-test-what-an-item-says-is-shown-as-markdown ()
   (skip-unless (and (fboundp 'markdown-ts-view-mode)
                     (treesit-ready-p '(markdown markdown-inline) t)))
-  (borg-test--with-borg
-    (borg-test--inbox
-     (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1")
-                      '(body . "I recommend **Postgres**:\n\n```sql\nSELECT 1;\n```\n")))
-    (borg-inbox)
-    (borg-test--until (= (borg--waiting) 1))
-    (with-current-buffer "*borg-inbox*"
-      (borg-test--goto "15 question")
-      (magit-section-show (magit-current-section))
-      ;; The buffer holds the words as the drone wrote them.
-      (search-forward "I recommend **Postgres**:")
-      (search-backward "Postgres")
-      (should (memq 'markdown-ts-bold (ensure-list (get-text-property (point) 'font-lock-face))))
-      (should (invisible-p (1- (point))))
-      ;; The line of a fence is hidden with its indentation and its end,
-      ;; and the code is not.
-      (search-forward "```sql")
-      (should (string-prefix-p "      ```sql" (buffer-substring (pos-bol) (pos-eol))))
-      (should (invisible-p (pos-bol)))
-      (should (invisible-p (pos-eol)))
-      (search-forward "SELECT")
-      (should-not (invisible-p (pos-bol)))
-      (should-not (invisible-p (point)))
-      ;; The code has the background of its block from its first character.
-      (should (memq 'markdown-ts-code-block-markup-hidden
-                    (ensure-list (get-text-property (match-beginning 0) 'font-lock-face)))))))
+  (cl-letf (((symbol-function 'markdown-ts-appear-mode) nil))
+    (borg-test--with-borg
+      (borg-test--inbox
+       (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1")
+                        '(body . "I recommend **Postgres**:\n\n```sql\nSELECT 1;\n```\n")))
+      (borg-inbox)
+      (borg-test--until (= (borg--waiting) 1))
+      (with-current-buffer "*borg-inbox*"
+        (borg-test--goto "15 question")
+        (magit-section-show (magit-current-section))
+        ;; The buffer holds the words as the drone wrote them.
+        (search-forward "I recommend **Postgres**:")
+        (search-backward "Postgres")
+        (should (memq 'markdown-ts-bold (ensure-list (get-text-property (point) 'font-lock-face))))
+        (should (invisible-p (1- (point))))
+        ;; The line of a fence is hidden with its indentation and its end,
+        ;; and the code is not.
+        (search-forward "```sql")
+        (should (string-prefix-p "      ```sql" (buffer-substring (pos-bol) (pos-eol))))
+        (should (invisible-p (pos-bol)))
+        (should (invisible-p (pos-eol)))
+        (search-forward "SELECT")
+        (should-not (invisible-p (pos-bol)))
+        (should-not (invisible-p (point)))
+        ;; The code has the background of its block from its first character.
+        (should (memq 'markdown-ts-code-block-markup-hidden
+                      (ensure-list (get-text-property (match-beginning 0) 'font-lock-face))))))))
 
 (ert-deftest borg-test-a-code-block-whose-mode-fails-is-shown-without-its-colours ()
   (skip-unless (and (fboundp 'markdown-ts-view-mode)
@@ -251,6 +252,7 @@ the fields FULL, or a repository that is not there."
   (require 'markdown-ts-mode)
   (defvar markdown-ts-code-block-modes)
   (cl-letf* ((asked nil)
+             ((symbol-function 'markdown-ts-appear-mode) nil)
              ((symbol-function 'borg-test-broken-mode)
               (lambda () (setq asked t) (error "No such language")))
              (markdown-ts-code-block-modes markdown-ts-code-block-modes))
@@ -260,6 +262,86 @@ the fields FULL, or a repository that is not there."
                      '(markdown-ts-bold)))
       (should (equal (get-text-property (string-search "SELECT" shown) 'font-lock-face shown)
                      '(markdown-ts-code-block-markup-hidden))))))
+
+(ert-deftest borg-test-a-table-is-drawn-to-fit-the-window ()
+  (skip-unless (and (borg--markdown-p 'markdown-ts-view-mode)
+                    (require 'markdown-ts-appear nil t)))
+  (borg-test--with-borg
+    (borg-test--inbox
+     (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1")
+                      '(body . "| Base | Use |\n|---|--:|\n| **Postgres** | many writers at once |\n| SQLite | one |\n")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 1))
+    (with-current-buffer "*borg-inbox*"
+      (borg-test--goto "15 question")
+      (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 33)))
+        (magit-section-show (magit-current-section)))
+      (should (string-search (concat "      │ Base     │          Use │\n"
+                                     "      ├──────────┼──────────────┤\n"
+                                     "      │ Postgres │ many writers │\n"
+                                     "      │          │      at once │\n"
+                                     "      │ SQLite   │          one │\n")
+                             (buffer-substring-no-properties (point-min) (point-max))))
+      (search-forward "Postgres │")
+      (should (memq 'bold (flatten-tree (get-text-property (match-beginning 0) 'font-lock-face)))))))
+
+(ert-deftest borg-test-the-border-of-a-code-block-is-beside-each-of-its-lines ()
+  (skip-unless (and (borg--markdown-p 'markdown-ts-view-mode)
+                    (require 'markdown-ts-appear nil t)))
+  (with-temp-buffer
+    (borg--insert-text (borg--fontify-markdown "Words\n\n```\none\n\ntwo\n```\n"))
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   "      Words\n\n      ```\n      one\n      \n      two\n      ```\n"))
+    (should (equal (mapcar (lambda (line)
+                             (goto-char (point-min))
+                             (forward-line (1- line))
+                             (get-text-property (point) 'display))
+                           '(1 4 5 6))
+                   '(nil "      │ " "      │ " "      │ ")))))
+
+(ert-deftest borg-test-the-border-of-a-quote-is-beside-its-wrapped-lines ()
+  (skip-unless (and (borg--markdown-p 'markdown-ts-view-mode)
+                    (require 'markdown-ts-appear nil t)))
+  (borg-test--with-borg
+    (borg-test--inbox
+     (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1")
+                      '(body . "One.\n\n> Two.\n>\n> ```\n> Three.\n> ```\n\nFour.\n"))
+     (borg-test--item 16 "question" "Tabs or spaces?" '(directive . "d1")))
+    (borg-inbox)
+    (borg-test--until (= (borg--waiting) 2))
+    (with-current-buffer "*borg-inbox*"
+      (cl-flet ((prefix (text)
+                  (save-excursion
+                    (goto-char (point-min))
+                    (search-forward text)
+                    (substring-no-properties (get-char-property (1- (point)) 'wrap-prefix)))))
+        (borg-test--goto "15 question")
+        (magit-section-show (magit-current-section))
+        ;; With the bar of the item at point, and without it.
+        (magit-section-update-highlight t)
+        (should (equal (mapcar #'prefix '("One." "Two." "Three." "Four."))
+                       '("       " "       ▎ " "       ▎ │ " "       ")))
+        (borg-test--goto "16 question")
+        (magit-section-update-highlight t)
+        (should (equal (mapcar #'prefix '("One." "Two." "Three." "Four."))
+                       '("      " "      ▎ " "      ▎ │ " "      ")))))))
+
+(ert-deftest borg-test-lines-without-a-border-are-one-run-for-the-bar ()
+  (with-temp-buffer
+    (borg--insert-text "One.")
+    (borg--insert-text "Two.\n\nThree.")
+    (should (equal (get-text-property (point-min) 'wrap-prefix) "      "))
+    (should-not (next-single-property-change (point-min) 'wrap-prefix))))
+
+(ert-deftest borg-test-markdown-is-shown-where-its-tables-cannot-be-drawn ()
+  (skip-unless (borg--markdown-p 'markdown-ts-view-mode))
+  (cl-letf (((symbol-function 'markdown-ts-appear-mode) #'ignore)
+            ((symbol-function 'borg--markdown-appear) (lambda (_) (error "No such function"))))
+    (let* ((debug-on-error nil)
+           (inhibit-message t)
+           (shown (borg--fontify-markdown "**Postgres**\n\n| a | b |\n|---|---|\n")))
+      (should (string-search "| a | b |" shown))
+      (should (equal (get-text-property 2 'font-lock-face shown) '(markdown-ts-bold))))))
 
 (ert-deftest borg-test-markdown-is-shown-as-written-without-its-grammars ()
   (cl-letf (((symbol-function 'treesit-ready-p) #'ignore))
