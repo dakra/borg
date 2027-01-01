@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/home"
@@ -169,6 +170,35 @@ func (s *Server) harnessFailed(d store.Drone, says string, still func() bool) {
 		d.Designation, d.Directive, says, d.Directive))
 }
 
+// backgroundFor is how long work that a drone's harness runs in the
+// background counts as under way. Most of it ends sooner; a server that
+// stays up never does, and must not keep the drone's words from the Queen.
+const backgroundFor = 10 * time.Minute
+
+// atRest reports whether a drone has ended its turn and its harness runs
+// nothing in the background that counts as under way.
+func (s *Server) atRest(d store.Drone) bool {
+	if d.Activity != store.ActivityIdle {
+		return false
+	}
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	for _, since := range s.inBackground[d.Designation] {
+		if s.now().Sub(since) < backgroundFor {
+			return false
+		}
+	}
+	return true
+}
+
+// runsInBackground reports whether a drone's harness ran anything in the
+// background when the drone's last turn ended.
+func (s *Server) runsInBackground(designation string) bool {
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	return len(s.inBackground[designation]) > 0
+}
+
 // watchTurns tells the Queen of the drones that wait for her words: each
 // one that holds an open directive she started and rests with nothing under
 // way that would set it to work again. It is in her inbox from when she is
@@ -194,7 +224,7 @@ func (s *Server) watchTurns(only string) {
 		if err != nil || d.Parent != "" {
 			continue
 		}
-		waits := drone.Activity == store.ActivityIdle && d.State == home.StateOpen
+		waits := s.atRest(drone) && d.State == home.StateOpen
 		if waits {
 			if directives == nil {
 				if directives, err = s.Home.Directives(); err != nil {
@@ -207,11 +237,19 @@ func (s *Server) watchTurns(only string) {
 		case !waits:
 			s.drop(d.ID, drone.Designation, "it no longer waits for your words", store.ItemTurn)
 		case !s.queenIn(d.ID, drones):
-			body := "It ended its turn, and nothing is under way that would set it to work again: no drone works on a request or a question of its own, " +
-				"no step of its own runs, and nothing else of its directive is in your inbox."
+			body := "It ended its turn, and nothing is under way that would set it to work again: "
+			if s.runsInBackground(drone.Designation) {
+				body = "It ended its turn, and its harness has run something in the background for more than ten minutes, such as a server. " +
+					"Nothing else is under way that would set it to work again: "
+			}
+			body += "no drone works on a request or a question of its own, no step of its own runs, and nothing else of its directive is in your inbox."
 			for _, child := range directives {
 				if on, held := holderOf(drones, child.ID); held && child.Parent == d.ID && child.State == home.StateOpen {
-					body += fmt.Sprintf(" Its request %s is open, and %s, which holds it, rests without a report.", child.ID, on.Designation)
+					body += fmt.Sprintf(" Its request %s is open, and %s, which holds it, rests without a report", child.ID, on.Designation)
+					if s.runsInBackground(on.Designation) {
+						body += " while its harness runs something in the background"
+					}
+					body += "."
 				}
 			}
 			s.notice(store.ItemTurn, d.ID, drone.Designation,
@@ -219,7 +257,7 @@ func (s *Server) watchTurns(only string) {
 				body+" What it said last stands in its terminal. Your words there, or as the answer to this item, set it to work.",
 				func() bool {
 					now, err := s.Store.Drone(drone.Designation)
-					if err != nil || now.State != store.StateLive || now.Activity != store.ActivityIdle {
+					if err != nil || now.State != store.StateLive || !s.atRest(now) {
 						return false
 					}
 					waiting, err := s.wakeful(d.ID)
@@ -314,7 +352,7 @@ func (s *Server) nothingOut(d home.Directive, drones []store.Drone, directives [
 		}
 		// A drone that holds a request and rests with nothing under way
 		// has left it open.
-		if on, held := holderOf(drones, child.ID); held && (on.Activity != store.ActivityIdle || !s.nothingOut(child, drones, directives)) {
+		if on, held := holderOf(drones, child.ID); held && (!s.atRest(on) || !s.nothingOut(child, drones, directives)) {
 			return false
 		}
 	}
@@ -328,7 +366,7 @@ func (s *Server) nothingOut(d home.Directive, drones []store.Drone, directives [
 		if slices.ContainsFunc(drones, func(dr store.Drone) bool { return dr.Question == q.ID }) {
 			return false
 		}
-		if to, held := holderOf(drones, q.ToDirective); held && (q.DeliveredAt.IsZero() || to.Activity != store.ActivityIdle) {
+		if to, held := holderOf(drones, q.ToDirective); held && (q.DeliveredAt.IsZero() || !s.atRest(to)) {
 			return false
 		}
 	}

@@ -237,6 +237,9 @@ func TestClaudeSaysWhatItSubmitsAndWaitsForByItself(t *testing.T) {
 	if !reflect.DeepEqual(h.Scheduled, []Scheduled{{Prompt: "check the build"}, {Prompt: "Look at every open pull request", Cut: true}}) {
 		t.Errorf("the scheduled prompts are %+v", h.Scheduled)
 	}
+	if !slices.Equal(h.Background, []string{"1"}) {
+		t.Errorf("the work in the background is %q", h.Background)
+	}
 	for prompt, want := range map[string]bool{
 		"check the build":     true,
 		"check the build now": false,

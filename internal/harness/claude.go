@@ -107,6 +107,9 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 		Crons []struct {
 			Prompt string `json:"prompt"`
 		} `json:"session_crons"`
+		Tasks []struct {
+			ID string `json:"id"`
+		} `json:"background_tasks"`
 	}
 	_ = json.Unmarshal(stdin, &in) // a hook without usable input is still an event
 	h := Hook{
@@ -137,6 +140,9 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 			continue // matches no prompt, or the start of every one
 		}
 		h.Scheduled = append(h.Scheduled, Scheduled{Prompt: text, Cut: cut != nil})
+	}
+	for _, task := range in.Tasks {
+		h.Background = append(h.Background, task.ID)
 	}
 	return h
 }

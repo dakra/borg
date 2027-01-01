@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dakra/borg/internal/api"
 	"github.com/dakra/borg/internal/harness"
@@ -532,6 +533,7 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 		answer.Add = s.prompted(drone, h.Prompt, h.Automatic || scheduled)
 	case harness.EventStop:
 		s.schedule(drone.Designation, h.Scheduled)
+		s.runInBackground(drone.Designation, h.Background)
 		answer.Continue = s.turnEnded(drone)
 	case harness.EventFailed:
 		s.failed(adapter, drone, h)
@@ -696,6 +698,29 @@ func (s *Server) schedule(designation string, scheduled []harness.Scheduled) {
 		s.scheduled = map[string][]harness.Scheduled{}
 	}
 	s.scheduled[designation] = scheduled
+}
+
+// runInBackground keeps the IDs of the work that a drone's harness runs in
+// the background, as its last stop hook said.
+func (s *Server) runInBackground(designation string, ids []string) {
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	if len(ids) == 0 {
+		delete(s.inBackground, designation)
+		return
+	}
+	if s.inBackground == nil {
+		s.inBackground = map[string]map[string]time.Time{}
+	}
+	now := map[string]time.Time{}
+	for _, id := range ids {
+		since, known := s.inBackground[designation][id]
+		if !known {
+			since = s.now()
+		}
+		now[id] = since
+	}
+	s.inBackground[designation] = now
 }
 
 // scheduledFor reports whether a prompt is one that the drone's harness

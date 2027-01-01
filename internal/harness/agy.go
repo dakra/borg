@@ -104,6 +104,7 @@ func (Agy) ParseHook(event string, stdin []byte) Hook {
 		Transcript     string `json:"transcriptPath"`
 		LastUserInput  string `json:"lastUserInput"`
 		InvocationNum  int    `json:"invocationNum"`
+		FullyIdle      *bool  `json:"fullyIdle"`
 		ToolCall       struct {
 			Name string         `json:"name"`
 			Args map[string]any `json:"args"`
@@ -129,6 +130,10 @@ func (Agy) ParseHook(event string, stdin []byte) Hook {
 			h.Event = ""
 		}
 		h.Prompt = in.LastUserInput
+	}
+	if event == EventStop && in.FullyIdle != nil && !*in.FullyIdle {
+		// agy says that something runs, and not what.
+		h.Background = []string{"agy"}
 	}
 	return h
 }

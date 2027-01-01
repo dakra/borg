@@ -111,6 +111,10 @@ type Hook struct {
 	// Scheduled, for stop: the prompts the harness submits by itself at
 	// times set.
 	Scheduled []Scheduled
+	// Background, for stop: the IDs of the work that the harness still
+	// runs in the background. When it ends, the harness sets the drone to
+	// work again.
+	Background []string
 }
 
 // Scheduled is a prompt that a harness submits by itself at a time set.

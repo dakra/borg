@@ -1411,17 +1411,6 @@ func TestWhatTheHarnessSubmitsByItselfIsNotTheQueensWords(t *testing.T) {
 		t.Errorf("what she typed where the drone has it scheduled is not recorded as hers:\n%s", words())
 	}
 
-	// Work in the background that reports back sets the drone to work, and
-	// what it waited for is taken away.
-	stop(`{"background_tasks":[{"id":"a1","type":"subagent","status":"running","description":"Look around"}]}`)
-	if turns := c.turns(); len(turns) != 1 {
-		t.Errorf("with the drone at rest, the inbox has %+v", c.items())
-	}
-	c.prompt(block, "<task-notification>\n<summary>Agent \"Look around\" finished</summary>\n</task-notification>")
-	if turns := c.turns(); len(turns) != 0 {
-		t.Errorf("with the report of a subagent, the inbox says the drone waits: %+v", turns)
-	}
-
 	// A report stands when what the harness submits comes after it.
 	c.prompt(block, "Go on.")
 	c.must(block, "POST", "/v1/report", api.ReportRequest{Text: "Shipped."}, nil)

@@ -99,6 +99,11 @@ func TestAgyArgvAndHooks(t *testing.T) {
 	if later := a.ParseHook(EventPrompt, []byte(`{"conversationId":"c1","lastUserInput":"hello","invocationNum":2}`)); later.Event != "" || later.SessionID != "c1" {
 		t.Errorf("a later model call of a turn = %+v", later)
 	}
+	for in, want := range map[string]int{`{"fullyIdle":false}`: 1, `{"fullyIdle":true}`: 0, `{}`: 0} {
+		if h := a.ParseHook(EventStop, []byte(in)); len(h.Background) != want {
+			t.Errorf("the end of a turn with %s names the work in the background %q", in, h.Background)
+		}
+	}
 
 	var inject struct {
 		InjectSteps []struct {

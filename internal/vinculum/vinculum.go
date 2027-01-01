@@ -157,6 +157,10 @@ type Server struct {
 	// submits by itself at times set, as its last stop hook said. mailMu
 	// guards it.
 	scheduled map[string][]harness.Scheduled
+	// inBackground holds, by designation, the work that a drone's harness
+	// runs in the background, as its last stop hook said, by its ID with
+	// when a stop hook first named it. mailMu guards it.
+	inBackground map[string]map[string]time.Time
 	// errorHeld holds by designation the drones whose failed turn is looked
 	// at for its quota, or that wait for a body after their quota ran out:
 	// the error their harness shows is not told.

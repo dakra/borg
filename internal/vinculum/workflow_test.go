@@ -408,6 +408,79 @@ func TestADroneWithSomethingUnderWayDoesNotWaitForTheQueen(t *testing.T) {
 	}
 }
 
+func TestADroneWithWorkInTheBackgroundDoesNotWaitForTheQueen(t *testing.T) {
+	c := newCube(t)
+	c.twoAreas()
+	advance := c.clock()
+	c.srv.PresenceFor = time.Hour
+	const notice = "<task-notification>\n<summary>Background command finished</summary>\n</task-notification>"
+	top := c.new(api.NewRequest{})
+	block := top.RexBlock
+	endWith := func(block string, tasks ...string) {
+		t.Helper()
+		var named []string
+		for _, id := range tasks {
+			named = append(named, `{"id":"`+id+`","type":"shell","status":"running"}`)
+		}
+		if out := c.hook(block, "stop", `{"background_tasks":[`+strings.Join(named, ",")+`]}`); out != "" {
+			t.Fatalf("the stop hook printed %q", out)
+		}
+	}
+	waits := func(what string, want int) {
+		t.Helper()
+		c.srv.watchTurns("")
+		if turns := c.turns(); len(turns) != want {
+			t.Errorf("%s, the inbox says of %d drones that they wait for her words: %+v", what, len(turns), c.items())
+		}
+	}
+
+	// The drone goes on when the work reports back, and waits for her at
+	// the end of that turn.
+	c.prompt(block, FirstPrompt)
+	endWith(block, "suite")
+	waits("with the tests in the background", 0)
+	advance(5 * time.Minute)
+	waits("with the tests in the background for five minutes", 0)
+	c.prompt(block, notice)
+	endWith(block)
+	waits("with the tests over", 1)
+	if body := c.turns()[0].Body; strings.Contains(body, "in the background") {
+		t.Errorf("with the tests over, the item says: %s", body)
+	}
+
+	// Work that does not end, such as a server, holds the item back for a
+	// while from when it was first seen, and not once more at each turn.
+	c.prompt(block, "Start the server.")
+	endWith(block, "server")
+	waits("with a server that has just started", 0)
+	advance(backgroundFor)
+	waits("with a server that stays up", 1)
+	if body := c.turns()[0].Body; !strings.Contains(body, "its harness has run something in the background for more than ten minutes") {
+		t.Errorf("with a server that stays up, the item says: %s", body)
+	}
+	c.prompt(block, "Which port?")
+	endWith(block, "server")
+	waits("at the end of a later turn with the server up", 1)
+	c.prompt(block, "Run the tests.")
+	endWith(block, "server", "suite-2")
+	waits("with the tests in the background beside the server", 0)
+	c.prompt(block, notice)
+	endWith(block)
+
+	// The work of a request's drone is under way for the drone that asked.
+	c.prompt(block, "Have alpha looked at.")
+	child := c.request(block, "alpha", home.WorkspaceNone, "look at alpha")
+	endWith(block)
+	c.prompt(child.RexBlock, FirstPrompt)
+	endWith(child.RexBlock, "suite-3")
+	waits("with the tests of a request's drone in the background", 0)
+	advance(backgroundFor)
+	waits("with work of a request's drone that does not end", 1)
+	if body := c.turns()[0].Body; !strings.Contains(body, child.Drone+", which holds it, rests without a report while its harness runs something in the background. ") {
+		t.Errorf("with work of a request's drone that does not end, the item says: %s", body)
+	}
+}
+
 func TestTheQueenIsWithADirectiveInTheTerminalOfADroneThatHoldsIt(t *testing.T) {
 	c := newCube(t)
 	top := c.begin(api.NewRequest{Dir: c.work, Workflow: home.WorkflowTalk})
