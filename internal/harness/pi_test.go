@@ -86,9 +86,6 @@ func TestPiHooks(t *testing.T) {
 	if !reflect.DeepEqual(h, Hook{Event: EventTool, Tool: "bash", Command: "git push", Transcript: "/s/x.jsonl"}) {
 		t.Errorf("ParseHook = %+v", h)
 	}
-	if h := p.ParseHook(EventTool, []byte(`{"tool_name":"fetch","tool_input":{"url":"https://example.com"}}`)); h.Command != "" || h.Target != "https://example.com" {
-		t.Errorf("ParseHook = %+v", h)
-	}
 	if h := p.ParseHook(EventStart, []byte(`{"session_file":"/s/x.jsonl","source":"compact"}`)); h.Event != EventStart || h.Source != "compact" {
 		t.Errorf("ParseHook = %+v", h)
 	}

@@ -75,9 +75,6 @@ type Entry struct {
 	Expires Date `toml:"expires,omitempty"`
 	// Pinned entries come first and do not expire. Only the Queen pins.
 	Pinned bool `toml:"pinned,omitempty"`
-	// Outside says what content from outside the machine the session that
-	// wrote the entry had read.
-	Outside string `toml:"outside,omitempty"`
 
 	Text string `toml:"-"`
 }

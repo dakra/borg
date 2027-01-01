@@ -106,8 +106,7 @@ MORE are further fields."
      (dir . "/src/app/.borg/worktrees/d1-api") (workspace . "worktree")
      (drones . ,(vector (borg-test--drone "alpha-2" "blocked" "session:2" "block:2"
                                           '(status_detail . "Allow the tool?")
-                                          '(model . "opus") '(effort . "high") '(size . "l")
-                                          '(outside . "curl example.com")))))
+                                          '(model . "opus") '(effort . "high") '(size . "l")))))
    `((id . "d3") (state . "open") (depth . 1) (dir . "/srv/app") (host . "far")
      (drones . ,(vector (borg-test--drone "drone-3" "" "session:3" "block:3"
                                           '(host . "far")))))
@@ -184,7 +183,7 @@ the fields FULL, or a repository that is not there."
   (borg-test--with-borg
     (borg-test--inbox
      (borg-test--item 12 "approval" "commit on main: Fix it" '(directive . "d1") '(drone . "drone-1"))
-     (borg-test--item 14 "result" "Shipped." '(directive . "d2") '(outside . "curl example.com"))
+     (borg-test--item 14 "result" "Shipped." '(directive . "d2"))
      (borg-test--item 15 "question" "Postgres or SQLite?" '(directive . "d1") '(drone . "drone-1")
                       '(body . "I recommend Postgres.")))
     (borg-inbox)
@@ -194,7 +193,7 @@ the fields FULL, or a repository that is not there."
       (let ((text (buffer-string)))
         (should (string-match-p "3 items wait for you" text))
         ;; A directive stands where its first item does.
-        (should (string-match-p "^work\n  d1\n +12 approval  commit on main: Fix it  drone-1.*\n +15 question  Postgres or SQLite\\?.*\n  d2\n +14 result  Shipped\\..*read outside content" text))
+        (should (string-match-p "^work\n  d1\n +12 approval  commit on main: Fix it  drone-1.*\n +15 question  Postgres or SQLite\\?.*\n  d2\n +14 result  Shipped\\." text))
         ;; An item is closed until it is opened.
         (should-not (string-match-p "I recommend Postgres" text)))
       (borg-test--goto "15 question")
@@ -540,7 +539,7 @@ the fields FULL, or a repository that is not there."
                                  (substring borg-test--large-draft
                                             (string-search "diff --git" borg-test--large-draft))
                                  "EOF\n")
-                         nil '(outside . "curl example.com"))
+                         nil '(body . "It applies the patch."))
     (borg-test--open-approval)
     (should-not (borg-test--headings 'borg-file-section))
     (should (string-match-p "^ +\\+line 120$" (buffer-string)))
@@ -1344,7 +1343,7 @@ In full each carries a draft and a seal that name its ID."
       (let ((text (buffer-string)))
         (should (string-match-p "^work  2 in your inbox\n" text))
         (should (string-match-p "^  d1  parked  /src/app  granted: commit\n    drone-1  idle  claude\n" text))
-        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus high (l)  read outside content\n" text))
+        (should (string-match-p "^    d1-api  delivered  alpha  .*(worktree)\n      alpha-2  blocked: Allow the tool\\?  claude opus high (l)\n" text))
         (should (string-match-p "^  d3  open  /srv/app on far\n    drone-3  idle  claude\n" text))
         (should-not (string-match-p "d0" text))
         (should (string-match-p "^  Areas\n    alpha  The API\n" text)))

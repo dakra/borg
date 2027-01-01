@@ -213,7 +213,7 @@ func (s *Server) briefFor(drone store.Drone) (string, error) {
 	if rules := s.workspaceRules(d); rules != "" {
 		b.WriteString("\n## Your workspace\n\n" + rules)
 	}
-	b.WriteString("\n## Lasting steps\n\n" + s.lastingSteps(drone, d))
+	b.WriteString("\n## Lasting steps\n\n" + s.lastingSteps(d))
 
 	b.WriteString(`
 ## Commands
@@ -370,7 +370,7 @@ func (s *Server) workspaceRules(d home.Directive) string {
 
 // lastingSteps tells a drone how to ask for what it may not do itself, and
 // what the Queen has granted.
-func (s *Server) lastingSteps(drone store.Drone, d home.Directive) string {
+func (s *Server) lastingSteps(d home.Directive) string {
 	var b strings.Builder
 	b.WriteString("A commit in a tree you share, a branch that lands, a push, a pull request, and any command that publishes, " +
 		"deploys or changes something outside your workspace are lasting steps, and the Queen's to allow. " +
@@ -387,10 +387,7 @@ func (s *Server) lastingSteps(drone store.Drone, d home.Directive) string {
 	if err != nil {
 		return b.String()
 	}
-	switch granted := s.grantsFor(d, top); {
-	case drone.Outside != "":
-		fmt.Fprintf(&b, "\nYour session has read content from outside this machine (%s), so every lasting step waits for her word, whatever she has granted.\n", drone.Outside)
-	case len(granted) > 0:
+	if granted := s.grantsFor(d, top); len(granted) > 0 {
 		fmt.Fprintf(&b, "\nShe has granted for this work: %s.\n", strings.Join(granted, ", "))
 	}
 	return b.String()
@@ -543,9 +540,8 @@ func (s *Server) hook(ctx context.Context, c caller, req api.HookRequest) (api.H
 	return api.HookResponse{Stdout: adapter.Reply(req.Event, answer)}, nil
 }
 
-// toolCalled handles a tool call a drone is about to make. It marks a
-// session that reads content from outside the machine, and returns why the
-// call is refused, or "".
+// toolCalled handles a tool call a drone is about to make, and returns why
+// the call is refused, or "".
 func (s *Server) toolCalled(drone store.Drone, h harness.Hook) string {
 	if h.Edits {
 		if why := s.editWaits(drone, h.Path); why != "" {
@@ -558,26 +554,6 @@ func (s *Server) toolCalled(drone store.Drone, h harness.Hook) string {
 		s.publish("tool.refused", drone.Directive, drone.Designation, firstLine(h.Command, 200))
 		s.logf("%s was refused: %s", drone.Designation, firstLine(h.Command, 200))
 		return "Refused by the vinculum: " + why
-	}
-	if drone.Outside != "" {
-		return ""
-	}
-	what := ""
-	switch {
-	case h.Command != "":
-		what = policy.OutsideCommand(h.Command)
-	case policy.OutsideTool(h.Tool):
-		what = strings.TrimSpace(h.Tool + " " + h.Target)
-	}
-	if what == "" {
-		return ""
-	}
-	what = firstLine(what, 200)
-	if marked, err := s.Store.Mark(drone.Designation, what); err != nil {
-		s.logf("mark %s: %v", drone.Designation, err)
-	} else if marked {
-		s.publish("drone.marked", drone.Directive, drone.Designation, what)
-		s.logf("%s has read outside content: %s", drone.Designation, what)
 	}
 	return ""
 }

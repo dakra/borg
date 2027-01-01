@@ -438,8 +438,7 @@ func (s *Server) startBody(ctx context.Context, b body) (store.Drone, error) {
 		StartedAt:    s.now(),
 	}
 	if b.CloneOf != nil {
-		// A clone has read what the session it starts from has read.
-		row.CloneOf, row.Outside, start.CloneOf = b.CloneOf.Designation, b.CloneOf.Outside, b.CloneOf.SessionID
+		row.CloneOf, start.CloneOf = b.CloneOf.Designation, b.CloneOf.SessionID
 	}
 	drone, err := s.Store.NewDrone(b.Prefix, row)
 	if err != nil {
@@ -950,7 +949,7 @@ func (s *Server) noBodyToTakeOver(d store.Drone, why string) {
 		}
 	}
 	if _, err := s.addItem(store.Item{
-		Kind: store.ItemQuestion, Directive: d.Directive, Drone: d.Designation, Title: title, Outside: d.Outside,
+		Kind: store.ItemQuestion, Directive: d.Directive, Drone: d.Designation, Title: title,
 		Body: fmt.Sprintf("%s ran out of quota, and %s.\n\n"+
 			"When a subscription or a model of one is available again, this closes, and a fresh body takes the directive over. "+
 			"An answer here tries that at once, such as after a change to subscriptions.toml or cube.toml, and reaches the body that takes over as mail.",
@@ -1154,7 +1153,6 @@ func (s *Server) listed(ctx context.Context, dr store.Drone) api.Drone {
 		Effort:       dr.Effort,
 		Question:     dr.Question,
 		CloneOf:      dr.CloneOf,
-		Outside:      dr.Outside,
 		Activity:     dr.Activity,
 		Status:       status.State,
 		StatusDetail: detail,

@@ -418,7 +418,7 @@ func (s *Server) item(id int64) (store.Item, error) {
 func (s *Server) listedItem(i store.Item, full bool) api.Item {
 	out := api.Item{
 		ID: i.ID, Kind: i.Kind, Directive: i.Directive, Drone: i.Drone, Title: i.Title, Body: i.Body,
-		Outside: i.Outside, Created: i.CreatedAt, Closed: i.ClosedAt, Verdict: i.Verdict, Answer: i.Answer,
+		Created: i.CreatedAt, Closed: i.ClosedAt, Verdict: i.Verdict, Answer: i.Answer,
 	}
 	if d, err := s.Home.Directive(i.Directive); err == nil {
 		out.Area = d.Area
@@ -701,7 +701,7 @@ func (s *Server) askQueen(asker store.Drone, d home.Directive, text string) (api
 	}
 	item, err := s.addItem(store.Item{
 		Kind: store.ItemQuestion, Directive: d.ID, Drone: asker.Designation,
-		Title: firstLine(text, 80), Body: text, Outside: asker.Outside,
+		Title: firstLine(text, 80), Body: text,
 	})
 	if err != nil {
 		return api.Asked{}, err

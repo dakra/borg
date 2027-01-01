@@ -277,12 +277,9 @@ type Item struct {
 	// empty. Range names the commits that are landed or published, as git
 	// reads it there; it is empty for a commit of files, and where Draft
 	// shows no changes. A list leaves them out.
-	Repo  string `json:"repo,omitempty"`
-	Host  string `json:"host,omitempty"`
-	Range string `json:"range,omitempty"`
-	// Outside is what content from outside the machine the session had
-	// read when it raised the item.
-	Outside string    `json:"outside,omitempty"`
+	Repo    string    `json:"repo,omitempty"`
+	Host    string    `json:"host,omitempty"`
+	Range   string    `json:"range,omitempty"`
 	Created time.Time `json:"created"`
 	Closed  time.Time `json:"closed,omitzero"`
 	Verdict string    `json:"verdict,omitempty"`
@@ -593,9 +590,6 @@ type Drone struct {
 	// directive's drone; CloneOf names the drone it is a clone of.
 	Question int64  `json:"question,omitempty"`
 	CloneOf  string `json:"clone_of,omitempty"`
-	// Outside is what content from outside the machine the session read
-	// first; no grant holds for a session that read some.
-	Outside  string `json:"outside,omitempty"`
 	Activity string `json:"activity"` // from its hooks
 	Status   string `json:"status"`   // what the harness reports to Rex
 	// StatusDetail says what a blocked drone waits for, in the harness's

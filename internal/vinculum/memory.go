@@ -68,7 +68,6 @@ func (s *Server) learn(ctx context.Context, c caller, req api.LearnRequest) (api
 	if c.drone != nil {
 		who, directive = c.drone.Designation, c.drone.Directive
 		e.Source = "directive " + directive + ", drone " + who
-		e.Outside = c.drone.Outside
 		consolidating = s.consolidates(*c.drone, area.Name)
 	}
 	var replaces []string
@@ -115,13 +114,6 @@ func (s *Server) learn(ctx context.Context, c caller, req api.LearnRequest) (api
 	if c.drone != nil && len(e.Checked) == 0 {
 		return api.Text{}, errorf(http.StatusBadRequest,
 			"say what the entry was checked against: `--checked FILE` for code, or `--checked TEXT` for a decision of the Queen's or a number from outside")
-	}
-	// What was read outside stays marked on the entry that takes the
-	// place of others.
-	for _, id := range replaces {
-		if old, err := s.Home.Entry(area.Name, id); err == nil && old.Outside != "" && !strings.Contains(e.Outside, old.Outside) {
-			e.Outside = strings.TrimPrefix(e.Outside+"; "+old.Outside, "; ")
-		}
 	}
 	if e, err = s.Home.AddEntry(e, replaces, who); err != nil {
 		if errors.Is(err, home.ErrNotFound) {
@@ -351,9 +343,6 @@ func (s *Server) known(a home.Area) string {
 				fmt.Fprintf(&b, "Checked against %s, which is as it was at %s.\n", on(e.Host, file), commit)
 			}
 		}
-		if e.Outside != "" {
-			fmt.Fprintf(&b, "Its session had read content from outside this machine: %s\n", e.Outside)
-		}
 		fmt.Fprintf(&b, "\n%s\n", e.Text)
 	}
 	return b.String()
@@ -393,9 +382,6 @@ func (s *Server) news(e home.Entry, who, directive string) {
 			continue
 		}
 		body := fmt.Sprintf("The area %s has a new entry, %s:\n\n%s", e.Area, e.ID, e.Text)
-		if e.Outside != "" {
-			body += "\n\nIts session had read content from outside this machine: " + e.Outside
-		}
 		if _, err := s.send(store.Message{
 			Kind: store.KindNews, Sender: who, FromDirective: directive, ToDirective: d.ID, Body: body,
 		}); err != nil {

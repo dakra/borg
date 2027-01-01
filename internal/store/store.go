@@ -104,6 +104,9 @@ var migrations = []string{
 	INSERT INTO exhausted_by_model (subscription, until) SELECT subscription, until FROM exhausted;
 	DROP TABLE exhausted;
 	ALTER TABLE exhausted_by_model RENAME TO exhausted;`,
+
+	`ALTER TABLE drones DROP COLUMN outside;
+	ALTER TABLE inbox DROP COLUMN outside;`,
 }
 
 // Open opens the database at path, creating and migrating it as needed.
@@ -204,11 +207,7 @@ type Drone struct {
 	// receives its mail.
 	Question int64 `json:"question,omitempty"`
 	// CloneOf is the drone whose conversation this body started from.
-	CloneOf string `json:"clone_of,omitempty"`
-	// Outside says what content from outside the machine the session read
-	// first, such as a web page; empty while it has read none. A session
-	// that has is marked: no grant holds for it.
-	Outside   string    `json:"outside,omitempty"`
+	CloneOf   string    `json:"clone_of,omitempty"`
 	State     string    `json:"state"`
 	Activity  string    `json:"activity"`
 	StartedAt time.Time `json:"started_at"`
@@ -220,14 +219,14 @@ type Drone struct {
 var ErrNoDrone = errors.New("no such drone")
 
 const droneColumns = `id, designation, directive, harness, model, subscription, size, effort, config, dir, host, rex_session, rex_block,
-	session_id, transcript, predecessor, question, clone_of, outside, state, activity, started_at, ended_at, ended_why`
+	session_id, transcript, predecessor, question, clone_of, state, activity, started_at, ended_at, ended_why`
 
 func scanDrone(row interface{ Scan(...any) error }) (Drone, error) {
 	var d Drone
 	var started, ended string
 	err := row.Scan(&d.ID, &d.Designation, &d.Directive, &d.Harness, &d.Model, &d.Subscription, &d.Size, &d.Effort, &d.Config, &d.Dir, &d.Host,
 		&d.RexSession, &d.RexBlock, &d.SessionID, &d.Transcript, &d.Predecessor,
-		&d.Question, &d.CloneOf, &d.Outside, &d.State, &d.Activity, &started, &ended, &d.EndedWhy)
+		&d.Question, &d.CloneOf, &d.State, &d.Activity, &started, &ended, &d.EndedWhy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNoDrone
 	}
@@ -253,9 +252,9 @@ func (s *Store) NewDrone(prefix string, d Drone) (Drone, error) {
 
 	d.State, d.Activity = StateLive, ActivityStarting
 	res, err := tx.Exec(`INSERT INTO drones
-		(designation, directive, harness, model, subscription, size, effort, config, dir, host, session_id, predecessor, question, clone_of, outside, state, activity, started_at)
-		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Directive, d.Harness, d.Model, d.Subscription, d.Size, d.Effort, d.Config, d.Dir, d.Host, d.SessionID, d.Predecessor, d.Question, d.CloneOf, d.Outside,
+		(designation, directive, harness, model, subscription, size, effort, config, dir, host, session_id, predecessor, question, clone_of, state, activity, started_at)
+		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Directive, d.Harness, d.Model, d.Subscription, d.Size, d.Effort, d.Config, d.Dir, d.Host, d.SessionID, d.Predecessor, d.Question, d.CloneOf,
 		d.State, d.Activity, d.StartedAt.Format(time.RFC3339))
 	if err != nil {
 		return d, err
@@ -290,17 +289,6 @@ func (s *Store) SetSession(designation, sessionID, transcript string) error {
 func (s *Store) SetActivity(designation, activity string) error {
 	return s.update(`UPDATE drones SET activity = ? WHERE designation = ? AND state = 'live' AND activity != 'retiring'`,
 		activity, designation)
-}
-
-// Mark records the first content from outside the machine that a drone's
-// session read, and reports whether this call was the one that marked it.
-func (s *Store) Mark(designation, what string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE drones SET outside = ? WHERE designation = ? AND outside = ''`, what, designation)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
 }
 
 // End marks a drone as ended, for the reason why, and reports whether it

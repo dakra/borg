@@ -38,11 +38,8 @@ type Item struct {
 	Body      string // the question, the reason for a request, or the result
 	// Draft is the exact thing an approval is for: the diff, the commits,
 	// or the command line. Action is that action for the vinculum, as JSON.
-	Draft  string
-	Action string
-	// Outside is what content from outside the machine the session had
-	// read when it raised the item; empty for none.
-	Outside   string
+	Draft     string
+	Action    string
 	CreatedAt time.Time
 	ClosedAt  time.Time // zero while the item is open
 	Verdict   string
@@ -52,12 +49,12 @@ type Item struct {
 // ErrNoItem is returned when no inbox item matches.
 var ErrNoItem = errors.New("no such inbox item")
 
-const itemColumns = `id, kind, directive, drone, title, body, draft, action, outside, created_at, closed_at, verdict, answer`
+const itemColumns = `id, kind, directive, drone, title, body, draft, action, created_at, closed_at, verdict, answer`
 
 func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	var i Item
 	var created, closed string
-	err := row.Scan(&i.ID, &i.Kind, &i.Directive, &i.Drone, &i.Title, &i.Body, &i.Draft, &i.Action, &i.Outside,
+	err := row.Scan(&i.ID, &i.Kind, &i.Directive, &i.Drone, &i.Title, &i.Body, &i.Draft, &i.Action,
 		&created, &closed, &i.Verdict, &i.Answer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return i, ErrNoItem
@@ -74,9 +71,9 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 
 // AddItem puts an item in the inbox.
 func (s *Store) AddItem(i Item) (Item, error) {
-	res, err := s.db.Exec(`INSERT INTO inbox (kind, directive, drone, title, body, draft, action, outside, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		i.Kind, i.Directive, i.Drone, i.Title, i.Body, i.Draft, i.Action, i.Outside, i.CreatedAt.Format(time.RFC3339))
+	res, err := s.db.Exec(`INSERT INTO inbox (kind, directive, drone, title, body, draft, action, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		i.Kind, i.Directive, i.Drone, i.Title, i.Body, i.Draft, i.Action, i.CreatedAt.Format(time.RFC3339))
 	if err != nil {
 		return i, err
 	}

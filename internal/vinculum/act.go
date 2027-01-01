@@ -175,8 +175,7 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 		return api.Acted{}, s.site(a.Host).said(err)
 	}
 
-	grant, ok := s.granted(drone, d, top, a)
-	if ok {
+	if grant := s.granted(d, top, a); grant != "" {
 		s.step(d.ID, 1)
 		outcome, err, pending := s.performThen(a, s.AskWait, func(outcome string, err error, late bool) {
 			defer s.step(d.ID, -1)
@@ -208,48 +207,44 @@ func (s *Server) act(ctx context.Context, c caller, req api.ActRequest) (api.Act
 	}
 	item, err := s.addItem(store.Item{
 		Kind: store.ItemApproval, Directive: d.ID, Drone: drone.Designation,
-		Title: title, Body: strings.TrimSpace(req.Why), Draft: draft, Action: string(raw), Outside: drone.Outside,
+		Title: title, Body: strings.TrimSpace(req.Why), Draft: draft, Action: string(raw),
 	})
 	if err != nil {
 		return api.Acted{}, err
 	}
 	text := fmt.Sprintf("This waits for the Queen's word: it is item %d in her inbox, with exactly what it would do. "+
 		"Her answer arrives as mail. Go on with work that does not depend on it, or end your turn and you are woken.", item.ID)
-	if grant != "" {
-		text += " The grant " + grant + " does not hold for you, because your session has read content from outside this machine."
-	}
 	return api.Acted{Item: item.ID, Text: text}, nil
 }
 
-// granted reports whether an action is performed without asking the Queen,
-// and names the grant that covers it; "" when none does. Grants sit on the
-// directive the Queen started and stand in the rules of the drone's area.
-// A grant for a command line holds where the drone works, and not while
-// its machine cannot be asked where that is. None holds for a session that
-// has read content from outside the machine.
-func (s *Server) granted(drone store.Drone, d, top home.Directive, a action) (string, bool) {
+// granted names the grant under which an action is performed without asking
+// the Queen; "" when none covers it. Grants sit on the directive the Queen
+// started and stand in the rules of the drone's area. A grant for a command
+// line holds where the drone works, and not while its machine cannot be
+// asked where that is.
+func (s *Server) granted(d, top home.Directive, a action) string {
 	if !policy.Allows(s.grantsFor(d, top), a.Kind, a.Command) {
-		return "", false
+		return ""
 	}
 	if a.Kind == policy.Run {
 		m := s.site(a.Host)
 		work, err := m.workspaceOf(d)
 		if err != nil {
-			return "", false
+			return ""
 		}
 		dirs := []string{work}
 		for _, project := range s.projectsOf(d) {
 			dir, err := m.resolved(project)
 			if err != nil {
-				return "", false
+				return ""
 			}
 			dirs = append(dirs, dir)
 		}
 		if dir, err := m.resolved(a.Dir); err != nil || !within(dir, dirs) {
-			return "", false
+			return ""
 		}
 	}
-	return policy.Grant(a.Kind, a.Command), drone.Outside == ""
+	return policy.Grant(a.Kind, a.Command)
 }
 
 // grantsFor lists the grants in effect for a directive under a top one.

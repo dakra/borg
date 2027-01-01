@@ -109,7 +109,6 @@ With auto-commit, it closes itself after review and assimilation.
 - An area changes entry by entry, never by a whole rewrite.
 - An entry is checked against the code where there is code, and against the Queen's dated decisions and outside numbers where there is none.
 - An entry whose cited source has changed since it was checked is shown as unverified.
-- An entry from a session that read outside content, such as web pages, issues or mail, is marked as such.
 
 ## Authority
 
@@ -123,7 +122,6 @@ With auto-commit, it closes itself after review and assimilation.
 - A drone does not perform a lasting or outward action itself. It asks the vinculum, which acts at once under a grant and otherwise puts the request in the inbox.
 - The Queen approves the thing itself: the exact draft or diff, not a description of it.
 - A directive that needs the Queen's word parks. The others carry on.
-- A request from a session that read outside content is marked as such, and such a session holds no standing grants.
 - These limits guard against mistakes and overreach. They do not hold against a drone that works to get around them; that takes isolation.
 
 ## The Queen's view

@@ -99,7 +99,6 @@ type Hook struct {
 	Prompt     string // for prompt: the submitted text
 	Tool       string // for tool: the tool's name
 	Command    string // for tool: the command line, when the tool is the shell
-	Target     string // for tool: what a tool that reads the web is pointed at
 	Edits      bool   // for tool: the tool writes files, as an editor does
 	Path       string // for tool: the file a tool that edits writes, where it says
 	SessionID  string
@@ -167,7 +166,7 @@ type Adapter interface {
 	// the effort that Start names, without permission prompts, without
 	// connectors unless Start.Connectors asks for them, and with hooks that
 	// call `borg hook`. The tool hook runs at least for the shell and for
-	// the tools that read the web.
+	// the tools that edit files.
 	Argv(Start) []string
 	// ParseHook reads the JSON a harness passed to a hook on stdin. A Hook
 	// without an Event is one the vinculum has no use for.

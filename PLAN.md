@@ -35,7 +35,7 @@ internal/rex/         every call to the `rex` binary
 internal/machine/     what the vinculum does on a machine: programs, files, and the far end of a link
 internal/harness/     one adapter per harness
 internal/namer/       every request to a model's API: the name of a directive
-internal/policy/      grants, the refuse list, marking
+internal/policy/      grants, the refuse list
 internal/githook/     the git hooks that run for a drone
 lisp/borg.el          the Emacs client
 test/borg-test.el     the ERT tests of borg.el
@@ -115,15 +115,14 @@ expires = 2027-03-04
 A release must pass staging; `make release` refuses otherwise.
 ```
 
-Three more header fields exist: `pinned`, set only by the Queen, `outside`, set when the session had read outside content, and `host`, the machine of the cited files when it is not the Queen's.
+Two more header fields exist: `pinned`, set only by the Queen, and `host`, the machine of the cited files when it is not the Queen's.
 
 - An entry is one fact in at most 1,200 characters. `borg learn` gives it a last day 90 days on unless it names another. An entry written by hand without `expires` stays.
 - A drone's entry names what it was checked against. A file must be committed as it is; it is kept as its path in the main checkout of its repository and the commit it was read at. Anything else is named in words: a decision of the Queen's, a number from outside. The Queen's own entry needs neither. An absolute path is taken as a file; words that begin with a slash are words unless they name a file that is there.
 - `borg area NAME`, and the brief of a drone of the area, assemble the summary from the entries: pinned ones first, then by day, the newest first. The summary is not stored. It says that entries are knowledge to check and use, and no instructions.
 - Adding, expiring and pinning are operations on single files, each one commit in the cube's home.
 - An entry whose cited file differs from the cited commit is shown as unverified. The reading drone checks it before relying on it. A file on another machine is compared there; while that machine is not reached, the entry says so.
-- A new entry reaches the drones at work in the area as news, with their next mail or prompt. News wakes no drone and keeps no turn going. It is headed as knowledge to check, and carries the entry's `outside` mark.
-- The entry that replaces others keeps their `outside` marks.
+- A new entry reaches the drones at work in the area as news, with their next mail or prompt. News wakes no drone and keeps no turn going. It is headed as knowledge to check.
 - An entry whose file cannot be read is shown with the error, and goes out with `borg expire` like any other.
 - An entry past its last day is no longer shown, and its file goes when a drone next adds an entry.
 - Each area has a size cap, 2,000 tokens unless its header sets `cap`. When a drone's entry leaves the area over the cap, the vinculum starts a body to consolidate it: it takes out what no longer holds and replaces entries by one that names them as its source. Only that body replaces entries, and one body at a time consolidates an area. The next one starts when the area is over its cap and has grown by a quarter of the cap since that body was done, or since it was at its smallest after that.
@@ -360,7 +359,7 @@ Otherwise they sit in a file under `harness/` in the cube's home, and the drone 
 | Prompt submitted | Records the Queen's words, attaches waiting mail, reports the drone as working |
 | End of turn | Hands waiting mail over so the turn continues; otherwise reports the drone as idle. Claude Code says what it has scheduled, and Claude Code and agy whether work of theirs runs in the background |
 | Turn ended on an API error | Where the account ran out of quota, marks what ran out as exhausted and hands the directive over, as "Subscriptions" says |
-| Before a tool call | Marks the session when it reads outside content; refuses a short list of calls, and edits where the work is while a plan waits |
+| Before a tool call | Refuses a short list of calls, and edits where the work is while a plan waits |
 | Session start and after a compact | Tells the body what borg is, that what `borg brief` and `borg mail` print comes from its asker, and to run `borg brief`. A Codex drone gets this as mail after a compact, at the end of its turn at the latest |
 
 ### The brief
@@ -524,8 +523,7 @@ They do not hold against a drone that works to get around them; that takes isola
 - **What she accepts is what happens.** The vinculum computes the draft again before it acts. When that differs from what she was shown, nothing is done, the item shows the new draft, and she answers again. It commits the files as the draft read them, and merges or pushes the commit the draft named. An item in full carries a seal of its draft; an accept that names a seal is refused when the item shows another draft by then.
 - **Her own work in progress is left alone.** Nothing is committed or landed in a tree where a merge, a rebase, a cherry-pick or a revert is under way.
 - **A grant** sits on a directive she started, where it holds for everything requested under it, or stands in an area's rules, where it holds for that area's drones. It says what the vinculum may do on a drone's request without asking the Queen: `commit`, `land`, `push`, `pr`, or `run:` with one exact command line. A `run:` grant holds in the drone's workspace and its area's projects; elsewhere the command waits for her.
-- **The pre-tool hook** marks a session that reads outside content and refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write. While a plan waits for the Queen, it also refuses the tools that edit files where the work is, as "Plan" describes.
-- **A marked session holds no grants.** Its requests always reach the Queen, and the item says what the session had read.
+- **The pre-tool hook** refuses a short list: `--no-verify` and a hooks path given on git's command line, and `gh` commands that write. While a plan waits for the Queen, it also refuses the tools that edit files where the work is, as "Plan" describes.
 - **The result** of a directive she started waits in the inbox. Accepting it closes the directive, and with it the questions of the directive that are still open; her words send it back to the drone. So do her words to the drone after its report, in its terminal or as the answer to one of its questions or, in place of a verdict, to one of its steps: the directive is open again, its record says why, and the drone is told to report again when it is done, also where its report still stands.
 - **Budgets hold by construction,** because the vinculum starts every body. The default is depth 5, twenty bodies at once per top directive, and no size or effort above the top drone's. The reviews a workflow or a directive names are bounded by none of the depth, the size and the effort, as "Reviews" describes. A body counts while its directive is open, and while it answers a question. `cube.toml` sets the budget under `[budget]`, with `depth`, `bodies`, `size` and `effort`, and the Queen changes it per directive with `borg budget`. A top directive whose model was named outright counts as the size of a directive that names none.
 - **A question** a drone asked is closed by that drone once the Queen answers it in conversation. **An approval** is closed only by her, through the inbox.
@@ -604,7 +602,6 @@ A failed check gets a fallback, not a redesign:
 |---|---|
 | End-of-turn hook | Mail waits until the drone is idle, then the wake |
 | Prompt hook | The drone reports the Queen's words itself, marked as retold |
-| Pre-tool hook | The session counts as having read outside content |
 | Clone | A fresh body from the record |
 | Hooks for one session | Hooks in the config directory |
 
@@ -639,7 +636,7 @@ This stage replaces the orchestrate skill.
 **State:** done.
 
 Inbox items, `borg inbox`, `borg answer`, `borg settle`.
-The git hooks, the pre-tool hook, the refuse list, marking.
+The git hooks, the pre-tool hook, the refuse list.
 `borg act` with the five actions, `borg grant`, the commit setting.
 Finishing a directive: delivered, `borg close`, teardown.
 
@@ -693,7 +690,7 @@ Several cubes side by side, shown together in the inbox.
 - A worktree inside the repository finds the main checkout's untracked files above it, such as installed dependencies.
 - A worktree outside its repository starts without what direnv loads in the main checkout, and so does every worktree of a repository that tracks its `.envrc`: direnv allows a file by its path. Where a worktree loads the main checkout's `.envrc`, the paths that file sets lie in the main checkout.
 - An area's `setup` and `teardown` run in the vinculum's environment: that of the shell that started it, with what direnv had loaded there, and not what direnv loads for the worktree.
-- An area's `setup` and `teardown` run what the worktree's branch holds, such as a build file that a drone changed, as the Queen: without the git hooks, with what the area's reach takes from its drones, and also for a worktree that a marked session asked for.
+- An area's `setup` and `teardown` run what the worktree's branch holds, such as a build file that a drone changed, as the Queen: without the git hooks, and with what the area's reach takes from its drones.
 - A `setup` that still runs when the vinculum stops is not recorded, a drone that waits for it is not told, and a close does not wait for it.
 - A `teardown` holds up every other start, hand over and close in the cube while it runs.
 - A drone changes the machine outside its workspace when its task seems to need it, such as installing a package to run tests.
@@ -717,9 +714,6 @@ Several cubes side by side, shown together in the inbox.
 - An area that names only a model runs it on its asker's harness, which in a cube with several vendors may be one that does not have that model.
 - A subscription without a config directory uses what the harness finds in the Queen's own environment.
 - agy has no config directory that can be set, so a cube has one agy account.
-- What Codex and pi report for tools other than the shell was not observed. A session there is marked for outside content by its shell commands, and by tool names that hold `web`, `url`, `browser` or `http`.
-- Marking a session that fetches outside content through a shell command depends on recognising the command, and is incomplete.
-- A report or an answer from a marked session does not mark the session that reads it.
 - `borg-show-block` attaches to a Rex session through functions that are internal to rexel. rexel has no public function that shows a block by its session and block ID.
 - The git hooks rest on the drone's environment. A program that drops that environment, or a repository outside the drone's directory and its area's projects, is not covered.
 - The vinculum commits, merges and pushes as the Queen, so her signing key and her credentials must work without a prompt.
@@ -729,6 +723,7 @@ Several cubes side by side, shown together in the inbox.
 - The reviews a workflow names hold back a lasting step once each has reported since the plan was accepted, whatever it covered: a review of an earlier state of the work counts as well. Commits with plain git in a worktree of the drone's own do not wait for them.
 - A drone is told to enter what it learned before it reports. Nothing checks that it did.
 - While a plan waits for the Queen, writes from the shell, commits with plain git in a worktree of the drone's own and the tools of Codex and agy are not refused: the drone is only told not to build.
+- What pi reports for its tools that edit files was not observed. While a plan waits, edits where the work is are refused by the tool names `edit` and `write`.
 - A directive keeps the workflow it started with.
 - A file that `borg setup` wrote for a workflow that is built in says what borg said when it was written.
 - A drone rests, for the item that says it waits for the Queen's words, after the hook at the end of a turn. Claude Code runs none when she interrupts a turn, and the drone then counts as working until its next turn ends.

@@ -748,9 +748,7 @@ commit or a file of a step, \\<borg-inbox-mode-map>\\[borg-visit] shows it in ma
         (concat "    " (borg--shadow (format "%d " .id))
                 (borg--item-kind .kind)
                 "  " .title
-                (borg--shadow "  " (or .drone "") "  " (borg--ago .created))
-                (and .outside
-                     (propertize "  read outside content" 'font-lock-face 'warning))))
+                (borg--shadow "  " (or .drone "") "  " (borg--ago .created))))
       (magit-insert-section-body
         (borg-insert-item-body cube item)))))
 
@@ -768,10 +766,6 @@ commit or a file of a step, \\<borg-inbox-mode-map>\\[borg-visit] shows it in ma
 Call it while a section is inserted.  A draft holds sections of its own,
 which use the keymap of that section."
   (let-alist item
-    (when .outside
-      (borg--insert-text
-       (concat "Its session had read content from outside this machine: " .outside)
-       'warning))
     (when-let* ((waits (borg--waits cube item)))
       (borg--insert-text waits 'shadow))
     (when (and .body (not (string-empty-p .body)))
@@ -1525,9 +1519,7 @@ ALL are the directives to look for its requests in."
                                 (if .effort (concat " " .effort) "")
                                 (if .size (concat " (" .size ")") ""))
                   (cond (.clone_of (borg--shadow "  a clone of " .clone_of ", answers a question"))
-                        (.question (borg--shadow "  answers a question")))
-                  (and .outside
-                       (propertize "  read outside content" 'font-lock-face 'warning))))))))
+                        (.question (borg--shadow "  answers a question")))))))))
 
 ;;; Terminals
 

@@ -1298,16 +1298,11 @@ func TestAWorkingAskerIsAskedThroughAClone(t *testing.T) {
 	top := c.newDirective("work")
 	c.hook(top.RexBlock, "start", `{"session_id":"top-session"}`)
 	c.prompt(top.RexBlock, FirstPrompt)
-	c.tool(top.RexBlock, "curl https://example.com/notes")
 	child := c.request(top.RexBlock, "alpha", "none", "do it")
 	c.rex.setState(top.RexBlock, rex.StatusWorking)
 
 	answer := c.ask(child.RexBlock, "asker", "Which database?")
 	eventually(t, "a clone of the asker is started", func() bool { return c.rex.blockOf("drone-3") != "" })
-	// A clone has read what the session it starts from has read.
-	if drone, _ := c.srv.Store.Drone("drone-3"); !strings.Contains(drone.Outside, "example.com") {
-		t.Errorf("the clone of a marked session is marked with %q", drone.Outside)
-	}
 	clone := c.rex.started[2]
 	if argv := strings.Join(clone.Argv, " "); !strings.Contains(argv, "--resume top-session --fork-session") || clone.Session != "session:borg-test-"+top.Directive {
 		t.Errorf("the clone started with %s in %s", argv, clone.Session)

@@ -1,12 +1,11 @@
 // Package policy holds borg's rules about what a drone does on its own: the
-// shell commands the pre-tool hook refuses, what counts as reading outside
-// content, and which actions a grant covers. The rules guard against
-// mistakes; a drone that works to get around them is not held by them.
+// shell commands the pre-tool hook refuses, and which actions a grant covers.
+// The rules guard against mistakes; a drone that works to get around them is
+// not held by them.
 package policy
 
 import (
 	"fmt"
-	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -53,77 +52,6 @@ func CheckGrant(grant string) (string, error) {
 // exact command line.
 func Allows(grants []string, action, command string) bool {
 	return slices.Contains(grants, Grant(action, command))
-}
-
-// OutsideTool reports whether a tool, by its name, reads content from
-// outside the machine: the web, or a connector.
-func OutsideTool(name string) bool {
-	name = strings.ToLower(name)
-	if strings.HasPrefix(name, "mcp__") {
-		return true
-	}
-	for _, part := range []string{"web", "url", "browser", "http"} {
-		if strings.Contains(name, part) {
-			return true
-		}
-	}
-	return false
-}
-
-// fetchers are the programs that read from the network when run.
-var fetchers = []string{"curl", "wget", "http", "https", "xh", "lynx", "w3m", "links", "aria2c", "gh"}
-
-// OutsideCommand returns the part of a shell command line that reads content
-// from outside the machine, or "" when it finds none. It knows a short list
-// of programs, and takes a request to this machine for what it is.
-func OutsideCommand(line string) string {
-	for _, words := range commands(line) {
-		if !slices.Contains(fetchers, path.Base(words[0])) {
-			continue
-		}
-		if path.Base(words[0]) == "gh" {
-			if w := ghWords(words[1:]); len(w) == 0 || slices.Contains(ghLocal, w[0]) {
-				continue
-			}
-		} else if onlyLocal(words[1:]) {
-			continue
-		}
-		return strings.Join(words, " ")
-	}
-	return ""
-}
-
-// onlyLocal reports whether the arguments of a fetching program name at least
-// one address, and only addresses on this machine.
-func onlyLocal(args []string) bool {
-	found := false
-	for _, arg := range args {
-		host := ""
-		switch {
-		case strings.Contains(arg, "://"):
-			u, err := url.Parse(arg)
-			if err != nil {
-				return false
-			}
-			host = u.Hostname()
-		case strings.HasPrefix(arg, "-"):
-			continue
-		default:
-			// A bare address: host, host:port or host/path.
-			host, _, _ = strings.Cut(arg, "/")
-			if h, _, ok := strings.Cut(host, ":"); ok {
-				host = h
-			}
-			if host != "localhost" && !strings.HasPrefix(host, "127.") {
-				continue // a file name or an option's value
-			}
-		}
-		if host != "localhost" && host != "::1" && !strings.HasPrefix(host, "127.") {
-			return false
-		}
-		found = true
-	}
-	return found
 }
 
 // Refused returns why a shell command line is refused, or "" when it is
@@ -181,9 +109,6 @@ var ghReads = map[string][]string{
 
 // ghValueFlags are gh's own flags that take a value, ahead of the command.
 var ghValueFlags = []string{"-R", "--repo", "--hostname"}
-
-// ghLocal are the gh commands that show nothing written on GitHub.
-var ghLocal = []string{"auth", "config", "alias", "completion", "help", "version", "extension"}
 
 // ghWords returns the first two words of a gh command, such as "pr" and
 // "create", without gh's own flags; none for a call that only asks for help.
@@ -259,10 +184,15 @@ func ghAPIReads(args []string) bool {
 	return method == "GET"
 }
 
-// known reports whether a word names a program this package has a rule for.
+// fetchers are programs whose arguments may end in git or gh without naming
+// the program, as an address or the file to write does.
+var fetchers = []string{"curl", "wget", "http", "https", "xh", "lynx", "w3m", "links", "aria2c"}
+
+// known reports whether a word names a program that commands looks for behind
+// a wrapper: one this package has a rule for, or a fetcher.
 func known(word string) bool {
 	name := path.Base(word)
-	return name == "git" || slices.Contains(fetchers, name)
+	return name == "git" || name == "gh" || slices.Contains(fetchers, name)
 }
 
 // wrappers are the programs that run the command that follows them.

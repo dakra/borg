@@ -32,9 +32,9 @@ var claudeHooks = map[string]string{
 	"PreToolUse":       EventTool,
 }
 
-// claudeTools matches the tools the tool hook runs for: the shell, those
-// that read content from outside the machine, and those that edit files.
-const claudeTools = "Bash|WebFetch|WebSearch|mcp__.*|" + claudeEdits
+// claudeTools matches the tools the tool hook runs for: the shell, and those
+// that edit files.
+const claudeTools = "Bash|" + claudeEdits
 
 // claudeEdits are the tools that edit files.
 const claudeEdits = "Edit|MultiEdit|Write|NotebookEdit"
@@ -99,8 +99,6 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 		Tool       string `json:"tool_name"`
 		Input      struct {
 			Command  string `json:"command"`
-			URL      string `json:"url"`
-			Query    string `json:"query"`
 			File     string `json:"file_path"`
 			Notebook string `json:"notebook_path"`
 		} `json:"tool_input"`
@@ -117,7 +115,6 @@ func (Claude) ParseHook(event string, stdin []byte) Hook {
 		Source:     in.Source,
 		Prompt:     in.Prompt,
 		Tool:       in.Tool,
-		Target:     in.Input.URL + in.Input.Query,
 		SessionID:  in.SessionID,
 		Transcript: in.Transcript,
 	}

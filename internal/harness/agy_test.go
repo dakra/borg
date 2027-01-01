@@ -171,8 +171,6 @@ func TestAgyToolHook(t *testing.T) {
 
 	for input, want := range map[string]Hook{
 		`{"conversationId":"c1","toolCall":{"name":"run_command","args":{"CommandLine":"git push","Cwd":"/w"}}}`: {Event: EventTool, Tool: "run_command", Command: "git push", SessionID: "c1"},
-		`{"toolCall":{"name":"read_url_content","args":{"Url":"https://example.com/a"}}}`:                        {Event: EventTool, Tool: "read_url_content", Target: "https://example.com/a"},
-		`{"toolCall":{"name":"search_web","args":{"query":"borg cube"}}}`:                                        {Event: EventTool, Tool: "search_web", Target: "borg cube"},
 		`{"toolCall":{"name":"view_file","args":{"AbsolutePath":"/w/a.go"}}}`:                                    {Event: EventTool, Tool: "view_file"},
 	} {
 		if h := a.ParseHook(EventTool, []byte(input)); !reflect.DeepEqual(h, want) {

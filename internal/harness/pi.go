@@ -127,8 +127,6 @@ func (Pi) ParseHook(event string, stdin []byte) Hook {
 		Tool   string `json:"tool_name"`
 		Input  struct {
 			Command string `json:"command"`
-			URL     string `json:"url"`
-			Query   string `json:"query"`
 			Path    string `json:"path"`
 			File    string `json:"file_path"`
 		} `json:"tool_input"`
@@ -139,7 +137,6 @@ func (Pi) ParseHook(event string, stdin []byte) Hook {
 		Source:     in.Source,
 		Prompt:     in.Prompt,
 		Tool:       in.Tool,
-		Target:     in.Input.URL + in.Input.Query,
 		Transcript: in.File,
 	}
 	if strings.EqualFold(in.Tool, "bash") {

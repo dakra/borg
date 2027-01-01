@@ -50,7 +50,7 @@ func (s *Server) plan(ctx context.Context, c caller, req api.PlanRequest) (api.T
 	s.drop(d.ID, "", "a newer plan took its place", store.ItemPlan)
 	item, err := s.addItem(store.Item{
 		Kind: store.ItemPlan, Directive: d.ID, Drone: drone.Designation,
-		Title: "The plan for " + d.Name, Body: text, Outside: drone.Outside,
+		Title: "The plan for " + d.Name, Body: text,
 	})
 	if err != nil {
 		return api.Text{}, err

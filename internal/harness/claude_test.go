@@ -184,7 +184,7 @@ func TestClaudeToolHook(t *testing.T) {
 	if err := json.Unmarshal([]byte(argv[slices.Index(argv, "--settings")+1]), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if groups := settings.Hooks["PreToolUse"]; len(groups) != 1 || groups[0].Matcher != "Bash|WebFetch|WebSearch|mcp__.*|Edit|MultiEdit|Write|NotebookEdit" || groups[0].Hooks[0].Command != "borg hook claude tool" {
+	if groups := settings.Hooks["PreToolUse"]; len(groups) != 1 || groups[0].Matcher != "Bash|Edit|MultiEdit|Write|NotebookEdit" || groups[0].Hooks[0].Command != "borg hook claude tool" {
 		t.Errorf("the tool hook = %+v", groups)
 	}
 	if groups := settings.Hooks["Stop"]; groups[0].Matcher != "" {
@@ -193,8 +193,6 @@ func TestClaudeToolHook(t *testing.T) {
 
 	for input, want := range map[string]Hook{
 		`{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"git push","description":"Push"}}`: {Event: EventTool, Tool: "Bash", Command: "git push", SessionID: "s1"},
-		`{"tool_name":"WebFetch","tool_input":{"url":"https://example.com/a","prompt":"read"}}`:           {Event: EventTool, Tool: "WebFetch", Target: "https://example.com/a"},
-		`{"tool_name":"WebSearch","tool_input":{"query":"borg cube"}}`:                                    {Event: EventTool, Tool: "WebSearch", Target: "borg cube"},
 		// Only the shell's command is a command line.
 		`{"tool_name":"mcp__x__run","tool_input":{"command":"gh pr create"}}`: {Event: EventTool, Tool: "mcp__x__run"},
 	} {

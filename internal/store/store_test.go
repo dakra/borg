@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -306,7 +305,7 @@ func TestInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := s.AddItem(Item{Kind: ItemApproval, Directive: "d2", Drone: "alpha-2", Title: "land x", Draft: "diff", Action: `{"kind":"land"}`, Outside: "curl example.com", CreatedAt: at})
+	a, err := s.AddItem(Item{Kind: ItemApproval, Directive: "d2", Drone: "alpha-2", Title: "land x", Draft: "diff", Action: `{"kind":"land"}`, CreatedAt: at})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +319,7 @@ func TestInbox(t *testing.T) {
 
 	s = open(t, path)
 	got, err := s.Item(a.ID)
-	if err != nil || got.Title != "land y" || got.Draft != "diff 2" || got.Outside != "curl example.com" || !got.CreatedAt.Equal(at) || !got.ClosedAt.IsZero() {
+	if err != nil || got.Title != "land y" || got.Draft != "diff 2" || !got.CreatedAt.Equal(at) || !got.ClosedAt.IsZero() {
 		t.Fatalf("Item = %+v, %v", got, err)
 	}
 	if open, err := s.OpenItems("d1"); err != nil || len(open) != 1 || open[0].ID != q.ID {
@@ -346,31 +345,6 @@ func TestInbox(t *testing.T) {
 	}
 	if _, err := s.Item(9); !errors.Is(err, ErrNoItem) {
 		t.Errorf("Item(9) = %v", err)
-	}
-}
-
-func TestMark(t *testing.T) {
-	s := open(t, filepath.Join(t.TempDir(), "state.db"))
-	d, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Dir: "/w", StartedAt: at})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := s.Mark(d.Designation, "WebFetch https://example.com"); err != nil || !ok {
-		t.Fatalf("Mark = %v, %v", ok, err)
-	}
-	if ok, err := s.Mark(d.Designation, "curl x"); err != nil || ok {
-		t.Fatalf("a drone was marked twice: %v, %v", ok, err)
-	}
-	if got, _ := s.Drone(d.Designation); got.Outside != "WebFetch https://example.com" {
-		t.Errorf("the drone is marked with %q", got.Outside)
-	}
-	// A clone starts with the mark of the session it was taken from.
-	clone, err := s.NewDrone("drone", Drone{Directive: "d1", Harness: "claude", Dir: "/w", CloneOf: d.Designation, Outside: "WebFetch https://example.com", StartedAt: at})
-	if err != nil || clone.Outside == "" {
-		t.Fatalf("NewDrone = %+v, %v", clone, err)
-	}
-	if got, _ := s.Drone(clone.Designation); got.Outside == "" {
-		t.Error("the clone lost its mark")
 	}
 }
 
@@ -478,23 +452,16 @@ func TestOneModelOfASubscriptionIsMarked(t *testing.T) {
 // A database of an earlier borg keeps its marks, on every model.
 func TestTheMarksOfAnEarlierDatabaseStay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DROP TABLE exhausted;
-		CREATE TABLE exhausted (subscription TEXT PRIMARY KEY, until TEXT NOT NULL DEFAULT '');
-		INSERT INTO exhausted VALUES ('max', '');`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations)-1)); err != nil {
+	old := migrations
+	migrations = migrations[:slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "exhausted_by_model") })]
+	s := open(t, path)
+	if _, err := s.db.Exec(`INSERT INTO exhausted VALUES ('max', '')`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
-	if s, err = Open(path); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	migrations = old
+
+	s = open(t, path)
 	if got, err := s.Exhausted(time.Now()); err != nil || len(got) != 1 || !got[Mark{Subscription: "max"}].IsZero() {
 		t.Errorf("after the migration, Exhausted = %v, %v", got, err)
 	}

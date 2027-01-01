@@ -116,12 +116,6 @@ func (Agy) ParseHook(event string, stdin []byte) Hook {
 		if line, ok := in.ToolCall.Args["CommandLine"].(string); ok {
 			h.Command = line
 		}
-		for _, name := range []string{"Url", "URL", "url", "Query", "query"} {
-			if target, ok := in.ToolCall.Args[name].(string); ok {
-				h.Target = target
-				break
-			}
-		}
 	}
 	if event == EventPrompt {
 		// PreInvocation runs before every model call; only the first of a

@@ -411,7 +411,7 @@ func (s *Server) report(ctx context.Context, c caller, req api.ReportRequest) (a
 		s.drop(d.ID, "", "a later result replaces it", store.ItemResult)
 		item, err := s.addItem(store.Item{
 			Kind: store.ItemResult, Directive: d.ID, Drone: drone.Designation,
-			Title: "result of " + d.ID, Body: text + about, Outside: drone.Outside,
+			Title: "result of " + d.ID, Body: text + about,
 		})
 		if err != nil {
 			return api.Text{}, err

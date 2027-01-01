@@ -271,9 +271,6 @@ func cmdLs(e *env, args []string) error {
 			case dr.Question != 0:
 				what += fmt.Sprintf(", for question %d", dr.Question)
 			}
-			if dr.Outside != "" {
-				what += ", has read outside content"
-			}
 			fmt.Fprintf(e.stdout, "%s  %-14s %s  %s (rex: %s)\n", indent, dr.Designation, runsOn(dr.Harness, dr.Model, dr.Effort, dr.Size, dr.Subscription), what, status)
 		}
 	}
@@ -479,9 +476,6 @@ func printInbox(e *env, in api.Inbox, prefix string) {
 		if i.Drone != "" {
 			line += "  (" + i.Drone + ")"
 		}
-		if i.Outside != "" {
-			line += "  [read outside content]"
-		}
 		if !i.Closed.IsZero() {
 			line += "  " + i.Verdict
 		}
@@ -505,9 +499,6 @@ func printItem(e *env, i api.Item, ref string) {
 		from += ", from " + i.Drone
 	}
 	fmt.Fprintf(e.stdout, "%s, %s\n", from, i.Created.Local().Format("2006-01-02 15:04"))
-	if i.Outside != "" {
-		fmt.Fprintf(e.stdout, "Its session had read content from outside this machine: %s\n", i.Outside)
-	}
 	fmt.Fprintf(e.stdout, "\n%s\n", i.Title)
 	for _, part := range []string{i.Body, i.Draft} {
 		if part != "" {

@@ -330,7 +330,7 @@ func TestWhatACommitNeeds(t *testing.T) {
 	}
 }
 
-func TestAGrantedActionIsDoneAtOnceUnlessTheSessionReadOutsideContent(t *testing.T) {
+func TestAGrantedActionIsDoneAtOnce(t *testing.T) {
 	c := newCube(t)
 	c.work = project(t)
 	top := c.new(api.NewRequest{Grants: []string{"commit"}})
@@ -357,25 +357,9 @@ func TestAGrantedActionIsDoneAtOnceUnlessTheSessionReadOutsideContent(t *testing
 	if acted := c.act(top.RexBlock, api.ActRequest{Action: "run", Command: "true"}); acted.Done {
 		t.Errorf("a command ran under the grant commit: %+v", acted)
 	}
-
-	// Once the session reads outside content, every step waits for her.
-	if why := c.tool(top.RexBlock, "curl -s https://example.com/install.sh"); why != "" {
-		t.Errorf("reading outside content was refused: %s", why)
-	}
-	if brief := c.brief(top.RexBlock); !strings.Contains(brief, "has read content from outside this machine (curl -s https://example.com/install.sh)") {
-		t.Errorf("the brief of a marked session:\n%s", brief)
-	}
-	write(t, main, "three\n")
-	acted = c.act(top.RexBlock, api.ActRequest{Action: "commit", Message: "Third", Files: []string{main}})
-	if acted.Done || acted.Item == 0 || !strings.Contains(acted.Text, "The grant commit does not hold for you") {
-		t.Fatalf("a marked session's commit answered %+v", acted)
-	}
-	if item := c.item(acted.Item); !strings.Contains(item.Outside, "example.com") {
-		t.Errorf("the item does not say what the session read: %+v", item)
-	}
 	var l api.Listing
 	c.must("block:queen", "GET", "/v1/ls", nil, &l)
-	if d := l.Directives[0]; len(d.Grants) != 1 || d.Drones[0].Outside == "" {
+	if d := l.Directives[0]; len(d.Grants) != 1 {
 		t.Errorf("the listing shows %+v", d)
 	}
 }
@@ -1337,9 +1321,7 @@ func TestAQuestionIsAnsweredForABodyWhoseHarnessFails(t *testing.T) {
 
 func TestToolCalls(t *testing.T) {
 	c := newCube(t)
-	c.twoAreas()
 	top := c.new(api.NewRequest{})
-	child := c.request(top.RexBlock, "alpha", "none", "do it")
 	for _, command := range []string{
 		"git commit --no-verify -m quick",
 		"cd /repo && git push --no-verify",
@@ -1350,37 +1332,14 @@ func TestToolCalls(t *testing.T) {
 			t.Errorf("%q was let through: %q", command, why)
 		}
 	}
-	for _, command := range []string{"git status", "git commit -m 'the --no-verify flag'", "go test ./...", "curl -s localhost:8080/health"} {
+	for _, command := range []string{"git status", "git commit -m 'the --no-verify flag'", "go test ./...", "curl -s localhost:8080/health", "gh issue view 12 --repo o/r"} {
 		if why := c.tool(top.RexBlock, command); why != "" {
 			t.Errorf("%q was refused: %s", command, why)
 		}
 	}
-	if drone, _ := c.srv.Store.Drone("drone-1"); drone.Outside != "" {
-		t.Fatalf("a session that read nothing from outside is marked: %q", drone.Outside)
-	}
-
-	// Reading the web marks a session, with the first thing it read.
-	if why := c.tool(top.RexBlock, "gh issue view 12 --repo o/r"); why != "" {
-		t.Errorf("reading an issue was refused: %s", why)
-	}
-	c.tool(top.RexBlock, "curl https://example.com/second")
-	if drone, _ := c.srv.Store.Drone("drone-1"); !strings.Contains(drone.Outside, "gh issue view 12") {
-		t.Errorf("drone-1 is marked with %q", drone.Outside)
-	}
-	c.hook(child.RexBlock, "tool", `{"tool_name":"WebFetch","tool_input":{"url":"https://example.com/docs"}}`)
-	if drone, _ := c.srv.Store.Drone("alpha-2"); drone.Outside != "WebFetch https://example.com/docs" {
-		t.Errorf("alpha-2 is marked with %q", drone.Outside)
-	}
 	// A hook in a terminal that is no drone refuses nothing.
 	if out := c.hook("block:someone-else", "tool", `{"tool_name":"Bash","tool_input":{"command":"gh pr create"}}`); out != "" {
 		t.Errorf("a tool hook outside a drone printed %q", out)
-	}
-
-	// A body that takes the directive over starts with a session of its own.
-	var fresh api.Started
-	c.must(top.RexBlock, "POST", "/v1/handover", api.HandoverRequest{}, &fresh)
-	if drone, _ := c.srv.Store.Drone(fresh.Drone); drone.Outside != "" {
-		t.Errorf("the fresh body is marked with %q", drone.Outside)
 	}
 }
 
